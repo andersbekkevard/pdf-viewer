@@ -31,7 +31,7 @@ For the rationale on the overall keyboard strategy, see
 | `⌘P`                   | Quick open: documents; the previous one is selected, so `⌘P` `Enter` goes back to it |
 | `⌘K`                   | Quick open: sections, documents and commands together         |
 | `⌘,`                   | Open settings (intercepts browser preferences shortcut)       |
-| `⌥N`                   | Dark pages on / off, remembered for every document; open viewer tabs follow (with Anders Dark Mode installed, its Option+N hands the toggle to the viewer) |
+| `⌥N`                   | Dark pages on / off, remembered for every document; open reader tabs follow. With Anders Dark Mode installed, Chrome gives Option+N to it; it asks this extension whether the tab is a reader (`docs/in-place.md`) and the reader switches its own pages |
 | `?`                    | Toggle cheatsheet (needs Vimium `?` disabled for `localhost:7435`) |
 | `Esc`                  | Close quick open / palette → finger mode → settings → cheatsheet → sidebar → clear selection |
 

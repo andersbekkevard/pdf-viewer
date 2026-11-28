@@ -832,6 +832,18 @@ async function onPageMessage(message, sender) {
     return undefined;
 }
 
+// Anders Dark Mode (Anders' browser-extensions repository) owns Option+N. On
+// any tab it asks here first: a reader tab switches its own dark pages
+// (page.js), and Dark Mode leaves the page alone.
+const DARK_MODE_ID = 'bbnmaplgmhbjmladaochcfncdjahglca';
+chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
+    if (sender.id !== DARK_MODE_ID || !message) return false;
+    if (message.type !== 'pdfv-toggle-dark' && message.type !== 'pdfv-dark-state') return false;
+    chrome.tabs.sendMessage(message.tabId, { type: message.type }, { frameId: 0 })
+        .then((reply) => respond(reply && reply.reader ? reply : { reader: false }), () => respond({ reader: false }));
+    return true;
+});
+
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (!message || typeof message.type !== 'string' || !message.type.startsWith('pdfv-')) return false;
     onPageMessage(message, sender).then(respond, (e) => {

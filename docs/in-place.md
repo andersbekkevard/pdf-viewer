@@ -98,6 +98,18 @@ is in.
 - A local file moves to its `file://` address only when the extension has
   "Allow access to file URLs".
 
+## Dark pages and Anders Dark Mode
+
+Anders Dark Mode (Anders' browser-extensions repository) owns Option+N in
+Chrome, so the key never reaches a reader. Its service worker first asks this
+extension's worker (`pdfv-toggle-dark`, accepted only from Dark Mode's pinned
+ID), which asks the tab's page script; on a reader the script sends the
+overlay its `pdf2html-toggle-dark` event and answers with the new state. Only
+when no reader answers does Dark Mode use Dark Reader, and Dark Reader stays
+off any page carrying the `pdfv` Server-Timing entry. In place, preferences
+live in `chrome.storage.local`; the page script turns a change made in
+another reader tab into the `storage` event the overlay follows.
+
 ## Security
 
 - The daemon gains no CORS headers. Only the extension can reach it.

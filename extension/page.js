@@ -27,6 +27,21 @@
 
     if (window.top !== window) return;
 
+    // Anders Dark Mode owns Option+N in Chrome. On a reader it asks the service
+    // worker, which asks here: the reader switches its own dark pages (overlay.js
+    // listens for the event), since Dark Reader cannot darken the page images.
+    // Registered first, so it answers at the daemon's address and in place.
+    chrome.runtime.onMessage.addListener((message, _sender, respond) => {
+        if (!message || (message.type !== 'pdfv-toggle-dark' && message.type !== 'pdfv-dark-state')) return false;
+        if (!document.getElementById('page-container') || !document.body) {
+            respond({ reader: false });
+            return false;
+        }
+        if (message.type === 'pdfv-toggle-dark') document.dispatchEvent(new CustomEvent('pdf2html-toggle-dark'));
+        respond({ reader: true, dark: document.body.classList.contains('pdf2html-dark-pages') });
+        return false;
+    });
+
     // On the daemon's own origin the reader needs nothing from this script.
     // Its localStorage holds the preferences set there so far: copy them
     // once, so readers at other addresses start with the same settings.
@@ -309,6 +324,18 @@
     }
 
     function createStorage(stored) {
+        // A preference changed in another reader tab reaches this one as the
+        // storage event the overlay already follows on the daemon's origin.
+        chrome.storage.onChanged.addListener((changes, area) => {
+            if (area !== 'local') return;
+            for (const [key, change] of Object.entries(changes)) {
+                if (change.newValue === undefined) delete stored[key];
+                else stored[key] = String(change.newValue);
+                if (key.startsWith('pdf2html-')) {
+                    window.dispatchEvent(new StorageEvent('storage', { key, newValue: change.newValue === undefined ? null : String(change.newValue) }));
+                }
+            }
+        });
         return {
             getItem: (key) => (Object.prototype.hasOwnProperty.call(stored, key) ? stored[key] : null),
             setItem: (key, value) => {
