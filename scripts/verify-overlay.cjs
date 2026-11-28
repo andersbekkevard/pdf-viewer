@@ -261,6 +261,11 @@ async function main() {
       if (reader) record('[reader] text remains transparent in dark mode', await probe(() => getComputedStyle(document.querySelector('.t')).color === 'rgba(0, 0, 0, 0)'));
       await palette('dark');
       record(':dark disables dark pages', !await probe(() => document.body.classList.contains('pdf2html-dark-pages')));
+      await blurToDocument(); await page.keyboard.press('Alt+KeyN'); await settle();
+      record('Option+N enables dark pages and remembers it', await probe(() => document.body.classList.contains('pdf2html-dark-pages') && localStorage.getItem('pdf2html-dark-pages')==='1'));
+      record('Option+N says what it did', await probe(() => (document.getElementById('pdf2html-toast')||{}).textContent === 'Dark pages on'));
+      await probe(() => document.dispatchEvent(new CustomEvent('pdf2html-toggle-dark')));
+      record('Anders Dark Mode toggle event disables dark pages', !await probe(() => document.body.classList.contains('pdf2html-dark-pages')));
       await palette('counter brief');
       record(':counter brief hides the persistent counter', await probe(() => localStorage.getItem('pdf2html-pageno-brief')==='1' && document.body.classList.contains('pageno-hidden')));
       await palette('5');

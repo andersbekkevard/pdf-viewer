@@ -36,7 +36,7 @@ export function createSettings(core) {
         body.appendChild(group('Appearance', [
             row('Zoom', 'Page scale (:zoom N | auto)',
                 slider(0.6, 2.5, 0.1, zoom.current(), formatZoom, function (v) { zoom.set(v); }).wrap),
-            row('Dark pages', ':dark · inverts the pages for reading at night', prefSwitch('darkPages')),
+            row('Dark pages', 'Option+N or :dark inverts the pages for reading at night', prefSwitch('darkPages')),
         ]));
 
         // Pin locks the scrolloff slider at 50%; unpinning restores the

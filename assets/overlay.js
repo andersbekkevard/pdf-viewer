@@ -134,7 +134,7 @@ export let mountOverlay;
             toast.show(position ? word + ' to p. ' + position.page : empty, { error: !position });
         }
         registerJumpHistoryKeys(jump, navigation);
-        applyDarkPages(prefs);
+        applyDarkPages(prefs, toast.show);
 
         // Order matters where one mount measures what another builds: zoom
         // before anything measures pages, and the sidebar before focus
@@ -249,9 +249,27 @@ export let mountOverlay;
     }
 
     // Dark pages: a class on <body>; overlay.css inverts the page frames.
-    function applyDarkPages(prefs) {
+    // Option+N toggles it, as Anders Dark Mode does for other sites. While that
+    // extension is installed, Chrome hands Option+N to it and never to the page,
+    // so the extension sends `pdf2html-toggle-dark` here instead; the key
+    // handler covers a browser without it. The choice is remembered and every
+    // open viewer tab follows it.
+    function applyDarkPages(prefs, notify) {
         function apply() { document.body.classList.toggle('pdf2html-dark-pages', prefs.get('darkPages')); }
+        function toggle() {
+            notify(prefs.toggle('darkPages') ? 'Dark pages on' : 'Dark pages off');
+        }
         prefs.onChange('darkPages', apply);
+        window.addEventListener('storage', function (e) {
+            if (e.key === null || e.key === 'pdf2html-dark-pages') apply();
+        });
+        document.addEventListener('pdf2html-toggle-dark', toggle);
+        document.addEventListener('keydown', function (e) {
+            if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || e.code !== 'KeyN') return;
+            if (isInputTarget(e.target)) return;
+            e.preventDefault(); e.stopPropagation();
+            toggle();
+        }, true);
         apply();
     }
 

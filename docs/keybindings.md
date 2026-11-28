@@ -31,6 +31,7 @@ For the rationale on the overall keyboard strategy, see
 | `⌘P`                   | Quick open: documents; the previous one is selected, so `⌘P` `Enter` goes back to it |
 | `⌘K`                   | Quick open: sections, documents and commands together         |
 | `⌘,`                   | Open settings (intercepts browser preferences shortcut)       |
+| `⌥N`                   | Dark pages on / off, remembered for every document; open viewer tabs follow (with Anders Dark Mode installed, its Option+N hands the toggle to the viewer) |
 | `?`                    | Toggle cheatsheet (needs Vimium `?` disabled for `localhost:7435`) |
 | `Esc`                  | Close quick open / palette → finger mode → settings → cheatsheet → sidebar → clear selection |
 
@@ -131,7 +132,7 @@ Vimium's `f` hints reach them. No overlay key leads here; use the address bar.
 | `:delete confirm`            | Wipe this PDF's cache entry and open the original                                |
 | `:yank <kind>` / `:y <kind>` | `ref` (default, "Chapter · p. N") · `quote` (the selection with document, page, source and a link back) · `page` · `chapter` · `document` |
 | `:back` / `:forward`         | Undo / redo the last jump (`⌘Z` / `⌘⇧Z`)                                         |
-| `:dark`                      | Toggle dark pages (also in Settings)                                             |
+| `:dark`                      | Toggle dark pages, like `⌥N` (also in Settings)                                  |
 | `:finger` / `:f`             | Hint visible URL / DOI / ISBN / long-ID tokens; exact hint copies token          |
 | `:counter` / `:num`          | Toggle page counter; `:counter brief` shows it for a moment on each page change while hidden |
 | `:set`                       | Open Settings modal                                                              |
