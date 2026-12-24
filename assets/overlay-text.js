@@ -187,8 +187,9 @@ export function createTextInteraction(core) {
     // words are copied.
     function onCopy(event) {
         var sel = window.getSelection();
-        if (event.defaultPrevented || !event.clipboardData || !selectionPageSpan(sel)) return;
-        if (core.isInputTarget && core.isInputTarget(event.target)) return;
+        var root = documentModel.container();
+        if (event.defaultPrevented || !event.clipboardData || !root || !sel || sel.isCollapsed) return;
+        if (!sel.containsNode(root, true)) return;   // a field or the sidebar
         event.clipboardData.setData('text/plain', sel.toString());
         event.preventDefault();
     }

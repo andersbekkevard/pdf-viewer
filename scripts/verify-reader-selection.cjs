@@ -42,12 +42,12 @@ module.exports = async function(page, base, record) {
     await page.mouse.click(b.x+8,b.y+b.height/2,{clickCount:2});
     record('reader double-click selects a word', (await page.evaluate(()=>getSelection().toString())).trim()==='C1R4');
     // A quick tap releases before Chromium reports the selection.
-    const tapped = await page.evaluate(() => { document.getElementById('page-container').scrollTop -= 250; return new Promise(r => setTimeout(() => r(document.getElementById('page-container').scrollTop), 300)); });
-    const low = await page.locator('#pf1 .t').filter({hasText:'C1R6'}).boundingBox();
+    const tapped = await page.evaluate(() => document.getElementById('page-container').scrollTop);
+    const low = await page.locator('#pf1 .t').filter({hasText:'Footnote at'}).boundingBox();
     for (const clickCount of [1, 2]) { await page.mouse.move(low.x+8, low.y+low.height/2); await page.mouse.down({clickCount}); await page.waitForTimeout(5); await page.mouse.up({clickCount}); await page.waitForTimeout(120); }
     await page.waitForTimeout(400);
     const tap = await page.evaluate(() => [getSelection().toString().trim(), document.getElementById('page-container').scrollTop]);
-    record('reader double tap selects the word and leaves the page where it is', tap[0]==='C1R6' && Math.abs(tap[1]-tapped)<2, JSON.stringify([tap, tapped, low.y]));
+    record('reader double tap selects the word and leaves the page where it is', tap[0]==='Footnote' && Math.abs(tap[1]-tapped)<2, JSON.stringify([tap, tapped, low.y]));
     await page.evaluate(()=>{document.getElementById('pf1').scrollIntoView();getSelection().removeAllRanges();});
     await page.waitForTimeout(400);
     await page.mouse.click(b.x+8,b.y+b.height/2,{clickCount:3});
@@ -117,8 +117,8 @@ module.exports = async function(page, base, record) {
     // and lies over the lines; the chart's labels are at 90 and 45 degrees.
     await page.evaluate(()=>{ const pf=document.getElementById('pf6'), root=document.getElementById('page-container'); root.scrollTop += pf.getBoundingClientRect().top-root.getBoundingClientRect().top-8; });
     await page.waitForTimeout(400);
-    const at = await page.evaluate(() => { const r=document.getElementById('pf6').getBoundingClientRect(); return {x:r.x,y:r.y,z:r.width/600}; });
     const dragOn = async (from, to) => {
+      const at = await page.evaluate(() => { const r=document.getElementById('pf6').getBoundingClientRect(); return {x:r.x,y:r.y,z:r.width/600}; });
       const px = ([x,y]) => [at.x+x*at.z, at.y+y*at.z];
       await page.evaluate(()=>getSelection().removeAllRanges());
       await page.mouse.move(...px(from)); await page.mouse.down();

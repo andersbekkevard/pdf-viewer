@@ -627,6 +627,7 @@ def _straight_ascii_line(boxed: list[tuple], text: str) -> dict | None:
 # A baseline tilted less than this (degrees) is read as horizontal: the text
 # layer of a scan often follows a page that lay a little askew.
 MIN_TURN = 1.0
+_SPACE = (" ", None)
 _MIN_TURN_SIN2 = math.sin(math.radians(MIN_TURN)) ** 2
 
 
@@ -1019,11 +1020,11 @@ def _page_lines(page: pdfium.PdfPage, affine: tuple) -> list[dict]:
                     code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
             if code < 0x20 or code == 0xFFFF or 0xD800 <= code <= 0xDFFF:
                 if code == 0x09:
-                    chars.append((" ", None, i))
+                    chars.append((" ", None, i) if turn else _SPACE)
                 continue
             ch = chr(code)
             if ch.isspace():
-                chars.append((" ", None, i))
+                chars.append((" ", None, i) if turn else _SPACE)
                 continue
             if cython.compiled:
                 if api.loose_box(native_handle, i, cython.address(native_rect)):
