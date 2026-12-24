@@ -275,7 +275,9 @@ Reader opens validate an immutable `_source/source.pdf` snapshot before publishi
 its content hash. The local path (absolute, symlink components preserved) is
 tracked in `entry.json` with `source_refs`, `local_stamps` and page count. Reopening
 a changed registered path copies position, marks and zoom to newly seen content;
-page numbers stay the same and clamp to the new final page. Existing target-content
+page numbers stay the same and clamp to the new final page. A name chosen with
+`:rename` carries over, and so do the visits of an entry this replaces, so a
+document rebuilt often keeps its place in the library. Existing target-content
 state wins, preventing an unrelated source from overwriting it. Opening an unrelated
 path never copies state from another path. Identical bytes still share hash state.
 Both `/read?path=` and `/view-file-raw?<file-url>` use this registration path.

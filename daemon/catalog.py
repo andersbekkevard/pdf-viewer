@@ -42,6 +42,7 @@ class Activity(Protocol):
     def all_frecency(self) -> dict[str, dict]: ...
     def boost(self, hash_: str, n: int = 3) -> int: ...
     def forget(self, hash_: str) -> int: ...
+    def move(self, previous: str, current: str) -> int: ...
 
 
 class NullActivity:
@@ -52,6 +53,9 @@ class NullActivity:
         return 0
 
     def forget(self, hash_: str) -> int:
+        return 0
+
+    def move(self, previous: str, current: str) -> int:
         return 0
 
 
@@ -359,7 +363,8 @@ class CacheCatalog:
                     snapshot.replace(dest)
                 if inherit_state:
                     inherit(previous, hash_, len(pages))
-                manifest = self.register(hash_, source, path.stem)
+                # A new version of this path keeps the name chosen with :rename.
+                manifest = self.register(hash_, source, self._chosen_name(old) or path.stem)
                 # Track each browser-visible local alias independently.
                 refs = list(manifest.get("source_refs", [manifest.get("source_ref")]))
                 if source not in refs:
@@ -379,8 +384,18 @@ class CacheCatalog:
                         old.get("local_stamps", {}).pop(source, None)
                         self._write_manifest(previous, old)
                     else:
+                        # Replaced, not deleted: its opens still say how much
+                        # this document is read.
+                        self.activity.move(previous, hash_)
                         self.delete(previous)
                 return hash_, before, (dest, pages)
+
+    @classmethod
+    def _chosen_name(cls, manifest: dict) -> Optional[str]:
+        """An entry's name when it is not just the stem of one of its files."""
+        refs = manifest.get("source_refs", [manifest.get("source_ref")])
+        name = manifest.get("name")
+        return None if name in {cls._source_stem(ref) for ref in refs if ref} else name
 
     def has_bytes(self, path: pathlib.Path, hash_: str) -> bool:
         """Whether a local file holds exactly this entry's bytes."""

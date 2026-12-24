@@ -120,6 +120,17 @@ def forget(hash_: str) -> int:
         return 0
 
 
+def move(previous: str, current: str) -> int:
+    """Hand the visits of a replaced version to the one that took its place.
+    Returns rows moved; never raises."""
+    try:
+        with _connect() as conn:
+            cur = conn.execute("UPDATE visits SET hash = ? WHERE hash = ?", (current, previous))
+            return cur.rowcount or 0
+    except sqlite3.Error:
+        return 0
+
+
 def summary(top_n: int = 20) -> dict:
     with _connect() as conn:
         total = conn.execute("SELECT COUNT(*) FROM visits").fetchone()[0]

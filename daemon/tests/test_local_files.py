@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from starlette.requests import Request
 import main
 import state
+import visits
 from catalog import CacheCatalog, InvalidCatalogInput
 from reader import Reader
 from test_reader import _pdf
@@ -54,6 +55,34 @@ class LocalFiles(unittest.TestCase):
         self.assertEqual(state.get_all(new)['marks']['value']['a']['page'], 2)
         self.assertEqual(state.get_all(new)['zoom']['value'], '1.5')
         self.assertFalse((self.catalog.root / old).exists())
+
+    def test_a_new_version_keeps_its_name_and_reading_history(self):
+        with patch.object(visits, 'DB_PATH', self.root / 'visits.db'):
+            visits.init()
+            self.catalog.activity = visits
+            old = self.open()
+            self.catalog.rename(old, 'Thesis, chapter 2')
+            for _ in range(2): visits.record(old, 'reader')
+            before = visits.all_frecency()[old]
+            self.path.write_bytes(pdf(2))
+            new = self.open()
+            self.assertNotEqual(old, new)
+            self.assertEqual(self.catalog.entry_name(new), 'Thesis, chapter 2')
+            self.assertEqual(visits.all_frecency(), {new: before})
+            # A copy elsewhere keeps the old version, with its own history.
+            copy = self.root / 'copy.pdf'; copy.write_bytes(self.path.read_bytes())
+            self.assertEqual(self.open(copy), new)
+            self.path.write_bytes(pdf(3))
+            third = self.open()
+            self.assertEqual(self.catalog.entry_name(third), 'Thesis, chapter 2')
+            self.assertEqual(list(visits.all_frecency()), [new])
+
+    def test_a_moved_file_names_its_next_version_after_itself(self):
+        old = self.open()
+        moved = self.root / 'final.pdf'; self.path.rename(moved)
+        self.assertEqual(self.open(moved), old)
+        moved.write_bytes(pdf(2))
+        self.assertEqual(self.catalog.entry_name(self.open(moved)), 'final')
 
     def test_open_tab_snapshot_does_not_change_before_validated_reopen(self):
         old = self.open()
