@@ -1672,6 +1672,7 @@ def _located_reader(hash_: str, target: str, body: ExtensionLocateRequest, backg
         # The extension starts this request while its bridge and modules
         # load. An older client still gets just the reader address.
         pdf = _reader_source(hash_)
+        reader.recall(hash_, pdf)
         try:
             saved = state.get_all(hash_)
         except Exception:
@@ -1729,6 +1730,39 @@ def _finish_stream(upload: sources.Upload, last: bytes, source, meta: StreamMeta
                                     meta.modified or "", "browser")
     opens.resolved(source)
     return _located_reader(source.hash, _reader_target(source.hash), meta, background)
+
+
+class RevisitRequest(ExtensionLocateRequest):
+    etag: str = ""
+    modified: str = ""
+    size: int | None = None
+
+
+@app.post("/extension/revisit", response_class=_LocateResponse)
+def extension_revisit(body: RevisitRequest, background: BackgroundTasks = None):
+    """The stored reader for a web PDF whose response headers name the revision
+    already stored here, before any of its bytes have crossed. {} when the
+    headers do not prove that: the stream then opens the document as always."""
+    try:
+        source = catalog.resolve_source(body.url)
+    except InvalidCatalogInput:
+        return {}
+    if source.disabled or source.source_ref != body.url or not body.viewport:
+        return {}
+    source_dir = catalog.root / source.hash / "_source"
+    known = sources.conditional_headers(source_dir, source.source_ref, "browser")
+    if body.etag:
+        same = known.get("If-None-Match") == body.etag
+    else:
+        # A date alone has a resolution of one second. Require the length too.
+        same = (bool(body.modified) and "If-None-Match" not in known
+                and known.get("If-Modified-Since") == body.modified
+                and body.size == _reader_source(source.hash).stat().st_size)
+    if not same:
+        return {}
+    opens.resolved(source)
+    answer = _located_reader(source.hash, _reader_target(source.hash), body, background)
+    return answer if "shell" in answer else {}
 
 
 def _stream_source(request: Request, model=StreamMetadata):

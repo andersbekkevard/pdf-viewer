@@ -70,7 +70,7 @@
             import(asset('overlay-dom.js')), import(asset('overlay-commands.js')),
             import(asset('overlay-quickopen.js')), import(asset('overlay-matcher.js'))]);
     }
-    let stream = null, modules;
+    let stream = null, modules, known = null;
     if (!takenOver()) {
         if (document.contentType !== 'text/html' || location.search.includes(PASSTHROUGH)) return;
         if (location.protocol === 'file:') {
@@ -108,6 +108,12 @@
             // only on confirmation from the extension, and accept a
             // document only from our own private MIME frame.
             stream = await streamFromHandler();
+            if (stream.known) {
+                // The headers name the revision the daemon stores. Its reader
+                // replaces this wrapper, private frame included, as for a file.
+                known = stream.known;
+                stream = null;
+            }
         }
     }
 
@@ -119,7 +125,8 @@
     function streamFromHandler() {
         const fresh = performance.getEntriesByType('navigation')[0]?.type === 'navigate';
         const firstPage = pageNumber(location.hash) <= 1;
-        const headers = chrome.runtime.sendMessage({ type: 'pdfv-response', fresh, firstPage }).catch(() => false);
+        const headers = chrome.runtime.sendMessage({ type: 'pdfv-response', fresh, firstPage,
+            page: pageNumber(explicitHash()), viewport: window.innerWidth + 'x' + window.devicePixelRatio }).catch(() => false);
         return new Promise(resolve => {
             let deliver, finish, paint;
             const answer = new Promise(done => { deliver = done; });
@@ -134,7 +141,12 @@
                 // A normal reload revalidates as a navigation in this tab,
                 // preserving credentials, redirects and attachment handling.
                 const nav = performance.getEntriesByType('navigation')[0];
-                if (confirmed?.cached && nav?.transferSize === 0 && nav.type !== 'reload') {
+                const unchecked = confirmed?.cached && nav?.transferSize === 0 && nav.type !== 'reload';
+                if (confirmed?.known) {
+                    resolve({ known: { ...confirmed, unchecked } });
+                    return;
+                }
+                if (unchecked) {
                     refreshing = true;
                     location.reload();
                     return;
@@ -148,6 +160,7 @@
                     started = true;
                     headers.then(data => {
                         if (refreshing) return;
+                        if (data?.known) return reply({ known: true });
                         resolve({ answer, finished, artwork });
                         const nav = performance.getEntriesByType('navigation')[0];
                         reply({ viewport: window.innerWidth + 'x' + window.devicePixelRatio,
@@ -177,6 +190,31 @@
             }
             chrome.runtime.onMessage.addListener(receive);
         });
+    }
+
+    // Chrome answered from its cache without asking the site. Show the stored
+    // copy and ask now: the reader is only right if the site still has it. A
+    // new version, a sign-in page or an error is a reload, which revalidates
+    // as an ordinary navigation. Out of reach, the stored copy stays.
+    function checkSource(url, { etag, modified }) {
+        const headers = {};
+        if (etag) headers['If-None-Match'] = etag;
+        if (modified) headers['If-Modified-Since'] = modified;
+        const controller = new AbortController();
+        fetch(url, { mode: 'same-origin', credentials: 'same-origin', cache: 'no-store', redirect: 'manual',
+            headers, signal: controller.signal }).then(response => {
+            const same = response.status === 304 || (response.status === 200
+                && (etag ? response.headers.get('etag') === etag : response.headers.get('last-modified') === modified));
+            controller.abort();
+            if (!same) location.reload();
+        }, () => {});
+    }
+
+    // A fragment written by this tab follows the visible page. On a reload
+    // resume the passage. Opening the identical URL in a new tab is still an
+    // explicit page request and must win over that document's saved state.
+    function explicitHash() {
+        return history.state?.pdfvFragment === location.hash ? '' : location.hash;
     }
 
     function takenOver() {
@@ -226,12 +264,8 @@
     // The page: an empty document at this URL, before anything paints.
     // ------------------------------------------------------------------
 
-    // A fragment written by this tab follows the visible page. On a reload
-    // resume the passage. Opening the identical URL in a new tab is still an
-    // explicit page request and must win over that document's saved state.
-    const resuming = !!location.hash && history.state?.pdfvFragment === location.hash;
-    const requestedHash = resuming ? '' : location.hash;
-    const keptPlace = resuming ? history.state.pdfvPlace : null;
+    const requestedHash = explicitHash();
+    const keptPlace = location.hash && !requestedHash ? history.state.pdfvPlace : null;
     const pageUrl = location.href.split('#')[0];
     const requestedPage = pageNumber(requestedHash);
     // Read the viewport before attaching the opening message. Otherwise
@@ -239,13 +273,14 @@
     const viewport = window.innerWidth + 'x' + window.devicePixelRatio;
     // The legacy text wrapper must claim its own response before locate.
     // Use the PDF tab's first-party session when no MIME stream is available.
-    const claim = !stream && /^https?:/.test(pageUrl)
+    const claim = !stream && !known && /^https?:/.test(pageUrl)
         ? chrome.runtime.sendMessage({ type: 'pdfv-browser-claim', url: pageUrl }).catch(() => null)
         : null;
-    const locate = stream ? stream.answer : chrome.runtime.sendMessage({ type: 'pdfv-locate', url: pageUrl,
+    const locate = stream ? stream.answer : known ? Promise.resolve(known.known) : chrome.runtime.sendMessage({ type: 'pdfv-locate', url: pageUrl,
         page: requestedPage, viewport }).catch(() => null);
     // Stop the PDF download or native file viewer before starting imports.
     if (!stream && !modules) window.stop();
+    if (known?.unchecked) checkSource(pageUrl, known);
     modules ||= loadModules();
     const storage = chrome.storage.local.get(null).catch(() => ({}));
 

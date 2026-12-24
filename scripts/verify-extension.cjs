@@ -310,7 +310,8 @@ function startOrigin(log, port = ORIGIN_PORT) {
         const n = (cacheOpens.get(url.pathname) || 0) + 1;
         cacheOpens.set(url.pathname, n);
         const policy = url.pathname.endsWith('daily.pdf') ? 'private, max-age=86400' : 'private, no-cache';
-        const headers = { 'Cache-Control': policy, ETag: n <= 2 ? '"original"' : '"changed"' };
+        const headers = { 'Cache-Control': policy, ETag: n <= 2 ? '"original"' : '"changed"',
+          'Content-Security-Policy': "default-src 'none'" };
         if (n === 2 && req.headers['if-none-match'] === headers.ETag) {
           res.writeHead(304, headers).end();
           return;
@@ -1546,20 +1547,31 @@ async function main() {
       // Both a disk hit and a validated 304 set webRequest.fromCache.
       if (nativeStream) {
         for (const pathname of ['/open/daily.pdf', '/open/validate.pdf']) {
+          // daily.pdf comes out of Chrome's cache without a question to the
+          // host. The stored copy then shows at once and is checked behind it.
+          const unasked = pathname.endsWith('daily.pdf');
           let original;
-          const counts = [], requests = [];
+          const counts = [], requests = [], uploads = [];
+          const pageCount = () => page.locator('.pf').count().catch(() => 0);
+          const onUpload = request => { if (request.url() === DAEMON + '/extension/stream') uploads.push(request.url()); };
+          context.on('request', onUpload);
           for (let n = 0; n < 3; n++) {
             await page.goto('about:blank');
             const offset = originLog.length;
             await gotoLoose(page, ORIGIN + pathname);
+            if (unasked && n === 2) await waitFor(async () => { const c = await pageCount(); return c && c !== 10; }, 10000);
             const hash = await waitFor(() => readerHash(page), 10000);
             if (n === 0) original = hash;
-            counts.push(hash && hash === original && await readerReady(page) ? await page.locator('.pf').count() : 0);
+            counts.push(hash && hash === original && await readerReady(page) ? await pageCount() : 0);
+            await sleep(300);
             requests.push(originLog.slice(offset).filter(r => r.path === pathname));
+            if (n === 1) check(pathname + ' opens again without reading its bytes again', uploads.length === 1, String(uploads.length));
           }
-          check(pathname + ' checks the host once per open, reuses a 304 and displays a replacement',
+          context.off('request', onUpload);
+          const modes = unasked ? [['navigate'], ['same-origin'], ['same-origin', 'navigate']] : [['navigate'], ['navigate'], ['navigate']];
+          check(pathname + ' checks the host on every open, reuses a 304 and displays a replacement',
             counts[0] === 10 && counts[1] === 10 && counts[2] > 0 && counts[2] !== 10 &&
-            requests.every((hits, i) => hits.length === 1 && hits[0].mode === 'navigate' &&
+            requests.every((hits, i) => hits.map(r => r.mode).join() === modes[i].join() &&
               (!i || hits[0].conditional === '"original"')), JSON.stringify({ counts, requests }));
         }
       }

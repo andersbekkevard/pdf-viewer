@@ -525,6 +525,50 @@ class Reader:
             self._sizes[key] = cached
         return cached
 
+    def _structure_path(self, hash_: str) -> pathlib.Path:
+        return self.entry_dir(hash_) / "structure.json"
+
+    def _structure(self, hash_: str, pdf: pathlib.Path) -> dict | None:
+        """Page sizes and outline kept from an earlier open of this revision."""
+        try:
+            data = orjson.loads(self._structure_path(hash_).read_bytes())
+            if data["stamp"] != self._text_stamp(pdf) or not isinstance(data["outline"], list):
+                return None
+            data["sizes"] = [(float(width), float(height)) for width, height in data["sizes"]]
+            return data
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def recall(self, hash_: str, pdf: pathlib.Path) -> None:
+        """Before an open: page sizes from disk, so that opening a document
+        again after a daemon restart needs no PDFium worker."""
+        key = self._sizes_key(pdf)
+        if key not in self._sizes:
+            data = self._structure(hash_, pdf)
+            if data is not None:
+                self._sizes[key] = data["sizes"]
+
+    def _outline(self, hash_: str, pdf: pathlib.Path) -> concurrent.futures.Future:
+        data = self._structure(hash_, pdf)
+        if data is None:
+            return self._submit(pdfium_doc.outline, str(pdf))
+        done: concurrent.futures.Future = concurrent.futures.Future()
+        done.kept = True
+        done.set_result(data["outline"])
+        return done
+
+    def _keep_structure(self, hash_: str, stamp: list, sizes: list, outline: list) -> None:
+        if not (self.root / hash_).is_dir():
+            return  # deleted meanwhile: do not bring it back
+        path = self._structure_path(hash_)
+        tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_bytes(orjson.dumps({"stamp": stamp, "sizes": sizes, "outline": outline}))
+            tmp.replace(path)
+        except OSError:
+            tmp.unlink(missing_ok=True)
+
     # ------------------------------------------------------------------ text
     def range_count(self, pdf: pathlib.Path) -> int:
         return -(-len(self.sizes(pdf)) // TEXT_RANGE_PAGES)
@@ -642,12 +686,13 @@ class Reader:
         text, starting it alongside the outline and title on a cold open.
         Never store this partial response as a complete shell.
         """
+        stamp = self._text_stamp(pdf)
         sizes = self.sizes(pdf)
         page = page if isinstance(page, int) and 1 <= page <= len(sizes) else 1
-        outline = self._submit(pdfium_doc.outline, str(pdf))
+        outline = self._outline(hash_, pdf)
         bodies: list[str | None] = [None] * len(sizes)
         k, offset = divmod(page - 1, TEXT_RANGE_PAGES)
-        cached = self._cached_range(hash_, k, self._text_stamp(pdf))
+        cached = self._cached_range(hash_, k, stamp)
         if cached and offset < len(cached):
             bodies[page - 1] = cached[offset]
             first = None
@@ -670,6 +715,8 @@ class Reader:
             ahead = min(4, max(1, (self.workers - 1) // 2))
             for index in range(k, min(k + ahead, self.range_count(pdf))):
                 self._start_range(hash_, pdf, index)
+        if not hasattr(outline, "kept") and stamp == self._text_stamp(pdf):
+            self._opening_threads.submit(self._keep_structure, hash_, stamp, sizes, entries)
         stat = pdf.stat()
         return document.replace(f"/r/{hash_}/p/", f"/r/{hash_}/rev/{stat.st_mtime_ns}-{stat.st_size}/p/")
 
@@ -705,7 +752,7 @@ class Reader:
                 wanted = set()  # Fetch uncached text after the raster can paint.
             # The outline and metadata first: they are quick, and the pool
             # runs tasks in the order they were submitted.
-            outline_task = self._submit(pdfium_doc.outline, str(pdf))
+            outline_task = self._outline(hash_, pdf)
             started = {k: self._extract_start(pdf, k, count, urgent=True)
                        for k in sorted(wanted) if k < ranges and cached[k] is None}
             outline = outline_task.result()

@@ -40,6 +40,7 @@ interface without launching FastAPI or a browser.
 │   ├── meta.json        title, author, page count, file size, printed title (from PDFium)
 │   └── reader/          derived reader artifacts, safe to delete (docs/reader.md)
 │       ├── shell.html   page frames, text lines, links, outline (once all text exists)
+│       ├── structure.json  page sizes and outline, so a reopening needs no PDFium worker
 │       ├── text/<k>.json   text and link markup of pages 32k+1…32k+32
 │       ├── icon-v<N>.png   tab icon cut from the first figure (or icon-v<N>.none)
 │       └── px/<width>/<page>.{jpg,png}   rasters by device width, size-limited

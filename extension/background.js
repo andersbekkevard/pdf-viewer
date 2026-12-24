@@ -860,6 +860,17 @@ async function locatePdf(url, page, viewport) {
     }
 }
 
+// The headers can already name the exact revision the daemon stores. Its
+// reader then opens without reading the PDF again (docs/in-place.md).
+async function revisitPdf(request) {
+    const resp = await fetch(DAEMON + '/extension/revisit', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(request), cache: 'no-store',
+    });
+    const answer = resp.ok ? await resp.json() : null;
+    return answer?.shell ? answer : null;
+}
+
 chrome.webRequest.onResponseStarted.addListener((details) => {
     const { tabId, responseHeaders } = details;
     // File reloads can carry the reader's fragment in this event. Match
@@ -874,23 +885,26 @@ chrome.webRequest.onResponseStarted.addListener((details) => {
     const stream = !file && streamPdfs && marked && pdf;
     if (file ? !pdf : !stream && !(marked && /^text\/plain\b/i.test(type))) return;
     const entry = { url, documentId: details.documentId };
+    const page = Number(fragment.match(/(?:^|&)page=(\d+)/i)?.[1])
+        || parseInt(fragment.match(/^pf([0-9a-f]+)$/i)?.[1] || '', 16) || 0;
     if (stream) {
+        const get = name => responseHeaders.find(h => h.name.toLowerCase() === name)?.value;
         // Chrome filters ETag out of getStreamInfo(). Keep only this
         // response's validator until the matching document starts.
-        entry.stream = {
-            etag: responseHeaders.find(h => h.name.toLowerCase() === 'etag')?.value || '',
-            cached: details.fromCache === true,
-        };
+        const modified = get('last-modified') || '';
+        entry.stream = { etag: get('etag') || '', modified, cached: details.fromCache === true };
+        if (entry.stream.etag || modified) {
+            entry.revisit = { url, page, viewport: lastViewport, etag: entry.stream.etag, modified,
+                size: Number(get('content-length')) || null };
+            if (lastViewport) entry.known = revisitPdf(entry.revisit).catch(() => null);
+        }
         if (!entry.stream.cached && url.startsWith(arxivRoot)) {
-            const get = name => responseHeaders.find(h => h.name.toLowerCase() === name)?.value;
             const meta = { url, disposition: get('content-disposition'), modified: get('last-modified'),
                 etag: entry.stream.etag };
             const revision = arxivRevision(meta, { get, has: name => get(name) != null });
             if (revision) entry.paper = { revision, meta };
         }
     } else if (file && lastViewport) {
-        const page = Number(fragment.match(/(?:^|&)page=(\d+)/i)?.[1])
-            || parseInt(fragment.match(/^pf([0-9a-f]+)$/i)?.[1] || '', 16) || 0;
         entry.result = locatePdf(url, page, lastViewport);
     }
     opening.set(tabId, entry);
@@ -918,7 +932,15 @@ async function onPageMessage(message, sender) {
         if (entry.stream) {
             opening.delete(tabId);
             if (entry.paper && message.fresh) entry.stream.ticket = prepareTail(tabId, entry, message.firstPage);
-            return entry.stream;
+            const { revisit } = entry;
+            if (revisit && (!entry.known || (message.page && message.page !== revisit.page))) {
+                // A restarted worker had no viewport yet, or the address
+                // names a page the response event did not carry.
+                entry.known = revisitPdf({ ...revisit, page: message.page, viewport: message.viewport }).catch(() => null);
+            }
+            const known = await entry.known;
+            if (known) discardTail(tabId);
+            return known ? { ...entry.stream, known } : entry.stream;
         }
         return entry.url.startsWith('file:');
     }

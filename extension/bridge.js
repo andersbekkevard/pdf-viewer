@@ -414,9 +414,10 @@ async function receiveStream() {
         send = (type, extra) => chrome.tabs.sendMessage(info.tabId, { type, url, ...extra }, { frameId: 0 });
         const headers = new Headers(info.responseHeaders);
         if (Number(headers.get('content-length')) > max) throw new Error('source too large');
-        const [top, response] = await Promise.all([
-            send('pdfv-stream-start'), fetch(info.streamUrl),
-        ]);
+        const starting = send('pdfv-stream-start');
+        const [top, response] = await Promise.all([starting, fetch(info.streamUrl)]);
+        // The page opened the stored reader and is removing this frame.
+        if (top?.known) return response.body?.cancel();
         if (!top || !response.ok) throw new Error('no matching tab or stream');
         const page = Number(top.hash.match(/[#&]page=(\d+)/i)?.[1])
             || parseInt(top.hash.match(/^#pf([0-9a-f]+)$/i)?.[1] || '', 16) || 0;

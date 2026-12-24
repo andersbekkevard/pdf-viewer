@@ -4,6 +4,7 @@ import base64
 import json
 import pathlib
 import tempfile
+import time
 import unittest
 import urllib.parse
 from unittest.mock import patch
@@ -108,6 +109,66 @@ class InPlace(unittest.TestCase):
         asyncio.run(main.extension_stream(_Stream(url, replacement), BackgroundTasks()))
         self.assertEqual(stored.read_bytes(), replacement)
         self.assertEqual(len(list(stored.parent.glob('*.pdf'))), 1)
+
+    def test_known_revision_opens_from_its_headers_and_nothing_less_does(self):
+        url, body = 'https://example.org/notes.pdf?v=1', pdf(3)
+        headers = {'etag': '"one"', 'modified': 'Fri, 12 Apr 2024 23:47:34 GMT'}
+        revisit = lambda **change: main.extension_revisit(main.RevisitRequest(
+            **{'url': url, 'viewport': '1200x2', 'size': len(body), **headers, **change}), BackgroundTasks())
+        self.assertEqual(revisit(), {})  # nothing stored
+        asyncio.run(main.extension_stream(_Stream(url, body, **headers), BackgroundTasks()))
+        answer = revisit(page=2)
+        self.assertIn('id="pf3"', answer['shell'])
+        self.assertIn('/p/2/', answer['preload'])
+        for change in ({'etag': '"two"'}, {'etag': ''}, {'etag': '', 'modified': ''}, {'viewport': ''},
+                       {'url': 'https://example.org/notes.pdf?v=2'}, {'url': 'ftp://example.org/notes.pdf'}):
+            with self.subTest(change=change):
+                self.assertEqual(revisit(**change), {})
+        stored = self.catalog.source_pdf(url_hash(url))
+        stored.write_bytes(pdf(4))  # not the bytes those headers described
+        self.assertEqual(revisit(), {})
+
+        # Without a tag the date needs the length as well.
+        dated = {'modified': headers['modified']}
+        asyncio.run(main.extension_stream(_Stream(url, body, **dated), BackgroundTasks()))
+        self.assertIn('shell', revisit(etag=''))
+        self.assertEqual(revisit(etag='', size=len(body) + 1), {})
+        self.assertEqual(revisit(etag='', size=None), {})
+        self.catalog.set_disabled(url_hash(url), True)
+        self.assertEqual(revisit(etag=''), {})
+
+    def test_opening_again_needs_no_pdfium_worker(self):
+        self.locate_ready()
+        fresh = Reader(self.catalog.root)  # a restarted daemon
+        with patch.object(main, 'reader', fresh), \
+                patch.object(fresh, '_submit', side_effect=AssertionError('used a worker')):
+            answer = main.extension_locate(main.ExtensionLocateRequest(url=self.path.as_uri(), viewport='1200x2'), _Request())
+        self.assertIn('id="pf3"', answer['shell'])
+        self.assertTrue(answer['png'])
+
+    def test_kept_structure_is_exact_and_belongs_to_one_revision(self):
+        hash_, first = self.locate_ready()
+        path = self.catalog.root / hash_ / 'reader' / 'structure.json'
+        source = self.catalog.source_pdf(hash_)
+        again = Reader(self.catalog.root)
+        again.recall(hash_, source)
+        self.assertEqual(again.sizes(source), self.reader._run(main.pdfium_doc.page_sizes, str(source)))
+        self.assertEqual(json.loads(path.read_text())['outline'],
+                         self.reader._run(main.pdfium_doc.outline, str(source)))
+        for broken in ('', '[]', '{}', json.dumps({**json.loads(path.read_text()), 'sizes': [None]}),
+                       json.dumps({**json.loads(path.read_text()), 'stamp': ['old']})):
+            path.write_text(broken)
+            self.assertIsNone(again._structure(hash_, source), broken)
+
+    def locate_ready(self):
+        """Open the local file and wait until everything a reopen reads is stored."""
+        for _ in range(100):
+            answer = main.extension_locate(main.ExtensionLocateRequest(url=self.path.as_uri(), viewport='1200x2'), _Request())
+            entry = self.catalog.root / answer['hash'] / 'reader'
+            if answer.get('png') and (entry / 'structure.json').is_file() and (entry / 'text' / '0.json').is_file():
+                return answer['hash'], answer
+            time.sleep(.05)
+        self.fail('the first open never settled')
 
     def test_stream_refuses_invalid_sources_and_never_replaces_a_disabled_file(self):
         url = 'https://example.com/paper'

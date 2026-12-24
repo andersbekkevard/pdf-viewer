@@ -13,6 +13,7 @@ the retirement of that engine. The reader is the only way a document is shown.
 | `POST /extension/stream` | Stores Chrome's original inline PDF response and returns the reader at the source address. |
 | `POST /extension/landing` | Tries the requested page from bounded in-memory sections. Never stores a PDF, reading state or visit. |
 | `POST /extension/locate` | Resolves a local file or compatibility open. With a viewport, includes the reading state, landing shell and predicted image address when available. |
+| `POST /extension/revisit` | The same answer for a web PDF whose response headers name the revision already stored; `{}` otherwise ([in-place.md](in-place.md)). |
 | `GET /read?path=<file>` | Registers the local PDF under its content hash and redirects to `/r/<hash>/`. The file is read in place. |
 | `GET /read?url=<url>`, `GET /read-raw?<url>` | Downloads the PDF once into `<hash>/_source/`, registers it and redirects. |
 | `GET /r/<hash>/<slug>` | The same shell at its titled address. The shell replaces `/r/<hash>/` (and the `_open` query) in the address bar with `/r/<hash>/<slug>`, the document title in lower-case hyphenated words (`reader.slug`); any slug serves the shell, so an address survives a rename. |

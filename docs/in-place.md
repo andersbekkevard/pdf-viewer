@@ -24,9 +24,22 @@ response arrives, as described below.
    top-level script start module imports and connect the hidden bridge
    while Chrome loads the handler. It also supplies the response's ETag,
    which Chrome filters out of the stream metadata. Navigation, expiry
-   and closing the tab clear pending work. A response served entirely
-   from Chrome's cache gets one normal reload to validate it in the same
-   browser session. A response already validated by the host can also set
+   and closing the tab clear pending work.
+   **A revision the daemon already stores is not read again.** The worker
+   sends the response's address, `ETag`, date and length to
+   `POST /extension/revisit`. When they are the ones stored with the file
+   (without an `ETag`, both the date and the length), the answer is the same
+   landing reader as below, and `page.js` mounts it as it does a local file,
+   closing the handler and its stream. Any difference answers `{}` and the
+   steps below run.
+   A response served entirely from Chrome's cache says nothing about the
+   host's current version. The stored copy is shown at once and the host is
+   asked behind it, with the same validators and the tab's own session
+   (`checkSource`). A 304 leaves the page alone; a new version, a redirect
+   to a sign-in page or an error reloads the tab, which opens whatever the
+   host now has. With no connection the stored copy stays. When the daemon
+   does not store that revision the tab reloads first, once.
+   A response already validated by the host can also set
    `fromCache` but transferred response headers, so it proceeds directly.
 2. **Read the original bytes.** The private handler checks the original
    address with the top-level script and reads the browser's one-use
