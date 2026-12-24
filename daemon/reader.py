@@ -45,7 +45,9 @@ import ocr
 import pdfium_doc
 
 # Bump when the shell markup changes, so cached shells are rebuilt.
-SHELL_VERSION = 14
+SHELL_VERSION = 15
+# Bump when the same page is drawn differently, so kept images are redrawn.
+RASTER_VERSION = 2
 REPRESENTATION = "raster-v1"
 MIN_RASTER_WIDTH = 1
 MAX_RASTER_WIDTH = 6000
@@ -1036,7 +1038,7 @@ class Reader:
                     0 <= row * size < height):
                 raise IndexError(tile)
         stat = pdf.stat()
-        revision = f"{stat.st_mtime_ns}-{stat.st_size}"
+        revision = f"{stat.st_mtime_ns}-{stat.st_size}-v{RASTER_VERSION}"
         directory = self.entry_dir(hash_) / "px" / revision / str(width)
         if tile is not None:
             return directory / f"{page}-tiles" / f"{column}-{row}.png", width

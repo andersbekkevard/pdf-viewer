@@ -30,6 +30,30 @@ TWO_PAGES = _pdf([
 HASH = "ab" * 8
 
 
+def _filled_form() -> bytes:
+    """One page whose only ink is the appearance of a filled-in text field."""
+    ink = b"0 0 0 rg 0 0 200 40 re f"
+    return _pdf([
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Annots [4 0 R] >>",
+        b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (x) /F 4 /P 3 0 R "
+        b"/Rect [50 100 250 140] /AP << /N 5 0 R >> >>",
+        b"<< /Type /XObject /Subtype /Form /BBox [0 0 200 40] /Length %d >>\nstream\n" % len(ink)
+        + ink + b"\nendstream",
+    ])
+
+
+class FormTest(unittest.TestCase):
+    def test_the_first_render_of_a_document_draws_its_filled_fields(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = pathlib.Path(temp) / "form.pdf"
+            path.write_bytes(_filled_form())
+            for attempt in ("first", "second"):
+                image = Image.open(io.BytesIO(reader.pdfium_doc.render_png(str(path), 0, 300))).convert("L")
+                self.assertLess(image.getpixel((150, 180)), 40, attempt)
+
+
 class PngTest(unittest.TestCase):
     def test_bulk_file_callback_preserves_the_bytes_across_a_section_boundary(self):
         data = bytes(range(256)) * 8192

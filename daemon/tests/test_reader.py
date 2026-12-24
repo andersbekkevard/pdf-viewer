@@ -121,6 +121,63 @@ class NamedSectionTest(unittest.TestCase):
             self.assertIsNone(pdfium_doc.named_destination(path, "名前"))
 
 
+# Bookmarks and links that name a section the ways publishers do. Pages 1-3
+# are cropped (the visible page starts at 82, 97), page 4 is turned a quarter.
+DEST_PDF = _pdf([
+    b"<< /Type /Catalog /Pages 2 0 R /Outlines 7 0 R >>",
+    b"<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 6 0 R] /Count 4 >>",
+    b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /CropBox [82 97 513 747] /Annots ["
+    + _link(b"100 600 150 612", b"/Dest [4 0 R /FitH 500]") + b" "
+    + _link(b"100 500 150 512", b"/Dest [4 0 R /FitH null]") + b"] >>",
+    b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /CropBox [82 97 513 747] >>",
+    b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /CropBox [82 97 513 747] >>",
+    b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Rotate 90 >>",
+    b"<< /Type /Outlines /First 8 0 R /Last 14 0 R /Count 7 >>",
+    *(b"<< /Title (%s) /Parent 7 0 R /Dest %s %s >>" % (
+        title, dest, b"/Next %d 0 R" % (number + 1) if number < 14 else b"")
+      for number, (title, dest) in enumerate((
+          (b"point", b"[4 0 R /XYZ 100 500 0]"),
+          (b"height", b"[5 0 R /FitH 500]"),
+          (b"box", b"[5 0 R /FitR 100 200 300 500]"),
+          (b"page", b"[4 0 R /Fit]"),
+          (b"open point", b"[5 0 R /XYZ null null null]"),
+          (b"open height", b"[5 0 R /FitH null]"),
+          (b"turned", b"[6 0 R /XYZ 100 500 0]")), start=8)),
+])
+
+
+class DestinationTest(unittest.TestCase):
+    """A bookmark or link lands on what it names, however it names it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.path = str(pathlib.Path(cls.temp.name) / "dest.pdf")
+        pathlib.Path(cls.path).write_bytes(DEST_PDF)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def test_bookmarks(self):
+        found = {entry["title"]: (entry["page"], entry["x"] and round(entry["x"]), entry["y"] and round(entry["y"]))
+                 for entry in pdfium_doc.outline(self.path)}
+        self.assertEqual(found, {
+            "point": (2, 18, 247),        # 747 - 500, below the crop's own top
+            "height": (3, None, 247),
+            "box": (3, 18, 247),
+            "page": (2, None, None),
+            "open point": (3, None, None),  # the page top, never its foot
+            "open height": (3, None, None),
+            "turned": (4, 500, 100),
+        })
+
+    def test_links(self):
+        named, open_height = pdfium_doc.page_links(self.path, 0)
+        self.assertEqual((named["dest"]["page"], round(named["dest"]["y"])), (2, 247))
+        self.assertEqual(open_height["dest"], {"page": 2, "x": None, "y": None})
+
+
 class LinkHtmlTest(unittest.TestCase):
     def shell(self, links):
         return reader.build_shell("abc", "T", [(612.0, 792.0)], [], [[]], [links])

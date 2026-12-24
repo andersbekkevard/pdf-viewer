@@ -441,16 +441,38 @@ def outline(path: str) -> list[dict]:
     x and y are page px from the top-left corner, or None when the
     destination names no position.
     """
-    return _outline(open_document(path))
+    return _outline(open_document(path), _doc_key(path))
 
 
-def _outline(pdf: pdfium.PdfDocument) -> list[dict]:
-    sizes: dict[int, tuple[float, float]] = {}
+def _dest_point(dest) -> tuple[float | None, float | None]:
+    """The point a destination shows at the top of the window, in page space.
+    A coordinate it leaves open is None (the page's own edge)."""
+    has_x, has_y, has_zoom = ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
+    x, y, zoom = ctypes.c_float(), ctypes.c_float(), ctypes.c_float()
+    if raw.FPDFDest_GetLocationInPage(dest, has_x, has_y, has_zoom, x, y, zoom):
+        return (float(x.value) if has_x.value and math.isfinite(x.value) else None,
+                float(y.value) if has_y.value and math.isfinite(y.value) else None)
+    # The call above answers for /XYZ only. Journal publishers and Acrobat
+    # often name a section by its height alone (/FitH) or by a box (/FitR).
+    count, values = ctypes.c_ulong(), (raw.FS_FLOAT * 4)()
+    view = raw.FPDFDest_GetView(dest, count, values)
+    if view in (raw.PDFDEST_VIEW_FITH, raw.PDFDEST_VIEW_FITBH) and count.value >= 1:
+        # PDFium reads an open (null) height as 0, the foot of the page.
+        left, top = None, float(values[0]) or None
+    elif view == raw.PDFDEST_VIEW_FITR and count.value >= 4:
+        left, top = float(values[0]), float(values[3])
+    else:
+        return None, None
+    return left, top if top is not None and math.isfinite(top) else None
+
+
+def _outline(pdf: pdfium.PdfDocument, key: tuple[str, int, int] | None = None) -> list[dict]:
     out = []
     try:
         items = list(pdf.get_toc(max_depth=12))
     except Exception:
         return out
+    points = []
     for item in items:
         try:
             title = item.get_title()
@@ -458,23 +480,55 @@ def _outline(pdf: pdfium.PdfDocument) -> list[dict]:
             index = dest.get_index() if dest is not None else None
             if index is None or index < 0 or index >= len(pdf):
                 continue
-            x = y = None
-            try:
-                pos = dest.get_view()[1]
-                if index not in sizes:
-                    sizes[index] = pdf.get_page_size(index)
-                if len(pos) >= 2:
-                    px, py = pos[0], pos[1]
-                    if px is not None and math.isfinite(px):
-                        x = max(0.0, float(px))
-                    if py is not None and math.isfinite(py):
-                        y = max(0.0, sizes[index][1] - float(py))
-            except Exception:
-                pass
-            out.append({"level": item.level, "title": title or "", "page": index + 1, "x": x, "y": y})
+            points.append((index, *_dest_point(dest)))
+            out.append({"level": item.level, "title": title or "", "page": index + 1, "x": None, "y": None})
         except Exception:
             continue
+    affines = _outline_affines(pdf, key, [index for index, x, y in points if x is not None or y is not None])
+    for entry, (index, x, y) in zip(out, points):
+        if x is None and y is None:
+            continue
+        entry["x"], entry["y"] = _page_px(affines[index], x, y)
     return out
+
+
+def _page_px(affine: tuple, x: float | None, y: float | None) -> tuple[float | None, float | None]:
+    """A destination's point in page px, for an upright page (x, height − y).
+    On a page turned a quarter the axes swap, so a coordinate that depends
+    on the one left open stays open too."""
+    a, b, c, d, e, f = affine
+    turned = abs(a) < abs(b)
+    across, down = (y, x) if turned else (x, y)
+    return (None if across is None else max(0.0, a * (x or 0.0) + c * (y or 0.0) + e),
+            None if down is None else max(0.0, b * (x or 0.0) + d * (y or 0.0) + f))
+
+
+def _outline_affines(pdf: pdfium.PdfDocument, key, indices: list[int]) -> dict[int, tuple]:
+    """Page index → page-space-to-page-px affine for the bookmarks' pages.
+
+    Only a loaded page tells its crop box and rotation, and loading every
+    target of a book would hold up its first page. Pages of one size are
+    almost always made alike, so load the first and last target of each
+    size, and the others only when those two are cropped or rotated.
+    Without a key (a partly received file) no page is loaded.
+    """
+    sizes = {index: pdf.get_page_size(index) for index in indices}
+    affines = {index: (1.0, 0.0, 0.0, -1.0, 0.0, height) for index, (_, height) in sizes.items()}
+    if key is None:
+        return affines
+    groups: dict[tuple, list[int]] = {}
+    for index, (width, height) in sizes.items():
+        groups.setdefault((round(width), round(height)), []).append(index)
+    for group in groups.values():
+        samples = {group[0], group[-1]}
+        plain = True
+        for index in samples:
+            exact = _page_affine(key, index)
+            plain = plain and all(abs(a - b) < 0.01 for a, b in zip(exact, affines[index]))
+        if not plain:
+            for index in group:
+                affines[index] = _page_affine(key, index)
+    return affines
 
 
 # ----------------------------------------------------------------------------
@@ -993,25 +1047,13 @@ def _dest_target(pdf: pdfium.PdfDocument, dest, key: tuple[str, int, int]) -> di
     index = raw.FPDFDest_GetDestPageIndex(pdf, dest)
     if index < 0 or index >= len(pdf):
         return None
-    has_x, has_y, has_zoom = ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
-    x, y, zoom = ctypes.c_float(), ctypes.c_float(), ctypes.c_float()
     out = {"page": index + 1, "x": None, "y": None}
-    if not raw.FPDFDest_GetLocationInPage(dest, has_x, has_y, has_zoom, x, y, zoom):
+    px, py = _dest_point(dest)
+    if px is None and py is None:
         return out
-    if not (has_x.value or has_y.value):
-        return out
-    a, b, c, d, e, f = _page_affine(key, index)
-    # A missing coordinate keeps the page edge it names: left or top.
-    px = float(x.value) if has_x.value and math.isfinite(x.value) else None
-    py = float(y.value) if has_y.value and math.isfinite(y.value) else None
     # The target page's own transform, so rotation and crop box apply as they
-    # do to the text; for an upright page this is (x, height − y).
-    if px is not None:
-        dx = a * px + c * (py if py is not None else 0.0) + e
-        out["x"] = max(0.0, dx)
-    if py is not None:
-        dy = b * (px if px is not None else 0.0) + d * py + f
-        out["y"] = max(0.0, dy)
+    # do to the text.
+    out["x"], out["y"] = _page_px(_page_affine(key, index), px, py)
     return out
 
 
@@ -1297,6 +1339,12 @@ def render_raster(path: str, index: int, width_px: int, fmt: str = "png",
 
 
 def _render(pdf, index, width_px, fmt, tile):
+    # Before the page: PDFium draws the fields of a form only on pages loaded
+    # with the form environment. A page loaded first came out without them.
+    try:
+        pdf.init_forms()
+    except Exception:
+        pass
     page = pdf[index]
     try:
         page_width, page_height = page.get_size()
@@ -1320,10 +1368,6 @@ def _render(pdf, index, width_px, fmt, tile):
                     max(0, math.ceil(page_width * scale) - end_x - bleed), start_y)
             tile_box = (x - start_x, y - start_y, end_x - start_x, end_y - start_y)
             crop = tuple((cut - 0.5) / scale if cut else 0 for cut in cuts)
-        try:
-            pdf.init_forms()
-        except Exception:
-            pass
         # The PNG encoder reads RGB rows, Pillow's JPEG encoder reads RGBX.
         maker = _png_bitmap if fmt == "png" and tile_box is None else pdfium.PdfBitmap.new_native
         bitmap = page.render(scale=scale, crop=crop, may_draw_forms=True, bitmap_maker=maker,
