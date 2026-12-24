@@ -416,7 +416,9 @@ async function main() {
     // less than half the page's own width.
     const first = await probe(() => parseFloat(document.getElementById('pf1').style.width));
     await page.setViewportSize({ width: Math.round(first * 0.5), height: 1000 });
-    await page.waitForTimeout(250);
+    // The new size waits for its page image.
+    await page.waitForFunction(() => document.getElementById('pf1').getBoundingClientRect().width
+      < document.getElementById('page-container').clientWidth - 5, null, { timeout: 5000 }).catch(() => {});
     const narrow = await probe(() => ({
       page: document.getElementById('pf1').getBoundingClientRect().width,
       room: document.getElementById('page-container').clientWidth,
