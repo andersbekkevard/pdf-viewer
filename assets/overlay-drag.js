@@ -18,7 +18,7 @@ export function createDragEnd(core) {
     // Pointer travel (px) that makes a press a drag.
     var DRAG_THRESHOLD = 4;
 
-    var press = null;   // {page, transform, from, x, y, moved} while the button is down
+    var press = null;   // {page, transform, from, start, x, y, moved} while the button is down
     var frame = 0;
 
     function closest(node, selector) {
@@ -145,12 +145,15 @@ export function createDragEnd(core) {
         if (!press || !press.moved) return;
         var selection = window.getSelection();
         if (!selection || !selection.anchorNode || !documentModel.pageFromNode(selection.anchorNode)) return;
-        // The drag may also have started beside a short line.
-        var start = press.from && meant(press.from.x, press.from.y);
+        // The drag may also have started beside a short line. Chromium goes
+        // on from its own start, so that is set again at every step.
+        if (press.from) press.start = meant(press.from.x, press.from.y);
         press.from = null;
-        if (start) selection.setBaseAndExtent(start.node, start.offset, selection.focusNode, selection.focusOffset);
         var end = meant(press.x, press.y);
-        if (end) selection.extend(end.node, end.offset);
+        if (press.start) {
+            end = end || { node: selection.focusNode, offset: selection.focusOffset };
+            selection.setBaseAndExtent(press.start.node, press.start.offset, end.node, end.offset);
+        } else if (end) selection.extend(end.node, end.offset);
     }
 
     function onMouseDown(event) {
