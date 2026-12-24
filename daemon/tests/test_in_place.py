@@ -125,6 +125,26 @@ class InPlace(unittest.TestCase):
         self.assertEqual(error.exception.status_code, 409)
         self.assertEqual(self.catalog.source_pdf(hash_).read_bytes(), old)
 
+    def test_a_stream_the_reader_cannot_open_is_never_published(self):
+        url = 'https://example.com/locked'
+        key = b'<' + b'5a' * 32 + b'>'
+        locked = pdf(2).replace(b'/Root 1 0 R', b'/Root 1 0 R /ID [<00> <00>] /Encrypt << /Filter /Standard '
+                                b'/V 1 /R 2 /P -4 /O ' + key + b' /U ' + key + b' >>')
+        for body in (locked, pdf(2)[:200]):
+            with self.assertRaises(HTTPException):
+                asyncio.run(main.extension_stream(_Stream(url, body), BackgroundTasks()))
+            self.assertFalse((self.catalog.root / url_hash(url)).exists())
+        self.assertEqual(self.catalog.extension_entries(), [])
+        # Nor does it replace a copy that can be read.
+        good = pdf(3)
+        asyncio.run(main.extension_stream(_Stream(url, good), BackgroundTasks()))
+        with self.assertRaises(HTTPException):
+            asyncio.run(main.extension_stream(_Stream(url, locked), BackgroundTasks()))
+        self.assertEqual(self.catalog.source_pdf(url_hash(url)).read_bytes(), good)
+        # Bytes before the header are common in script-made PDFs.
+        answer = asyncio.run(main.extension_stream(_Stream(url, b'\r\n' + good), BackgroundTasks()))
+        self.assertEqual(answer['hash'], url_hash(url))
+
     def test_abandoned_streams_leave_no_partial_file(self):
         url = 'https://example.com/slow.pdf'
         with self.assertRaises(HTTPException):
@@ -509,6 +529,29 @@ class InPlace(unittest.TestCase):
             self.assertIn("/p/1/", answer["preload"])
             self.assertIn("shell", answer)
             self.assertTrue(main._LocateResponse(answer).body)
+
+    def test_a_deleted_local_file_is_read_from_its_snapshot(self):
+        hash_ = self.locate(self.path.as_uri())['hash']
+        snapshot = self.catalog.cached_source(hash_)
+        self.path.unlink()
+        self.assertEqual(main.extension_address(hash_), {'url': None, 'disabled': False})
+        self.assertEqual(self.catalog.native_source(hash_).value, snapshot)
+        self.assertIn(hash_, main._native_browser_url_for_hash(hash_, _Request()))
+        # Opened from another folder too: that file still has its address.
+        copy = self.root / 'Copy.pdf'
+        self.path.write_bytes(pdf(3))
+        copy.write_bytes(pdf(3))
+        self.assertEqual({self.locate(p.as_uri())['hash'] for p in (copy, self.path)}, {hash_})
+        self.path.unlink()
+        self.assertEqual(main.extension_address(hash_)['url'], copy.as_uri())
+
+    def test_the_toolbar_button_in_chromes_viewer_never_turns_the_reader_off(self):
+        url = 'https://papers.test/pdf/2401.00003'
+        hash_ = self.store_remote(url)
+        def toggle(native):
+            main.extension_toggle(main.ExtensionToggleRequest(url=url, native=native), _Request())
+            return self.catalog.is_disabled(hash_)
+        self.assertEqual([toggle(True), toggle(True), toggle(False), toggle(True)], [False, False, True, False])
 
     def test_missing_local_file_is_left_to_the_browser(self):
         answer = self.locate((self.root / 'gone.pdf').as_uri())

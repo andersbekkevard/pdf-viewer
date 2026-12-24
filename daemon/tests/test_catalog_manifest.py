@@ -258,6 +258,10 @@ class CatalogManifestTest(unittest.TestCase):
 
     # ---------------------------------------------------------- rename
 
+    def test_extension_entries_carry_the_query_items_that_name_the_document(self):
+        self.catalog.register(REMOTE_HASH, "https://example.com/pdf?v=2&id=A1&sig=x", "a")
+        self.assertEqual(self.catalog.extension_entries()[0]["query"], ["id=A1"])
+
     def test_rename_manifest_only_entry_updates_entry_json(self):
         self.catalog.register(LOCAL_HASH, str(self.write_pdf()), "Old")
         result = self.catalog.rename(LOCAL_HASH, "New Name")

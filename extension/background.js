@@ -116,7 +116,7 @@ async function _runSync() {
         // rules in place — stale is better than an empty ruleset — and let
         // the session allow rule keep them from sending tabs to a dead port.
         console.warn('pdf_viewer: /cache-urls fetch failed —', e.message);
-        setDaemonDown(true);
+        daemonUnreachable();
         return;
     }
 
@@ -144,9 +144,11 @@ async function _runSync() {
         // A local file needs no rule: page.js sees it, and asks the daemon
         // whether the entry is disabled.
         if (entry.kind === 'file') continue;
-        // The exact navigation URL, whatever its query (signed URLs).
+        // The exact navigation URL, whatever its query (signed URLs), except
+        // for the items that say which document it is (`?id=…`).
         const hostPath = entry.host + entry.path;
-        const regexFilter = `^https?://${escapeRegex(hostPath)}(?:[?#].*)?$`;
+        const items = (entry.query || []).map((item) => `(?:[^#]*&)?${escapeRegex(item)}`).join('&');
+        const regexFilter = `^https?://${escapeRegex(hostPath)}${items ? `\\?${items}(?:[&#].*)?` : '(?:[?#].*)?'}$`;
         if (!isAscii(regexFilter)) {
             console.warn('pdf_viewer: non-ASCII in regex — skipping rule for', hostPath);
             continue;
@@ -352,8 +354,7 @@ async function fetchSourceForDaemon({ id, url }) {
             throw new Error(`browser fetch got HTTP ${resp.status}`);
         }
         const body = await resp.arrayBuffer();
-        const magic = new TextDecoder().decode(new Uint8Array(body, 0, Math.min(4, body.byteLength)));
-        if (magic !== '%PDF') {
+        if (!isPdf(new Uint8Array(body))) {
             throw new Error(
                 `browser fetch got ${contentType || 'unknown content'}, not a PDF ` +
                 `(signed out of ${new URL(url).host}?)`
@@ -398,7 +399,7 @@ async function startNavPollLoop() {
             try {
                 // After a failure, a quick health probe turns redirects back
                 // on without waiting for a whole long-poll to come back.
-                if (_daemonDown) {
+                if (_daemonDown || _unreachableSince) {
                     const health = await fetch(`${DAEMON}/healthz`, { cache: 'no-store' });
                     if (health.ok) await setDaemonDown(false);
                 }
@@ -423,7 +424,7 @@ async function startNavPollLoop() {
                 // Daemon down / network hiccup. Back off before retry so we
                 // don't pin CPU if the daemon is hard-down.
                 console.warn('pdf_viewer: nav poll fetch failed —', e.message);
-                setDaemonDown(true);
+                daemonUnreachable();
                 await new Promise(r => setTimeout(r, NAV_POLL_ERROR_BACKOFF_MS));
             }
         }
@@ -569,8 +570,18 @@ async function openThroughBrowser(address) {
 const DAEMON_DOWN_RULE_ID = 900;
 let _daemonDown = null;   // unknown after a service-worker start
 let _daemonDownUpdate = Promise.resolve();
+// launchd starts the daemon again within seconds. A PDF opened meanwhile waits
+// for it (bridge.js, RESTART_MS), so only a longer silence counts as down.
+const DAEMON_RESTART_MS = 10000;
+let _unreachableSince = 0;
+
+function daemonUnreachable() {
+    _unreachableSince ||= Date.now();
+    if (Date.now() - _unreachableSince >= DAEMON_RESTART_MS) setDaemonDown(true);
+}
 
 function setDaemonDown(down) {
+    if (!down) _unreachableSince = 0;
     if (_daemonDown === down) return _daemonDownUpdate;
     _daemonDown = down;
     _daemonDownUpdate = _daemonDownUpdate.then(() => chrome.declarativeNetRequest.updateSessionRules({
@@ -654,8 +665,18 @@ const bridgeKey = (tabId) => `bridge:${tabId}`;
 
 const LOCAL = '_pdfvw=local';
 const MOVE_WATCH_MS = 30000;
-// Tab id → { hash, at }: tabs this worker just sent to a document's own address.
+// Tab id → { hash, url, at }: tabs this worker just sent to a document's own
+// web address, from the library, an old link or another reader (⌘P).
 const _moved = new Map();
+
+function watchMove(tabId, hash, url) {
+    if (/^https?:/.test(url)) _moved.set(tabId, { hash, url: url.split('#')[0], at: Date.now() });
+}
+
+function movedTo({ tabId, url }) {
+    const moved = _moved.get(tabId);
+    return moved && Date.now() - moved.at < MOVE_WATCH_MS && sameUrl(url.split('#')[0], moved.url) ? moved : null;
+}
 
 const localReader = (hash) => `${VIEWER}/r/${hash}/?${LOCAL}`;
 
@@ -673,13 +694,13 @@ async function moveToOwnAddress(tabId, hash, page) {
     if (info.url.startsWith('file:') && !(await chrome.extension.isAllowedFileSchemeAccess())) return false;
     // A document cached a moment ago (the open script) needs its rule first.
     await syncCachedRules();
-    _moved.set(tabId, { hash, at: Date.now() });
+    watchMove(tabId, hash, info.url);
     await chrome.tabs.update(tabId, { url: info.url.split('#')[0] + (page ? `#page=${page}` : '') });
     return true;
 }
 
-// The cached entry a URL belongs to, by host and path, as the dynamic rules
-// match it.
+// The cached entry a URL belongs to, by host, path and identifying query
+// items, as the dynamic rules match it.
 async function cachedHashFor(url) {
     let parsed;
     try {
@@ -690,8 +711,10 @@ async function cachedHashFor(url) {
     try {
         const resp = await fetch(`${DAEMON}/cache-urls`, { cache: 'no-store' });
         if (!resp.ok) return null;
+        const items = parsed.search.slice(1).split('&');
         const entry = (await resp.json()).find((e) => e.kind === 'url' && !e.disabled
-            && e.host === parsed.host && e.path === parsed.pathname);
+            && e.host === parsed.host && e.path === parsed.pathname
+            && (e.query || []).every((item) => items.includes(item)));
         return entry ? entry.hash : null;
     } catch (_) {
         return null;
@@ -700,9 +723,9 @@ async function cachedHashFor(url) {
 
 async function fallBackToDaemonPage(details, why) {
     if (details.tabId < 0 || isDaemonPage(details.url) || details.url.includes(PASSTHROUGH)) return;
-    const moved = _moved.get(details.tabId);
+    const moved = movedTo(details);
     _moved.delete(details.tabId);
-    const hash = moved && Date.now() - moved.at < MOVE_WATCH_MS ? moved.hash : await cachedHashFor(details.url);
+    const hash = moved ? moved.hash : await cachedHashFor(details.url);
     if (!hash) return;
     console.log(`pdf_viewer: ${details.url} ${why} — tab ${details.tabId} reads the stored copy`);
     await chrome.tabs.update(details.tabId, { url: localReader(hash) }).catch(() => {});
@@ -721,10 +744,24 @@ chrome.webRequest.onErrorOccurred.addListener((details) => {
 chrome.webRequest.onBeforeRedirect.addListener((details) => {
     // Only for a tab this worker just moved: the document's address now
     // leads elsewhere (a sign-in page), and the stored copy is what was asked for.
-    const moved = _moved.get(details.tabId);
-    if (!moved || Date.now() - moved.at > MOVE_WATCH_MS) return;
-    fallBackToDaemonPage(details, 'redirects');
+    const moved = movedTo(details);
+    if (!moved) return;
+    // Chrome's own step from http to https is not elsewhere.
+    if (details.redirectUrl === details.url.replace(/^http:/, 'https:')) moved.url = details.redirectUrl.split('#')[0];
+    else fallBackToDaemonPage(details, 'redirects');
 }, WEB_PAGES);
+
+chrome.webRequest.onHeadersReceived.addListener((details) => {
+    const header = (name) => details.responseHeaders?.find((h) => h.name.toLowerCase() === name)?.value || '';
+    // The same for a sign-in page at the address itself. An error answer needs
+    // nothing here: page.js reads the stored copy in place (main.py,
+    // extension_open_put), except an empty one, where Chrome shows its own page.
+    if (details.statusCode === 200 && /^text\/html\b/i.test(header('content-type')) && movedTo(details)) {
+        fallBackToDaemonPage(details, 'answers with a page');
+    } else if (details.statusCode >= 400 && details.statusCode !== 401 && header('content-length') === '0') {
+        fallBackToDaemonPage(details, `answers ${details.statusCode}`);
+    }
+}, WEB_PAGES, ['responseHeaders']);
 
 chrome.webRequest.onCompleted.addListener((details) => {
     _moved.delete(details.tabId);
@@ -776,14 +813,19 @@ chrome.storage.onChanged.addListener((changes, area) => {
     }
 });
 
+// Null when the daemon has no answer yet: the bridge then asks again, and
+// waits for one that is restarting. One known to be down is not waited for.
 async function locatePdf(url, page, viewport) {
-    const resp = await fetch(DAEMON + '/extension/locate', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url, page, viewport }),
-        cache: 'no-store',
-    });
-    if (!resp.ok) throw new Error('locate: HTTP ' + resp.status);
-    return resp.json();
+    try {
+        const resp = await fetch(DAEMON + '/extension/locate', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url, page, viewport }),
+            cache: 'no-store',
+        });
+        return resp.ok ? resp.json() : null;
+    } catch (_) {
+        return _daemonDown ? { native: true } : null;
+    }
 }
 
 chrome.webRequest.onResponseStarted.addListener((details) => {
@@ -817,7 +859,7 @@ chrome.webRequest.onResponseStarted.addListener((details) => {
     } else if (file && lastViewport) {
         const page = Number(fragment.match(/(?:^|&)page=(\d+)/i)?.[1])
             || parseInt(fragment.match(/^pf([0-9a-f]+)$/i)?.[1] || '', 16) || 0;
-        entry.result = locatePdf(url, page, lastViewport).catch(() => null);
+        entry.result = locatePdf(url, page, lastViewport);
     }
     opening.set(tabId, entry);
     setTimeout(() => { if (opening.get(tabId) === entry) opening.delete(tabId); }, 5000);
@@ -892,9 +934,12 @@ async function onPageMessage(message, sender) {
     }
     if (message.type === 'pdfv-navigate') {
         if (sender.frameId !== 0 || typeof message.url !== 'string' || !/^(https?|file):\/\//.test(message.url)) return false;
+        const hash = /^[a-f0-9]{6,32}$/.test(String(message.hash)) ? message.hash : null;
         if (message.newTab) {
-            await chrome.tabs.create({ url: message.url, index: sender.tab.index + 1, openerTabId: tabId });
+            const tab = await chrome.tabs.create({ url: message.url, index: sender.tab.index + 1, openerTabId: tabId });
+            if (hash) watchMove(tab.id, hash, message.url);
         } else {
+            if (hash) watchMove(tabId, hash, message.url);
             await chrome.tabs.update(tabId, { url: message.url });
         }
         return true;
@@ -935,13 +980,25 @@ async function toggleCurrentPdf(tab) {
         return;
     }
 
+    // In Chrome's own viewer the button always means "the reader": also for a
+    // PDF that is there because the daemon was down, not because it is off.
+    const shown = isDaemonPage(tab.url) ? null
+        : await chrome.tabs.sendMessage(tab.id, { type: 'pdfv-dark-state' }, { frameId: 0 }).catch(() => null);
+    const native = shown?.reader === false && shown.pdf === true;
+
     let body;
     try {
         const resp = await fetch(`${DAEMON}/extension/toggle`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url: isDaemonPage(tab.url) ? tab.url : tab.url.split('#')[0] }),
+            body: JSON.stringify({ url: isDaemonPage(tab.url) ? tab.url : tab.url.split('#')[0], native }),
         });
+        if (resp.status === 404 && native) {
+            // Never read here before: the reader opens it as a new document.
+            const url = stripPassthrough(tab.url);
+            await (url === tab.url ? chrome.tabs.reload(tab.id) : chrome.tabs.update(tab.id, { url }));
+            return;
+        }
         if (!resp.ok) {
             console.warn(`pdf_viewer: /extension/toggle → ${resp.status}`);
             return;

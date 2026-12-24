@@ -131,6 +131,25 @@ class BrowserOpenTests(unittest.IsolatedAsyncioTestCase):
         self.assert_nothing_stored()
         self.relay.assert_not_called()
 
+    async def test_an_address_that_no_longer_works_opens_the_stored_copy(self):
+        main._remember_gated_host(SOURCE)
+        for error, stored, target in [
+                ("HTTP 403", False, FALLBACK), ("HTTP 403", True, f"/r/{self.hash}/"),
+                ("HTTP 404", True, f"/r/{self.hash}/"), ("HTTP 503", True, f"/r/{self.hash}/"),
+                # The site's own sign-in still shows.
+                ("HTTP 401", True, FALLBACK), ("got text/html, not a PDF (signed out?)", True, FALLBACK)]:
+            with self.subTest(error=error, stored=stored):
+                if stored:
+                    sources.save(PDF, SOURCE, "", self.root / self.hash / "_source")
+                    self.catalog.register(self.hash, SOURCE, "notes")
+                main._opens.clear()
+                main._open_results.clear()
+                tab = self.tab()
+                got = await asyncio.wait_for(self.claim(), 3)
+                await self.answer(got, b"", {"X-Fetch-Error": error})
+                response = await asyncio.wait_for(tab, 3)
+                self.assertEqual(response.headers["location"], target)
+
     async def test_non_pdf_upload_is_not_stored(self):
         main._remember_gated_host(SOURCE)
         tab = self.tab()

@@ -26,7 +26,9 @@ function concatBytes(parts, total) {
     return out;
 }
 
-const isPdfMagic = (b) => b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46;
+// Like the daemon (sources.py), allow bytes before the header.
+const HEADER_BYTES = 1024;
+const isPdf = (bytes) => new TextDecoder('latin1').decode(bytes.subarray(0, HEADER_BYTES)).includes('%PDF');
 
 // Stream a fetch response to the daemon in pieces. Throws on a non-PDF.
 async function uploadResponse(id, resp, readTimeoutMs = 0) {
@@ -70,9 +72,8 @@ async function uploadResponse(id, resp, readTimeoutMs = 0) {
                 parts.push(value);
                 pending += value.byteLength;
             }
-            if (!checked && (pending >= 4 || done)) {
-                const head = concatBytes(parts, pending);
-                if (head.byteLength < 4 || !isPdfMagic(head)) {
+            if (!checked && (pending >= HEADER_BYTES || done)) {
+                if (!isPdf(concatBytes(parts, pending))) {
                     throw new Error(`got ${headers['X-Source-Content-Type'] || 'unknown content'}, not a PDF (signed out?)`);
                 }
                 checked = true;

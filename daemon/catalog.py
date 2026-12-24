@@ -74,9 +74,29 @@ class NativeSource:
     value: pathlib.Path | str
 
 
+# Query items that say which document an address means when its path does not:
+# `openreview.net/pdf?id=…`, `getPDF.jsp?arnumber=…`, `viewcontent.cgi?article=…`,
+# a mail attachment's `?attid=…&permmsgid=…`.
+_DOCUMENT_ITEM = re.compile(
+    r"(?:id|pid|doi|isbn|accid|arnumber|uniqueid|context|attid|permmsgid|sourcedoc|(?:abstract|article|attachment|doc|document|file|item"
+    r"|object|paper|report)(?:_?id)?|file_?name|name|path)=.", re.IGNORECASE)
+
+
+def document_items(url: str) -> list[str]:
+    """The query items that belong to a URL's identity, in URL order. None
+    when the path names the PDF itself; signatures, versions and other items
+    never count (docs/cache.md, "Hash keys")."""
+    parsed = urllib.parse.urlparse(url)
+    if parsed.path.lower().endswith(".pdf"):
+        return []
+    return [item for item in parsed.query.split("&") if _DOCUMENT_ITEM.match(item)]
+
+
 def url_hash(url: str) -> str:
     parsed = urllib.parse.urlparse(url)
-    return hashlib.sha256(f"{parsed.netloc}{parsed.path}".encode()).hexdigest()[:16]
+    items = document_items(url)
+    key = f"{parsed.netloc}{parsed.path}" + ("?" + "&".join(sorted(items)) if items else "")
+    return hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
 # The passthrough marker is added and removed as a literal `&`-separated
@@ -457,16 +477,26 @@ class CacheCatalog:
             return "/read?url=" + urllib.parse.quote(source_ref, safe="")
         return None
 
+    def local_file(self, hash_: str) -> Optional[pathlib.Path]:
+        """The file an entry was opened from, or another file it was opened
+        from when that one has been moved or deleted. None when none is left:
+        the entry is then read from its snapshot."""
+        refs = self.manifests().get(hash_, {}).get("source_refs", [])
+        for ref in (self.source_ref(hash_), *reversed(refs)):
+            if ref and ref.startswith("/") and os.path.isfile(ref):
+                return pathlib.Path(ref)
+        return None
+
     def native_source(self, hash_: str) -> NativeSource:
         if self.viewer_href(hash_) is None:
             raise EntryNotFound(f"no cached PDF viewer entry for hash {hash_}")
         source_ref = self.source_ref(hash_)
+        cached = self.cached_source(hash_)
         if source_ref and source_ref.startswith("/"):
-            path = pathlib.Path(source_ref).expanduser()
-            if not path.is_file():
+            path = self.local_file(hash_) or cached
+            if path is None:
                 raise EntryNotFound(f"source PDF not found: {source_ref}")
             return NativeSource("file", path)
-        cached = self.cached_source(hash_)
         if cached:
             return NativeSource("file", cached)
         if source_ref and source_ref.startswith(("http://", "https://")):
@@ -507,8 +537,11 @@ class CacheCatalog:
                 continue
             if source_ref.startswith(("http://", "https://")):
                 parsed = urllib.parse.urlparse(source_ref)
-                out.append({"kind": "url", "host": parsed.netloc.lower(), "path": parsed.path,
-                            "hash": hash_, "disabled": self.is_disabled(hash_)})
+                row = {"kind": "url", "host": parsed.netloc.lower(), "path": parsed.path,
+                       "hash": hash_, "disabled": self.is_disabled(hash_)}
+                if items := document_items(source_ref):
+                    row["query"] = items
+                out.append(row)
             elif source_ref.startswith("/"):
                 out.append({"kind": "file", "path": source_ref, "hash": hash_,
                             "disabled": self.is_disabled(hash_)})

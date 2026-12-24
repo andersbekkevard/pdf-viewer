@@ -110,7 +110,7 @@ What works end-to-end today:
   ([`docs/in-place.md`](docs/in-place.md)). An address
   with the `_pdfvw=passthrough` marker is left to the browser's viewer. The
   toolbar action toggles the current PDF between the reader and the native
-  viewer; disabled entries install higher-priority allow rules.
+  viewer, where it always brings the reader; disabled entries install higher-priority allow rules.
 - **Visit and open tracking** (`daemon/visits.py`, `daemon/opens.py`) —
   powers `/stats`, `/stats/recent`, and the frecency order of the home
   page, quick open (`⌘P`, `⌘K`) and `:open`

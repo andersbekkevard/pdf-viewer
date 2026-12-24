@@ -22,8 +22,24 @@ TIMEOUT_SEC = 60
 USER_AGENT = "Mozilla/5.0 (Macintosh) pdf_viewer"
 
 
+# Like Chrome's own viewer and PDFium, allow bytes before the header (a blank
+# line or a byte order mark from the script that served the file).
+HEADER_WINDOW = 1024
+
+
 class SourceError(Exception):
     pass
+
+
+def is_pdf(head: bytes) -> bool:
+    return b"%PDF" in head[:HEADER_WINDOW]
+
+
+def never_pdf(head: bytes) -> bool:
+    """Whether these first bytes, perhaps not all of the window yet, already
+    rule a PDF out: a page (sign-in, error), or a full window without header."""
+    markup = head.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"<")
+    return not is_pdf(head) and (markup or len(head) >= HEADER_WINDOW)
 
 
 def filename_for(url: str, content_disposition: str = "") -> str:
@@ -66,7 +82,7 @@ def save(body: bytes, url: str, content_disposition: str, target_dir: pathlib.Pa
     """Store PDF bytes fetched elsewhere (the browser, through the extension)
     into target_dir and return the filename, with the same checks as a
     download."""
-    if body[:4] != b"%PDF":
+    if not is_pdf(body[:HEADER_WINDOW]):
         raise SourceError("bytes are not a PDF (a sign-in page?)")
     if len(body) > MAX_BYTES:
         raise SourceError("source larger than 512 MB")
@@ -137,21 +153,18 @@ def download(url: str, target_dir: pathlib.Path) -> str:
                 return sorted(target_dir.glob("*.pdf"))[0].name
             raise
         with response:
-            head = response.read(5)
-            if head[:4] != b"%PDF":
+            head = response.read(HEADER_WINDOW)
+            if not is_pdf(head):
                 raise SourceError("response is not a PDF (a sign-in page?)")
             target_dir.mkdir(parents=True, exist_ok=True)
-            size = len(head)
+            size, chunk = 0, head
             with tmp.open("wb") as out:
-                out.write(head)
-                while True:
-                    chunk = response.read(1 << 20)
-                    if not chunk:
-                        break
+                while chunk:
                     size += len(chunk)
                     if size > MAX_BYTES:
                         raise SourceError("source larger than 512 MB")
                     out.write(chunk)
+                    chunk = response.read(1 << 20)
             name = filename_for(url, response.headers.get("Content-Disposition", ""))
         name = _publish(tmp, target_dir, name)
         remember_validators(target_dir, url, name, response.headers.get("ETag", ""),
@@ -173,7 +186,7 @@ def download(url: str, target_dir: pathlib.Path) -> str:
 
 class Upload:
     """A PDF arriving in pieces (the extension's chunked upload) into
-    target_dir. The first bytes must be `%PDF`; the whole stays under
+    target_dir. `%PDF` must be near the start; the whole stays under
     MAX_BYTES. Nothing is visible under target_dir until finish(); abort()
     removes the partial file and any directory this upload created."""
 
@@ -188,9 +201,9 @@ class Upload:
     def append(self, chunk: bytes) -> None:
         if self.aborted:
             raise SourceError("upload abandoned")
-        if len(self._head) < 4:
-            self._head += chunk[:4 - len(self._head)]
-            if len(self._head) >= 4 and self._head != b"%PDF":
+        if len(self._head) < HEADER_WINDOW:
+            self._head += chunk[:HEADER_WINDOW - len(self._head)]
+            if never_pdf(self._head):
                 raise SourceError("bytes are not a PDF (a sign-in page?)")
         if self.size + len(chunk) > MAX_BYTES:
             raise SourceError("source larger than 512 MB")
@@ -199,8 +212,26 @@ class Upload:
             out.write(chunk)
         self.size += len(chunk)
 
+    def matches(self, stored: pathlib.Path) -> bool:
+        return self.size > 0 and filecmp.cmp(self._tmp, stored, shallow=False)
+
+    def pages(self, measure, stored: pathlib.Path | None = None) -> list:
+        """Page sizes of the complete upload (or of the identical `stored`
+        copy), read before it can replace a stored copy or enter the library.
+        Raises for a PDF that PDFium cannot open: it asks for a password, or
+        is damaged."""
+        if not is_pdf(self._head):
+            raise SourceError("bytes are not a PDF (a sign-in page?)")
+        try:
+            sizes = measure(stored or self._tmp)
+        except Exception as error:
+            raise SourceError(f"the reader cannot open this PDF: {error}") from error
+        if not sizes:
+            raise SourceError("PDF without pages")
+        return sizes
+
     def finish(self, url: str, content_disposition: str) -> str:
-        if self._head != b"%PDF":
+        if not is_pdf(self._head):
             self.abort()
             raise SourceError("bytes are not a PDF (a sign-in page?)")
         name = filename_for(url, content_disposition)

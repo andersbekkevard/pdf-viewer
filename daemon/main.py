@@ -912,8 +912,12 @@ async def extension_open_put(
     error = request.headers.get("x-fetch-error")
     if error:
         print(f"browser open: extension could not fetch {op.source_ref}: {error[:300]}", flush=True)
+        # A link that has expired or a document taken down since: read the
+        # stored copy. A sign-in page (not a PDF, or 401) is the site's to show.
+        refused = re.match(r"HTTP (4|5)\d\d$", error) and error != "HTTP 401"
+        stored = refused and catalog.cached_source(op.hash) is not None
         with _opens_cond:
-            _finish_open(op, with_passthrough(op.url))
+            _finish_open(op, _reader_target(op.hash) if stored else with_passthrough(op.url))
         return {"accepted": True}
     source_dir = CACHE_DIR / op.hash / "_source"
     if request.headers.get("x-source-not-modified") == "1":
@@ -1442,7 +1446,8 @@ def _native_browser_url_for_hash(hash_: str, request: Request) -> str:
     _require_cached_entry(hash_)
     source_ref = catalog.source_ref(hash_)
     if source_ref and source_ref.startswith("/"):
-        return _file_url_for_path(source_ref)
+        path = catalog.local_file(hash_)
+        return _file_url_for_path(str(path)) if path else _native_url_for_hash(hash_, request)
     if source_ref and source_ref.startswith(("http://", "https://")):
         return with_passthrough(source_ref)
     return _native_url_for_hash(hash_, request)
@@ -1549,6 +1554,7 @@ def update_entry_disabled(hash_: str, body: DisabledRequest, request: Request):
 
 class ExtensionToggleRequest(BaseModel):
     url: str
+    native: bool = False   # the tab shows Chrome's own viewer: turn the reader on
 
 
 @app.post("/extension/toggle")
@@ -1558,7 +1564,7 @@ def extension_toggle(body: ExtensionToggleRequest, request: Request):
         raise HTTPException(404, "could not resolve current tab to a cached PDF")
     _require_cached_entry(hash_)
 
-    disabled = catalog.set_disabled(hash_, not catalog.is_disabled(hash_))
+    disabled = catalog.set_disabled(hash_, not (body.native or catalog.is_disabled(hash_)))
     _queue_extension_sync_signal(hash_, "extension-toggle")
     target_url = (
         _native_browser_url_for_hash(hash_, request)
@@ -1705,10 +1711,16 @@ _publish_stream = threading.Lock()
 def _finish_stream(upload: sources.Upload, last: bytes, source, meta: StreamMetadata, background: BackgroundTasks):
     if last:
         upload.append(last)
+    # Failing here gives Chrome's own viewer the original response.
+    stored = catalog.cached_source(source.hash)
+    known = stored is not None and upload.matches(stored)
+    sizes = upload.pages(reader.sizes, stored) if known else upload.pages(reader.validate_local)
     with _publish_stream:
         if catalog.is_disabled(source.hash):
             raise HTTPException(409, "reader disabled")
         name = upload.finish(source.source_ref, meta.disposition or "")
+        if not known:
+            reader.remember_sizes(upload.target_dir / name, sizes)
         catalog.register(source.hash, source.source_ref, pathlib.PurePath(name).stem)
         sources.remember_validators(upload.target_dir, source.source_ref, name, meta.etag or "",
                                     meta.modified or "", "browser")
@@ -1920,13 +1932,15 @@ async def extension_stream(request: Request, background: BackgroundTasks):
 def extension_address(hash_: str):
     """The address a tab shows for an entry when the extension reads PDFs in
     place: its source URL or `file://` path. {"url": null} for an entry that
-    has neither (the tab then stays on the daemon's `/r/<hash>/`); `disabled`
-    says the entry is left to the browser's viewer at that address."""
+    has neither, or whose file has been moved or deleted (the tab then reads
+    the snapshot on the daemon's `/r/<hash>/`); `disabled` says the entry is
+    left to the browser's viewer at that address."""
     _require_cached_entry(hash_)
     source_ref = catalog.source_ref(hash_) or ""
     url = None
     if source_ref.startswith("/"):
-        url = pathlib.Path(source_ref).as_uri()
+        path = catalog.local_file(hash_)
+        url = path.as_uri() if path else None
     elif source_ref.startswith(("http://", "https://")):
         url = source_ref
     return {"url": url, "disabled": catalog.is_disabled(hash_)}

@@ -18,6 +18,7 @@
  *   PDFV_VERIFY_TARGET_MS    bound on a known-host gated open (1000)
  *   PDFV_VERIFY_DEBUG=1      print the service worker's console
  *   --cold-reader <dir>   measure unseen text PDFs, each through first page and full text
+ *   --again                only the checks of documents opened again (expired links, two tabs, restarts)
  *   --startup              measure first paint instead of running regressions
  *   PDFV_STARTUP_LOAD      number of background CPU burners (default 0)
  *   PDFV_VERIFY_KEEP=1       keep the scratch directory
@@ -335,6 +336,8 @@ function startOrigin(log, port = ORIGIN_PORT) {
       } else if (url.pathname === '/open/flaky.pdf' && flaky.down) {
         // A host that has gone away: the connection drops.
         req.socket.destroy();
+      } else if (url.pathname.startsWith('/again/')) {
+        (again.get(url.pathname) || ((_req, answer) => answer.writeHead(404).end()))(req, res, url);
       } else if (url.pathname === '/open/doc.pdf' || url.pathname === '/open/flaky.pdf'
           || (url.pathname === '/open/quote.pdf' && url.search === '?id=42')) {
         res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': PDF.length });
@@ -458,6 +461,11 @@ function trackCommits(page) {
 
 const isNative = (url) => url.includes('_pdfvw=passthrough');
 
+// Chrome's own viewer, with or without the marker.
+function shownNatively(page) {
+  return page.evaluate(() => document.contentType === 'application/pdf').catch(() => false);
+}
+
 // The hash of the reader built in this page, or null: the shell's <meta>.
 function readerHash(page) {
   return page.evaluate(() => {
@@ -474,7 +482,7 @@ async function gotoLoose(page, url) {
   } catch (error) {
     // A dead daemon's refused connection is what the daemon-down checks
     // provoke; the extension puts the tab back afterwards.
-    if (!/ERR_ABORTED|ERR_CONNECTION_REFUSED|ERR_EMPTY_RESPONSE|interrupted|frame was detached/i.test(error.message)) throw error;
+    if (!/ERR_ABORTED|ERR_CONNECTION_REFUSED|ERR_EMPTY_RESPONSE|ERR_HTTP_RESPONSE_CODE_FAILURE|interrupted|frame was detached/i.test(error.message)) throw error;
   }
 }
 
@@ -1130,6 +1138,241 @@ async function checkEarlyPaper(context, cache) {
   }
 }
 
+// A plain PDF of `pages` pages, each with its own number as text.
+function plainPdf(name, pages, encrypted = false) {
+  const kids = Array.from({ length: pages }, (_, i) => 5 + 2 * i);
+  const objects = ['<< /Type /Catalog /Pages 2 0 R >>',
+    `<< /Type /Pages /Kids [${kids.map((k) => k + ' 0 R').join(' ')}] /Count ${pages} >>`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+  for (let n = 1; n <= pages; n++) {
+    const text = `BT /F1 18 Tf 72 700 Td (${name} page ${n}) Tj ET`;
+    objects.push(`<< /Length ${text.length} >>\nstream\n${text}\nendstream`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${2 * n + 2} 0 R >>`);
+  }
+  let out = '%PDF-1.4\n';
+  const offsets = objects.map((body, i) => { const at = out.length; out += `${i + 1} 0 obj\n${body}\nendobj\n`; return at; });
+  // A key no password matches: PDFium and Chrome's viewer both ask for one.
+  const key = '<' + '5a'.repeat(32) + '>';
+  const lock = encrypted ? `/Encrypt << /Filter /Standard /V 1 /R 2 /O ${key} /U ${key} /P -4 >> /ID [<00> <00>]` : '';
+  const xref = out.length;
+  return Buffer.from(out + `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
+    + offsets.map((at) => String(at).padStart(10, '0') + ' 00000 n \n').join('')
+    + `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R ${lock} >>\nstartxref\n${xref}\n%%EOF\n`);
+}
+
+// Pathname under /again/ → handler, set by the checks below.
+const again = new Map();
+
+// Opening a document again: its link has expired or moved, another tab reads
+// it too, the daemon restarts, the extension is reloaded.
+async function checkComingBack(context, worker, tmp, { cache, restart }) {
+  const serve = (name, body, status = 200, type = 'application/pdf') => again.set('/again/' + name, (_req, res) => {
+    res.writeHead(status, { 'Content-Type': type, 'Content-Length': body.length });
+    res.end(body);
+  });
+  const link = (name) => `${ORIGIN}/again/${name}`;
+  const pageAt = (page) => page.evaluate(() => {
+    const seen = [...document.querySelectorAll('.pf')].map((frame) => {
+      const r = frame.getBoundingClientRect();
+      return [Math.min(r.bottom, innerHeight) - Math.max(r.top, 0), parseInt(frame.id.slice(2), 16)];
+    }).sort((a, b) => b[0] - a[0])[0];
+    return seen && seen[0] > 0 ? seen[1] : 0;
+  }).catch(() => 0);
+  const onPage = (page, n, ms = 8000) => waitFor(async () => await pageAt(page) === n, ms);
+  const scrollTo = (page, n) => page.evaluate((id) => {
+    const root = document.getElementById('page-container'), frame = document.getElementById(id);
+    root.scrollTop += frame.getBoundingClientRect().top - root.getBoundingClientRect().top;
+  }, 'pf' + n.toString(16));
+  // Position saves wait for the scroll to end; the address follows it.
+  const settled = (page, n) => waitFor(async () => (await onPage(page, n, 200)) && page.url().endsWith('#page=' + n), 5000)
+    .then(() => sleep(400));
+  const position = async (hash) => (await (await fetch(`${DAEMON}/entry/${hash}/state`)).json()).position?.value.page;
+  // One group that cannot run does not hide the others.
+  const group = (name, run) => run().catch((error) => check(name, false, String(error).slice(0, 300)));
+  const page = await context.newPage();
+  // The page being looked at is painted, wherever that is.
+  const painted = (tab, ms = 10000) => waitFor(() => tab.evaluate(() => [...document.querySelectorAll('.pf')].some((frame) => {
+    const r = frame.getBoundingClientRect(), image = frame.querySelector('img.bi');
+    return r.bottom > 50 && r.top < innerHeight - 50 && image?.complete && image.naturalWidth > 1;
+  })).catch(() => false), ms);
+  const open = async (url, tab = page) => {
+    await gotoLoose(tab, url);
+    const hash = await waitFor(() => readerHash(tab), 10000);
+    return hash && await painted(tab) ? hash : null;
+  };
+  // An opened address gets its rule at the worker's next sync, every 30 s.
+  const known = (count, pathname) => waitFor(async () => {
+    await worker.evaluate(() => syncCachedRules());
+    return (await dynamicRules(worker)).filter((r) => (r.condition.regexFilter || '').includes('again/' + pathname)).length === count;
+  }, 8000);
+
+  // ------------------------------------------------ expired, removed, moved
+  await group('links that expired', async () => {
+    serve('signed', plainPdf('Signed', 3));
+    const signed = await open(link('signed') + '?X-Amz-Signature=one');
+    await known(1, 'signed');
+    serve('signed', Buffer.from('<Error><Code>AccessDenied</Code></Error>'), 403, 'application/xml');
+    const direct = await open(link('signed') + '?X-Amz-Signature=one');
+    const fromLibrary = await open(`${VIEWER}/r/${signed}/`);
+    check('an expired link opens the stored copy, at its address and from the library',
+      signed && direct === signed && fromLibrary === signed, JSON.stringify({ signed, direct, fromLibrary, url: page.url() }));
+    serve('signed', Buffer.alloc(0), 410, 'text/plain');
+    check('an address that answers with an empty error opens the stored copy',
+      await open(link('signed') + '?X-Amz-Signature=one') === signed, page.url());
+    serve('signed', Buffer.from('<!doctype html><title>Sign in</title>Sign in'), 200, 'text/html');
+    check('a document from the library whose address shows a page opens the stored copy',
+      await open(`${VIEWER}/r/${signed}/`) === signed, page.url());
+  });
+
+  // ------------------------------------------------------ one path, many documents
+  await group('documents told apart by the query', async () => {
+    again.set('/again/view', (_req, res, url) => {
+      res.writeHead(200, { 'Content-Type': 'application/pdf' });
+      res.end(plainPdf('Paper ' + url.searchParams.get('id'), url.searchParams.get('id') === 'A' ? 9 : 4));
+    });
+    const paperA = await open(link('view') + '?id=A&v=1');
+    await scrollTo(page, 5);
+    await settled(page, 5);
+    const paperB = await open(link('view') + '?id=B');
+    const freshB = await pageAt(page);
+    await known(2, 'view');
+    const againA = await open(link('view') + '?v=2&id=A');
+    check('documents told apart by ?id= stay two documents with their own places',
+      paperA && paperB && paperA !== paperB && againA === paperA && freshB === 1 && Boolean(await onPage(page, 5)),
+      JSON.stringify({ paperA, paperB, againA, freshB, at: await pageAt(page) }));
+  });
+
+  // ------------------------------------------------------------- odd files
+  await group('odd files', async () => {
+    serve('junk.pdf', Buffer.concat([Buffer.from('\ufeff\r\n'), plainPdf('Junk', 2)]));
+    check('a PDF with stray bytes before its header is read in place', Boolean(await open(link('junk.pdf'))), page.url());
+    if (!await worker.evaluate(() => streamPdfs)) return skip('a PDF that asks for a password', 'only the stream route reads it before storing');
+    const before = entryDirs(cache).length;
+    serve('locked.pdf', plainPdf('Locked', 2, true));
+    await gotoLoose(page, link('locked.pdf'));
+    const locked = await waitFor(() => shownNatively(page), 10000);
+    check('a PDF that asks for a password goes to Chrome\'s viewer and never enters the library',
+      Boolean(locked) && entryDirs(cache).length === before, page.url());
+  });
+
+  // ------------------------------------------------------- the toolbar button
+  await group('the toolbar button', async () => {
+    serve('tool.pdf', plainPdf('Tool', 3));
+    const press = () => worker.evaluate(async (address) => {
+      const tab = (await chrome.tabs.query({})).find((t) => (t.url || '').startsWith(address));
+      await toggleCurrentPdf(tab);
+    }, link('tool.pdf'));
+    const viaButton = async () => { await press(); const hash = await waitFor(() => readerHash(page), 8000); return hash && await painted(page) && hash; };
+    await gotoLoose(page, link('tool.pdf') + '?_pdfvw=passthrough');
+    await waitFor(() => shownNatively(page), 5000);
+    const unread = await viaButton();
+    await gotoLoose(page, link('tool.pdf') + '?_pdfvw=passthrough');
+    await waitFor(() => shownNatively(page), 5000);
+    const read = await viaButton();
+    await press();
+    const off = await waitFor(() => shownNatively(page), 8000);
+    const on = await viaButton();
+    check('in Chrome\'s viewer the toolbar button always brings the reader', Boolean(unread && read === unread && off && on === unread),
+      JSON.stringify({ unread, read, off, on, url: page.url() }));
+  });
+
+  // ------------------------------------------------ page addresses, two tabs
+  await group('page addresses and tabs', async () => {
+    serve('long.pdf', plainPdf('Long', 40));
+    const long = await open(link('long.pdf'));
+    await page.evaluate(() => { location.hash = '#page=20'; });
+    const jumped = await onPage(page, 20);
+    await settled(page, 20);
+    await page.goBack({ waitUntil: 'commit' }).catch(() => {});
+    const returned = await onPage(page, 1);
+    check('another #page= in an open document goes there, and Back returns', Boolean(jumped && returned),
+      JSON.stringify({ jumped, returned, at: await pageAt(page) }));
+    await scrollTo(page, 5);
+    await settled(page, 5);
+    const second = await context.newPage();
+    await open(link('long.pdf'), second);
+    await scrollTo(second, 30);
+    await settled(second, 30);
+    const third = await context.newPage();
+    await open(link('long.pdf'), third);
+    const shared = await onPage(third, 30);
+    await third.close();
+    await page.bringToFront();
+    await page.reload({ waitUntil: 'commit' }).catch(() => {});
+    await painted(page);
+    const own = await onPage(page, 5);
+    await second.close();
+    check('two tabs of one document each keep their place on reload; a new tab gets the last one read',
+      Boolean(own && shared), JSON.stringify({ own, shared, at: await pageAt(page) }));
+  });
+
+  // ---------------------------------------------------------- local files
+  await group('local files', async () => {
+    const fileAccess = await worker.evaluate(() => chrome.extension.isAllowedFileSchemeAccess());
+    if (fileAccess) {
+      const file = path.join(tmp, 'Moved later.pdf');
+      const address = require('url').pathToFileURL(file).href;
+      fs.writeFileSync(file, plainPdf('Moved', 3));
+      // Chrome opens its old tabs while the worker is still starting, which
+      // then misses the response: drop one record of it.
+      await worker.evaluate(() => { opening.set = () => { delete opening.set; return opening; }; });
+      const moved = await open(address);
+      check('a local PDF opened before the worker was ready is still read in place', Boolean(moved), page.url());
+      await sleep(500);
+      fs.unlinkSync(file);
+      check('a local PDF that was moved or deleted opens from the stored copy',
+        moved && await open(`${VIEWER}/r/${moved}/`) === moved && page.url().startsWith(VIEWER), page.url());
+    } else skip('local PDFs that come back', 'no file access');
+  });
+
+  // ------------------------------------------------------- daemon restarts
+  await group('a daemon restart', async () => {
+    await open(link('long.pdf'));
+    serve('meanwhile.pdf', plainPdf('Meanwhile', 3));
+    const meanwhile = await context.newPage();
+    await restart(async () => {
+      await scrollTo(page, 25);
+      await gotoLoose(meanwhile, link('meanwhile.pdf'));
+      await sleep(1500);
+    });
+    const opened = await waitFor(() => readerHash(meanwhile), 12000);
+    await page.bringToFront();
+    const appeared = await waitFor(() => page.evaluate(() => {
+      const frame = document.getElementById('pf19'), image = frame?.querySelector('img.bi');
+      return image?.complete && image.naturalWidth > 1 && !!frame.querySelector('.t');
+    }).catch(() => false), 12000);
+    check('a page scrolled to while the daemon restarts still appears', Boolean(appeared));
+    check('a PDF opened while the daemon restarts is read in place', Boolean(opened), meanwhile.url());
+    await meanwhile.close();
+  });
+
+  // ------------------------------------------------------ extension reload
+  await group('an extension reload', async () => {
+    // Last: `worker` is the old extension's from here on.
+    const long = await readerHash(page);
+    await scrollTo(page, 12);
+    await settled(page, 12);
+    const id = worker.url().split('/')[2];
+    const settings = await context.newPage();
+    await settings.goto('chrome://extensions');
+    await settings.evaluate(async (ext) => {
+      await chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true });
+      await chrome.developerPrivate.reload(ext, { failQuietly: true });
+    }, id);
+    await sleep(1500);
+    await settings.close();
+    await page.bringToFront();
+    await scrollTo(page, 14).catch(() => {});
+    await sleep(2500);   // the tab loads again by itself
+    const place = await painted(page) && await onPage(page, 14);
+    await scrollTo(page, 16).catch(() => {});
+    const saves = await waitFor(async () => await position(long) === 16, 4000);
+    check('after the extension is reloaded an open tab repairs itself, keeps its page and saves again',
+      Boolean(place && saves), JSON.stringify({ place, saves, at: await pageAt(page), saved: await position(long) }));
+  });
+  await page.close();
+}
+
 async function main() {
   // Real path: macOS's /var is a symlink, and per-entry file rules match the
   // resolved path the daemon stores, not a symlinked spelling of it.
@@ -1180,6 +1423,14 @@ async function main() {
         const publicOrigin = await startOrigin(originLog, publicOriginPort);
         cleanup.push(() => new Promise((resolve) => publicOrigin.close(resolve)));
         await measureStartup(context, tmp, `http://[::1]:${publicOriginPort}`);
+        return;
+      }
+      if (process.argv.includes('--again')) {
+        await checkComingBack(context, worker, tmp, { cache: daemon.cache, restart: async (during) => {
+          await stopDaemon();
+          await during();
+          daemon = await startDaemon(tmp);
+        } });
         return;
       }
       const nativeStream = await worker.evaluate(() => !!(chrome.mimeHandler && chrome.runtime.getManifest().mime_types_handler));
@@ -1776,7 +2027,8 @@ async function main() {
         const back = await waitFor(() => page.url().startsWith(`${ORIGIN}/open/doc.pdf`), 10000, 50);
         await sleep(500);
         check('daemon down: an open PDF ends in the browser viewer at its own URL, not an error page',
-          Boolean(back) && page.url().startsWith(`${ORIGIN}/open/doc.pdf`),
+          Boolean(back) && page.url().startsWith(`${ORIGIN}/open/doc.pdf`)
+            && Boolean(await waitFor(() => shownNatively(page), 16000)),
           `url ${page.url()}; commits ${JSON.stringify(commits)}`);
         // Now the worker knows: no error page in between at all.
         commits = trackCommits(page);
@@ -1798,6 +2050,11 @@ async function main() {
         check('daemon back: PDFs are read in place again', Boolean(recovered && resumed),
           `url ${page.url()}; commits ${JSON.stringify(commits)}`);
       }
+      await checkComingBack(context, worker, tmp, { cache: daemon.cache, restart: async (during) => {
+        await stopDaemon();
+        await during();
+        daemon = await startDaemon(tmp);
+      } });
     } finally {
       await context.close();
     }

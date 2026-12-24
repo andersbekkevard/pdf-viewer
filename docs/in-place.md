@@ -211,6 +211,13 @@ for Vimium and the PDF Viewer extension. See [Vimium setup](keybindings.md#vimiu
 
 The reader follows the standard PDF page fragment. A link ending in
 `#page=7` opens on page 7. The fragment updates 600 ms after a page change.
+A new `#page=` typed or followed in an open reader goes to that page, and Back
+returns.
+
+The daemon keeps one position per document, the last one read in any tab, and
+a newly opened tab starts there. A tab that is loaded again (reload, Back, a
+restart of Chrome) returns to its own place instead, which the page script
+keeps in the tab's `sessionStorage`.
 
 Anders Vimium checks the reader's representation and page counter at key
 time. Only normal mode passes reader keys. The fork acknowledges a
@@ -229,11 +236,31 @@ focus to the page, triggering a fresh address check.
 
 - A tab that opens `/r/<hash>/` on the daemon (the library, an old link, the
   open script) is sent to the document's own address when it has one.
-- When that address fails (offline, a redirect to a sign-in page), or a cached
-  document's URL fails on a direct visit, the tab goes to the daemon's page
-  with `_pdfvw=local`, which the page script leaves alone.
+- When that address fails (offline, a redirect to a sign-in page or a page in
+  place of the PDF), or a cached document's URL fails on a direct visit, the
+  tab goes to the daemon's page with `_pdfvw=local`, which the page script
+  leaves alone. A cached document whose address answers with an error other
+  than 401 is read from the stored copy, at its own address when the error has
+  a body.
+- A local file that was moved or deleted has no address of its own any more:
+  the daemon's page shows the stored snapshot.
 - A local file moves to its `file://` address only when the extension has
   "Allow access to file URLs".
+
+## Restarts
+
+- **The daemon** is started again by launchd within seconds. The bridge
+  repeats a request that finds nobody there for up to 12 seconds, so pages
+  scrolled to meanwhile still appear and a PDF opened meanwhile still gets the
+  reader. After 10 seconds without an answer the worker counts the daemon as
+  down, and PDFs go straight to Chrome's own viewer until it answers.
+- **The extension**: an update or a reload cuts open readers off from the
+  worker and the bridge. The page script notices when the tab is shown,
+  focused, scrolled or asks for anything, and loads the document again after a
+  second, at the tab's own place.
+- **Chrome** opens its old tabs while the worker is still starting. A local PDF
+  whose response the worker missed is loaded once more, instead of being left
+  to Chrome's own viewer.
 
 ## Dark pages and Anders Dark Mode
 

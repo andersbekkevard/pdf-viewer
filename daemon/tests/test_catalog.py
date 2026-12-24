@@ -70,6 +70,19 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(url_hash(signed), HASH)
         self.assertEqual(with_passthrough(strip_passthrough(signed)).count("_pdfvw=passthrough"), 1)
 
+    def test_query_items_naming_the_document_are_part_of_its_identity(self):
+        paper = "https://papers.test/pdf?id=A1&token=x"
+        self.assertEqual(url_hash(paper), url_hash("https://papers.test/pdf?token=y&id=A1"))
+        self.assertNotEqual(url_hash(paper), url_hash("https://papers.test/pdf?id=B2&token=x"))
+        self.assertNotEqual(url_hash(paper), url_hash("https://papers.test/pdf?token=x"))
+        mail = "https://mail.test/attachment/u/0/?ui=2&attid=0.%d&permmsgid=msg-f:1&disp=inline"
+        self.assertNotEqual(url_hash(mail % 1), url_hash(mail % 2))
+        # Signatures, versions and page choices never count, and a path that
+        # names the PDF is enough by itself.
+        for query in ("X-Amz-Signature=a&X-Amz-Credential=b", "Key-Pair-Id=K1&Signature=s", "download=1", "id="):
+            self.assertEqual(url_hash("https://papers.test/get/7?" + query), url_hash("https://papers.test/get/7"))
+        self.assertEqual(url_hash("https://papers.test/a.PDF?id=1"), url_hash("https://papers.test/a.PDF"))
+
     def test_local_mapping_wins_without_reading_source(self):
         missing = pathlib.Path(self.temp.name) / "cloud" / "book.pdf"
         self.add_entry(source=str(missing))

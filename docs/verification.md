@@ -192,7 +192,9 @@ Use the smallest proof that exercises the changed behavior:
   reopen; a slow transfer through the holding page; HTML instead of a PDF; an
   HTML page on the gated host; expired session; query-preserving quote links;
   local high-zoom tiles, Command-S and exact download bytes; disabled entries;
-  daemon down and back). The default command runs both the compatibility
+  documents opened again: expired and removed links, `?id=` addresses, two
+  tabs, a moved local file, the toolbar button, a daemon restart and an
+  extension reload; daemon down and back). `--again` runs only that group. The default command runs both the compatibility
   rules and the installed handler. On supporting Chrome versions it checks
   single-use links, changed responses and exact original bytes. It also
   tests cache-only hits and responses requiring validation, checking that

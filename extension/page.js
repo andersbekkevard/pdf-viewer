@@ -32,7 +32,8 @@
     chrome.runtime.onMessage.addListener((message, _sender, respond) => {
         if (!message || (message.type !== 'pdfv-toggle-dark' && message.type !== 'pdfv-dark-state')) return false;
         if (!document.getElementById('page-container') || !document.body) {
-            respond({ reader: false });
+            // Chrome's own viewer, for the toolbar button (background.js).
+            respond({ reader: false, pdf: document.contentType === 'application/pdf' });
             return false;
         }
         if (message.type === 'pdfv-toggle-dark') document.dispatchEvent(new CustomEvent('pdf2html-toggle-dark'));
@@ -48,6 +49,21 @@
         preferOwnAddress();
         return;
     }
+
+    // After the extension was updated or reloaded this script is cut off: no
+    // answer, save or image reaches it again. The page's next script is whole,
+    // so load the document again once the reader looks at it.
+    let reloading = false;
+    function connected() {
+        if (chrome.runtime?.id) return true;
+        if (!reloading && document.visibilityState === 'visible') {
+            reloading = true;
+            // The new worker first needs a moment to install its rules.
+            setTimeout(() => location.reload(), 1000);
+        }
+        return false;
+    }
+
     const asset = name => chrome.runtime.getURL('assets/' + name);
     function loadModules() {
         return Promise.all([import(asset('overlay-daemon.js')), import(asset('overlay.js')),
@@ -72,6 +88,12 @@
             }
             if (!await confirmed) {
                 if (wrapper) {
+                    // A worker that has only just started (Chrome opens its
+                    // old tabs at once) has not seen the response. Once more.
+                    if (performance.getEntriesByType('navigation')[0]?.type !== 'reload') {
+                        location.reload();
+                        return;
+                    }
                     const native = new URL(location.href);
                     native.search += (native.search ? '&' : '?') + PASSTHROUGH;
                     location.replace(native.href);
@@ -207,7 +229,8 @@
     // A fragment written by this tab follows the visible page. On a reload
     // resume the passage. Opening the identical URL in a new tab is still an
     // explicit page request and must win over that document's saved state.
-    const requestedHash = history.state?.pdfvFragment === location.hash ? '' : location.hash;
+    const resuming = !!location.hash && history.state?.pdfvFragment === location.hash;
+    const requestedHash = resuming ? '' : location.hash;
     const pageUrl = location.href.split('#')[0];
     const requestedPage = pageNumber(requestedHash);
     // Read the viewport before attaching the opening message. Otherwise
@@ -276,6 +299,25 @@
         document.addEventListener('pdf2html-reading-preview', done, true);
     }
 
+    // The daemon keeps one position per document, the last one read in any
+    // tab. A tab that is loaded again goes back to its own place, which
+    // survives in its session storage (also through a restart of Chrome).
+    const PLACE = 'pdfv-place:';
+
+    function rememberPlace(hash, body) {
+        try { sessionStorage.setItem(PLACE + hash, JSON.stringify(JSON.parse(body).value)); } catch (_) {}
+    }
+
+    async function withOwnPlace({ hash, state, landing }, client) {
+        let value = null;
+        try { value = resuming && !landing && JSON.parse(sessionStorage.getItem(PLACE + hash)); } catch (_) {}
+        if (!value) return state;
+        // A large shell comes without the state; the overlay would ask next.
+        state ||= await client.fetch('/entry/' + hash + '/state', { cache: 'no-store' })
+            .then((r) => r.ok ? r.json() : null).catch(() => null);
+        return state && { ...state, position: { value, ts: Date.now() } };
+    }
+
     // The fragment Vimium's exclusion rule matches, from the first moment.
     // `#page=0` until the reader knows its page: the later change to a real
     // page also makes Vimium read the address again.
@@ -335,6 +377,7 @@
             else entry.reject(Object.assign(new Error(msg.error || 'bridge error'), { aborted: !!msg.aborted }));
         };
         function call(message, signal, transfer = []) {
+            if (!connected()) return Promise.reject(new Error('extension reloaded'));
             const id = next++;
             return new Promise((resolve, reject) => {
                 if (signal && signal.aborted) { reject(new DOMException('Aborted', 'AbortError')); return; }
@@ -378,9 +421,11 @@
         return pageUrl + (pageUrl.includes('?') ? '&' : '?') + PASSTHROUGH;
     }
 
-    function navigate(url, newTab) {
+    function navigate(url, newTab, hash) {
+        if (!connected()) return;
         // The service worker moves the tab: a web page may not go to file://.
-        chrome.runtime.sendMessage({ type: 'pdfv-navigate', url, newTab: !!newTab }).catch(() => {
+        // With the hash it can read the stored copy if the address fails.
+        chrome.runtime.sendMessage({ type: 'pdfv-navigate', url, newTab: !!newTab, hash }).catch(() => {
             if (!newTab) location.href = url;
         });
     }
@@ -492,11 +537,11 @@
             setItem: (key, value) => {
                 if (stored[key] === String(value)) return;
                 stored[key] = String(value);
-                chrome.storage.local.set({ [key]: String(value) }).catch(() => {});
+                if (connected()) chrome.storage.local.set({ [key]: String(value) }).catch(() => {});
             },
             removeItem: (key) => {
                 delete stored[key];
-                chrome.storage.local.remove(key).catch(() => {});
+                if (connected()) chrome.storage.local.remove(key).catch(() => {});
             },
         };
     }
@@ -542,6 +587,8 @@
         const entryHash = readerPath.match(/^\/r\/([a-f0-9]{6,32})\//)?.[1];
         function readerFetch(url, init) {
             if (entryHash && init?.method === 'PUT' && url.startsWith('/entry/' + entryHash + '/state/')) {
+                if (url.endsWith('/position')) rememberPlace(entryHash, init.body);
+                if (!connected()) return Promise.reject(new Error('extension reloaded'));
                 return chrome.runtime.sendMessage({ type: 'pdfv-save', url, body: init.body })
                     .then(result => {
                         if (!result?.status) throw new Error('state write failed');
@@ -611,14 +658,14 @@
                         url = new URLSearchParams(href.slice(href.indexOf('?') + 1)).get('url') || url;
                     }
                 } catch (_) {}
-                navigate(url, newTab);
+                navigate(url, newTab, href.match(/^\/r\/([a-f0-9]{6,32})(?:\/|$)/)?.[1]);
             },
             leave,
             url: (path) => VIEWER + path,
             post: (url, body) => { client.fetch(url, { method: 'POST', body }).catch(() => {}); },
             viewport: (width, dpr) => {
                 const size = width + 'x' + dpr;
-                if (stored['pdfv-viewport'] !== size) {
+                if (stored['pdfv-viewport'] !== size && connected()) {
                     chrome.storage.local.set({ 'pdfv-viewport': size }).catch(() => {});
                 }
             },
@@ -642,7 +689,17 @@
             if (timer) clearTimeout(timer);
             timer = setTimeout(write, 600);
         });
+        // Another `#page=` typed or followed in this tab, or Back to an
+        // earlier one: the overlay goes there (overlay-navigation.js), and
+        // the new address is marked as this script's again.
+        window.addEventListener('hashchange', () => {
+            shown = null;
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(write, 600);
+        });
         write();
+        document.addEventListener('visibilitychange', connected);
+        window.addEventListener('focus', connected);
     }
 
     // Stock Vimium asks which keys to leave to this page when its script starts,
@@ -808,12 +865,13 @@
             return;
         }
         const body = prepareShell(found.shell, client);
-        const [[host, overlay], stored] = await Promise.all([modules, storage, styles]);
+        const [[host, overlay], stored, readerState] = await Promise.all([modules, storage,
+            withOwnPlace(found, client), styles]);
         // Mount with the saved theme and zoom before the browser can
         // present the unstyled or unscaled frames.
         if (found.landing) mountDuringStream(body, found, client, shell => mounted.resolvePageSizes(shell));
         else document.body.replaceWith(body);
-        host.connect(createTransport(client, stored, found.reader, found.warm, initial, found.state));
+        host.connect(createTransport(client, stored, found.reader, found.warm, initial, readerState));
         finishOpening();
         const mounted = overlay.mountOverlay();
         // A cached first page may already be visible before the handshake.

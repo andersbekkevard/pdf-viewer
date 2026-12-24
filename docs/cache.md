@@ -89,11 +89,15 @@ Two different algorithms, picked deliberately:
   (`_content_hash` in `daemon/catalog.py`). Moving or renaming a file keeps its cache entry,
   and the same book under two filenames is one entry. The daemon first
   looks the path up among its registered entries and only hashes on a miss.
-- **Remote PDF**: `sha256(host + path)[:16]`. **Query string stripped
-  entirely.** This is what makes signed URLs (Blackboard, S3,
-  CloudFront, Azure, GCS) hit cache across sessions — the path carries
-  the stable document ID, the query string carries only ephemeral auth
-  state.
+- **Remote PDF**: `sha256(host + path)[:16]`, with the query string
+  stripped. This is what makes signed URLs (Blackboard, S3,
+  CloudFront, Azure, GCS) hit cache across sessions: the path carries
+  the stable document ID, the query string only ephemeral auth state.
+  The exception is a path that does not end in `.pdf` and a query that
+  says which document is meant: `openreview.net/pdf?id=…`,
+  `getPDF.jsp?arnumber=…`, a mail attachment's `?attid=…`. Those items
+  (`_DOCUMENT_ITEM` in `daemon/catalog.py`), sorted, are part of the key.
+  Without them every paper on such a site would share one entry.
 
 ## URL normalization
 
@@ -104,7 +108,8 @@ Stripped as ephemeral:
 - `Expires`, `Signature`, `response-cache-control`,
   `response-content-disposition`, `response-content-type`
 
-Kept as cache-key basis: **host + path only**.
+Kept as cache-key basis: **host + path**, plus the identifying query items
+described above.
 
 ## Display filename (remote PDFs)
 
@@ -155,13 +160,16 @@ browser's own viewer opens it.
 should bypass the custom viewer. The `:disable` / `:native` palette
 command marks the current hash disabled and opens `GET /native?hash=<hash>`,
 which serves the source PDF as `application/pdf` when available. For local PDFs
-that streams the original file (Chromium blocks http→file redirects). For
+that streams the original file (Chromium blocks http→file redirects), or the
+stored snapshot once that file has been moved or deleted. For
 remote PDFs it prefers the stored `_source/*.pdf`; if none exists, it
 redirects to the original URL with the `_pdfvw=passthrough` marker.
 
 The extension reads the same state from `/cache-urls`. Active entries install
 redirect rules; disabled entries install higher-priority allow rules so future
-clicks stay in Chrome's native PDF viewer. The daemon also honors
+clicks stay in Chrome's native PDF viewer. In that viewer the toolbar button
+always turns the reader on, also for a PDF that ended there for another reason
+or was never opened in the reader. The daemon also honors
 disabled state inside `/view*`, so stale extension rules cannot force a
 disabled PDF back into the custom viewer.
 
@@ -306,8 +314,16 @@ corrupt or mismatched records and sources cause an unconditional download.
 A server without validators also needs a full download. A 200 replaces the
 validator record, including clearing validators omitted in that response.
 
-Failed fetches leave the stored PDF intact and follow the normal native/sign-in
-fallback rather than claiming freshness. Identical downloaded bytes keep their
+Failed fetches leave the stored PDF intact. An address that answers with an
+error (an expired signed link, a document taken down) opens the stored copy.
+A 401 or a page in place of the PDF follows the normal native/sign-in fallback,
+except for a document opened from the library
+([in-place.md](in-place.md#between-the-two-addresses)).
+
+A streamed response is published only after PDFium has read its page sizes. A
+PDF that asks for a password or is too damaged goes to Chrome's own viewer, and
+neither enters the library nor replaces a stored copy. As in Chrome, `%PDF` may
+start anywhere in the first 1024 bytes. Identical downloaded bytes keep their
 modification time and derived caches. Changed bytes replace the source atomically,
 retaining the entry identity, stored filename and reading state. Shells, text,
 metadata, OCR and rasters use the new source revision; raster URLs include the

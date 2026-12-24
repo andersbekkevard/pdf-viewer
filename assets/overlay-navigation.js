@@ -393,9 +393,21 @@ export function createNavigation(core) {
         });
     }
 
+    // Another page of the open document asked for by address: `#page=12`
+    // typed or followed in this tab, or Back to an earlier one. The window's
+    // own location, since the reader's copy (core.location) stands still.
+    function mountAddress() {
+        window.addEventListener('hashchange', function () {
+            var hash = window.location.hash;
+            var page = /[#&]page=/i.test(hash) && documentModel.pageNumberFromHash(hash);
+            if (page && page !== currentPage) gotoPage(page, false);
+        });
+    }
+
     function init() {
         mountTracking();
         mountResume();
+        mountAddress();
     }
 
     return {

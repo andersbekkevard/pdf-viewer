@@ -180,6 +180,13 @@ class DownloadTest(unittest.TestCase):
             download(self.url("/signin"), self.target)
         self.assertEqual(list(self.target.iterdir()), [])
 
+    def test_bytes_before_the_header_are_allowed_but_a_page_that_mentions_it_is_not_enough(self):
+        self.assertTrue(sources.is_pdf(b"\xef\xbb\xbf\r\n%PDF-1.7"))
+        self.assertFalse(sources.is_pdf(b" " * 1024 + b"%PDF-1.7"))
+        self.assertTrue(sources.never_pdf(b"\n <!doctype html>"))
+        self.assertTrue(sources.never_pdf(b"x" * 1024))
+        self.assertFalse(sources.never_pdf(b"\r\n"))   # the rest may still come
+
     def test_not_found_raises_source_error_and_leaves_no_file_behind(self):
         with self.assertRaises(SourceError):
             download(self.url("/missing.pdf"), self.target)

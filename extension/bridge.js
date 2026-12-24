@@ -16,6 +16,22 @@ const DAEMON = 'http://127.0.0.1:7435';
 const inflight = new Map();
 let preload = null;
 
+// launchd starts the daemon again within seconds of an update or a crash. A
+// request that finds nobody there waits for it, instead of leaving a page
+// blank or giving the PDF to Chrome's own viewer.
+const RESTART_MS = 12000;
+
+async function reach(url, init = {}) {
+    const end = Date.now() + RESTART_MS;
+    for (;;) {
+        try {
+            return await fetch(url, init);
+        } catch (error) {
+            if (init.signal?.aborted || Date.now() > end) throw error;
+            await new Promise((r) => setTimeout(r, 300));
+        }
+    }
+}
 
 function daemonUrl(path) {
     // Daemon paths only: never an absolute URL chosen by the caller.
@@ -25,7 +41,7 @@ function daemonUrl(path) {
 
 async function daemonFetch(msg, signal) {
     const init = msg.init || {};
-    const resp = await fetch(daemonUrl(msg.url), {
+    const resp = await reach(daemonUrl(msg.url), {
         method: init.method || 'GET',
         headers: init.headers || undefined,
         body: init.body == null ? undefined : init.body,
@@ -46,7 +62,7 @@ async function daemonFetch(msg, signal) {
 }
 
 async function json(path, init) {
-    const resp = await fetch(daemonUrl(path), init);
+    const resp = await reach(daemonUrl(path), init);
     if (!resp.ok) throw new Error(`${path}: HTTP ${resp.status}`);
     return resp.json();
 }
@@ -105,7 +121,7 @@ async function locate(msg) {
     }
     if (!reader) return { native };
     const headers = msg.viewport ? { 'X-Pdfv-Viewport': msg.viewport } : {};
-    const resp = await fetch(daemonUrl(reader), { headers, cache: 'no-store' });
+    const resp = await reach(daemonUrl(reader), { headers, cache: 'no-store' });
     if (!resp.ok) throw new Error(`shell: HTTP ${resp.status}`);
     prefetchRaster(resp.headers.get('Link') || '', msg.requestedPage);
     const hash = (reader.match(/^\/r\/([a-f0-9]{6,32})\//) || [])[1];
@@ -373,8 +389,8 @@ async function matchesOriginal(body, total, sections) {
     return true;
 }
 
-async function streamPost(path, meta, body, signal) {
-    const result = await fetch(daemonUrl(path), {
+async function streamPost(path, meta, body, signal, request = fetch) {
+    const result = await request(daemonUrl(path), {
         method: 'POST', body, signal, cache: 'no-store',
         headers: { 'Content-Type': 'application/pdf', 'X-PDFV-Stream': encodeURIComponent(JSON.stringify(meta)) },
     });
@@ -442,7 +458,7 @@ async function receiveStream() {
         // A pending page can still win while the daemon prepares the full
         // source's raster. Do not cancel it just because the shell is ready.
         const rendering = !!attempt.rendering;
-        const upload = streamPost('/extension/stream', { ...meta, rendering }, body);
+        const upload = streamPost('/extension/stream', { ...meta, rendering }, body, undefined, reach);
         if (rendering) await upload;
         pending.abort();
         const check = !offered || matchesOriginal(body, paper.total, offered);
