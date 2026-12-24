@@ -132,6 +132,10 @@ module.exports = async function(page, base, record) {
     record('reader drag from a caption into the chart takes no lines above it', up.length>0 && !/S\d\d/.test(up), JSON.stringify(up));
     const slope = await dragOn([184,536],[214,566]);
     record('reader drag along a slanted label marks that label', slope.length>5 && 'First method'.includes(slope), JSON.stringify(slope));
+    const beside = await dragOn([184,536],[235,560]);
+    record('reader drag along a slanted label that ends beside it stays on it', beside.length>5 && 'First method'.includes(beside), JSON.stringify(beside));
+    const axis = await dragOn([97,510],[125,440]);
+    record('reader drag up an axis label that ends beside it stays on it', axis.length>5 && 'Accuracy in percent'.includes(axis), JSON.stringify(axis));
     await page.evaluate(()=>{getSelection().removeAllRanges();window.find('C1R2');});
     await page.waitForTimeout(300);
     await page.evaluate(()=>{document.getElementById('page-container').scrollTop+=800;});

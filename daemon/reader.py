@@ -164,8 +164,9 @@ def _line_html(line: dict) -> str:
     parts = []
     for i, seg in enumerate(segments):
         if i:
-            space = " " if seg["sp"] else ""
-            parts.append(f'<span class="g" style="padding-left:{_num(max(0.0, seg["gap"]))}px">{space}</span>')
+            # Always a space: PDFium has none between some table cells and
+            # equation parts, and they would be copied as one word.
+            parts.append(f'<span class="g" style="padding-left:{_num(max(0.0, seg["gap"]))}px"> </span>')
         parts.append(f'<span data-w="{_num(seg["w"])}">{html.escape(seg["t"], quote=False)}</span>')
     return f'<div class="{classes}" style="{style}"{attrs}>{"".join(parts)}<br></div>'
 

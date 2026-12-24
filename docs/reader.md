@@ -114,6 +114,7 @@ round-trip delay and a bandwidth limit (`PDFV_VERIFY_RTT_MS`,
 - Overlay: `overlay-document.js` (raster lifecycle and geometry),
   `overlay-readertext.js` (progressive PDFium text),
   `overlay-textfit.js` (text fitting), `overlay-links.js` (link clicks),
+  `overlay-turned.js` (drags that start on slanted text),
   `overlay-ocr.js` (recognized text for scanned pages). The
   other overlay modules do not know which engine built the page.
 

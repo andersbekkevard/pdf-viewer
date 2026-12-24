@@ -26,6 +26,7 @@ import { createTextInteraction } from './overlay-text.js';
 import { createTextFit } from './overlay-textfit.js';
 import { createOcr } from './overlay-ocr.js';
 import { createLinks } from './overlay-links.js';
+import { createTurnedDrag } from './overlay-turned.js';
 import { createReaderText } from './overlay-readertext.js';
 import { createSearch } from './overlay-search.js';
 import { createFinger } from './overlay-finger.js';
@@ -150,6 +151,7 @@ export let mountOverlay;
         var textFit = createTextFit(withBase({ documentModel: documentModel }));
         textFit.mount();
         createLinks(withBase({ documentModel: documentModel, navigation: navigation })).mount();
+        createTurnedDrag(withBase({ documentModel: documentModel })).mount();
         var resolvePageSizes = documentModel.mountRasterLifecycle();
         readerText.mount();
         createOcr(withBase({ fetch: daemon.fetch, documentModel: documentModel, textFit: textFit,
