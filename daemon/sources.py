@@ -58,8 +58,14 @@ def filename_for(url: str, content_disposition: str = "") -> str:
     name = re.sub(r"[\x00-\x1f/\\]+", "_", name).lstrip(".")
     extension = name[-4:] if name.lower().endswith(".pdf") else ".pdf"
     stem = name[:-4] if name.lower().endswith(".pdf") else name
-    # Capped before the extension goes back on: `_source/*.pdf` finds it.
+    # Capped before the extension goes back on: stored_pdfs finds it by that.
     return (stem[:196] or "document") + extension
+
+
+def stored_pdfs(target_dir: pathlib.Path) -> list[pathlib.Path]:
+    """The PDFs in an entry's `_source/`. A name keeps the case its server
+    gave it (`REPORT.PDF`), and glob is case-sensitive on macOS too."""
+    return sorted(target_dir.glob("*.[pP][dD][fF]"))
 
 
 def _publish(tmp: pathlib.Path, target_dir: pathlib.Path, name: str) -> str:
@@ -68,7 +74,7 @@ def _publish(tmp: pathlib.Path, target_dir: pathlib.Path, name: str) -> str:
     Keep the existing filename so a changed Content-Disposition cannot leave
     two PDFs behind and make the catalog choose the older one.
     """
-    existing = sorted(target_dir.glob("*.pdf"))
+    existing = stored_pdfs(target_dir)
     target = existing[0] if existing else target_dir / name
     if target.exists() and filecmp.cmp(tmp, target, shallow=False):
         tmp.unlink()
@@ -150,7 +156,7 @@ def download(url: str, target_dir: pathlib.Path) -> str:
         except urllib.error.HTTPError as error:
             if error.code == 304 and validators and conditional_headers(target_dir, url) == validators:
                 error.close()
-                return sorted(target_dir.glob("*.pdf"))[0].name
+                return stored_pdfs(target_dir)[0].name
             raise
         with response:
             head = response.read(HEADER_WINDOW)

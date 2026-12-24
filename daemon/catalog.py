@@ -17,6 +17,8 @@ import tempfile
 import urllib.parse
 from typing import Optional, Protocol
 
+from sources import stored_pdfs
+
 
 ENTRY_MANIFEST = "entry.json"
 PASSTHROUGH_MARKER = "_pdfvw=passthrough"
@@ -454,7 +456,7 @@ class CacheCatalog:
 
     def cached_source(self, hash_: str) -> Optional[pathlib.Path]:
         source_dir = self.root / hash_ / "_source"
-        matches = sorted(source_dir.glob("*.pdf")) if source_dir.is_dir() else []
+        matches = stored_pdfs(source_dir) if source_dir.is_dir() else []
         return matches[0] if matches else None
 
     def source_pdf(self, hash_: str) -> Optional[pathlib.Path]:
