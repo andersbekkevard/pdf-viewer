@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import shutil
 import sys
 import tempfile
 import unittest
@@ -162,6 +163,23 @@ class CatalogManifestTest(unittest.TestCase):
         seen += [hash_ for hash_, _ in rows]
         self.assertEqual(set(seen), {LOCAL_HASH, REMOTE_HASH})
         self.assertEqual(set(self.catalog.manifests()), {LOCAL_HASH, THIRD_HASH})
+
+    def test_an_entry_deleted_while_another_is_written_stays_gone(self):
+        self.catalog.register(REMOTE_HASH, "https://example.com/a.pdf", "a")
+        self.catalog.register(LOCAL_HASH, "https://example.com/b.pdf", "b")
+        remove = shutil.rmtree
+
+        def beside_a_write(path):
+            # The other write scanned just before, and stamps its copy just after.
+            self.catalog._manifests_stamp = None
+            self.catalog.manifests()
+            remove(path)
+            self.catalog._manifests_stamp = self.catalog.root.stat().st_mtime_ns
+
+        with patch("catalog.shutil.rmtree", beside_a_write):
+            deleted = self.catalog.delete(REMOTE_HASH)
+        self.assertEqual(deleted["source_ref"], "https://example.com/a.pdf")
+        self.assertEqual(set(self.catalog.manifests()), {LOCAL_HASH})
 
     def test_manifests_ignore_malformed_json_non_objects_and_non_hash_directories(self):
         self.write_raw_manifest(LOCAL_HASH, '{"name": "Good", "source_ref": "/g.pdf"}')

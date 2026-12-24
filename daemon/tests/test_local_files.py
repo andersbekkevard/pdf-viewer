@@ -84,6 +84,16 @@ class LocalFiles(unittest.TestCase):
         moved.write_bytes(pdf(2))
         self.assertEqual(self.catalog.entry_name(self.open(moved)), 'final')
 
+    def test_a_copy_is_called_after_itself_once_the_first_file_has_a_new_version(self):
+        old = self.open()
+        copy = self.root / 'submitted.pdf'; copy.write_bytes(self.path.read_bytes())
+        self.assertEqual(self.open(copy), old)
+        self.path.write_bytes(pdf(2))
+        self.assertEqual(self.catalog.entry_name(self.open()), 'draft')
+        self.assertEqual(self.catalog.entry_name(old), 'submitted')
+        copy.write_bytes(pdf(3))
+        self.assertEqual(self.catalog.entry_name(self.open(copy)), 'submitted')
+
     def test_open_tab_snapshot_does_not_change_before_validated_reopen(self):
         old = self.open()
         snapshot = self.catalog.source_pdf(old)
@@ -104,9 +114,21 @@ class LocalFiles(unittest.TestCase):
         replacement.write_bytes(self.path.read_bytes())
         replacement.replace(self.path)
         self.assertEqual(main.local_file_check(str(self.path), stamp, old)['status'], 'unchanged')
+        (self.root / 'first.pdf').write_bytes(self.path.read_bytes())
         # Another tab opened the next version; this one still shows the old.
         self.path.write_bytes(pdf(2))
         self.open()
+        self.assertEqual(main.local_file_check(str(self.path), stamp, old)['status'], 'changed')
+        # Its bytes are back, but its entry has been collected.
+        os.replace(self.root / 'first.pdf', self.path)
+        self.assertEqual(main.local_file_check(str(self.path), stamp, old)['status'], 'changed')
+
+    def test_other_bytes_of_the_same_size_and_time_are_a_new_version(self):
+        self.path.write_bytes(pdf(4, 'a')); os.utime(self.path, ns=(1, 1))
+        old = self.open()
+        stamp = self.catalog.local_stamp(self.path)
+        self.assertEqual(main.local_file_check(str(self.path), '', old)['status'], 'unchanged')
+        self.path.write_bytes(pdf(4, 'b')); os.utime(self.path, ns=(1, 1))
         self.assertEqual(main.local_file_check(str(self.path), stamp, old)['status'], 'changed')
 
     def test_other_path_reference_keeps_snapshot_and_does_not_inherit_unrelated_state(self):

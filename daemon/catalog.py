@@ -152,7 +152,7 @@ class CacheCatalog:
     def __init__(self, root: pathlib.Path, activity: Optional[Activity] = None):
         self.root = root
         self.activity = activity or NullActivity()
-        self._content_hashes: dict[tuple[str, int, int], str] = {}
+        self._content_hashes: dict[tuple[str, str], str] = {}
         self._manifests: Optional[dict[str, dict]] = None
         self._manifests_stamp: Optional[int] = None
         # The file each cached manifest was read from or written to.
@@ -381,7 +381,11 @@ class CacheCatalog:
                     if mapping and mapping.source_ref != source and mapping.source_ref not in refs:
                         refs.append(mapping.source_ref)
                     if refs:
+                        chosen = self._chosen_name(old)
                         old.update(source_ref=refs[-1], source_refs=refs)
+                        if not chosen and self._chosen_name(old):
+                            # It was called after the path that has left.
+                            old["name"] = self._sanitize_name(self._source_stem(refs[-1])) or previous
                         old.get("local_stamps", {}).pop(source, None)
                         self._write_manifest(previous, old)
                     else:
@@ -396,15 +400,15 @@ class CacheCatalog:
         """An entry's name when it is not just the stem of one of its files."""
         refs = manifest.get("source_refs", [manifest.get("source_ref")])
         name = manifest.get("name")
-        return None if name in {cls._source_stem(ref) for ref in refs if ref} else name
+        return None if name in {cls._sanitize_name(cls._source_stem(ref)) for ref in refs if ref} else name
 
     def has_bytes(self, path: pathlib.Path, hash_: str) -> bool:
-        """Whether a local file holds exactly this entry's bytes."""
-        return self._content_hash(path) == hash_
+        """Whether a local file holds exactly this entry's bytes, and the entry
+        is still here to be read."""
+        return self._content_hash(path) == hash_ and self.cached_source(hash_) is not None
 
     def _content_hash(self, path: pathlib.Path) -> str:
-        stat = path.stat()
-        key = (str(path), stat.st_mtime_ns, stat.st_size)
+        key = (str(path), self.local_stamp(path))
         if key in self._content_hashes:
             return self._content_hashes[key]
         digest = hashlib.sha256()
@@ -790,12 +794,8 @@ class CacheCatalog:
                         kept.append(line if line.endswith("\n") else line + "\n")
             if dropped:
                 self._atomic_lines(self.mappings_path, kept)
-        with self._manifests_lock:
-            manifests = dict(self.manifests())
-            manifest = manifests.pop(hash_, None)
-            self._manifests = manifests
-        if manifest is not None and source_ref is None:
-            source_ref = manifest.get("source_ref") or None
+        if source_ref is None:
+            source_ref = self.manifests().get(hash_, {}).get("source_ref") or None
         entry_dir = self.root / hash_
         removed = False
         if entry_dir.is_dir():
@@ -804,6 +804,8 @@ class CacheCatalog:
                 raise InvalidCatalogInput("cache entry resolves outside cache root")
             shutil.rmtree(resolved)
             removed = not resolved.exists()
+            with self._manifests_lock:
+                self._manifests_stamp = None  # read again: a write meanwhile saw the folder
         visits_deleted = self.activity.forget(hash_)
         self.set_disabled(hash_, False)
         if not (dropped or removed):
