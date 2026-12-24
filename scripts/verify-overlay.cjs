@@ -321,6 +321,19 @@ async function main() {
       record('daemon restores zoom without localStorage', near(await probe(() => window.__probe.zoomVar()),1.5,.001));
       await palette('jump b');
       record('daemon restores marks without localStorage', near(await pageTop(5),PAGE_LEAD));
+      // Near the end, where the automatic size cannot reach the place.
+      await page.goto(BASE+'/', {waitUntil:'networkidle'});
+      await page.evaluate(() => localStorage.clear());
+      const place = {page: total, anchor: {page: total, y: .35, x: 0}};
+      for (const [key, value] of [['position', place], ['zoom', '2.2']]) {
+        await context.request.put(`${BASE}/entry/${hash}/state/${key}`, {data: {value, ts: Date.now()}});
+      }
+      await load();
+      await page.waitForTimeout(1200);
+      const reached = await probe(n => -window.__probe.pageTop(window.__probe.page(n)) / window.__probe.page(n).getBoundingClientRect().height, total);
+      record('daemon restores a place near the end at its own zoom', near(reached, .35, .01) && near(await probe(() => window.__probe.zoomVar()),2.2,.001), `at ${reached.toFixed(3)} of the last page`);
+      const kept = await (await context.request.get(BASE+'/entry/'+hash+'/state')).json();
+      record('opening there keeps the saved place', near(kept.position?.value.anchor?.y, .35, .01), JSON.stringify(kept.position?.value));
     }
   }
 

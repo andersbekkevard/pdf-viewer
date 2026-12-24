@@ -347,7 +347,20 @@ export function createNavigation(core) {
         function leftLanding() {
             return root.scrollTop !== initialTop || root.scrollLeft !== initialLeft;
         }
-        function restore(saved) {
+        // A place can arrive late together with a zoom, which waits for its
+        // page image. At the old size the document may end above the place:
+        // land again once the zoom is there.
+        var cutShort = null;
+        function pageZoom() { return root.style.getPropertyValue('--pdf2html-zoom'); }
+        document.addEventListener('pdf2html-viewport-change', function () {
+            if (!cutShort || moved || pageZoom() === cutShort.zoom) return;
+            var place = cutShort.place;
+            cutShort = null;
+            initialTop = root.scrollTop;
+            initialLeft = root.scrollLeft;
+            restore(place);
+        });
+        function restore(saved, late) {
             if (!saved || !documentModel.page(saved.page) || moved || previewOrigin || leftLanding()) return;
             if (pending) { pending = saved; return; }
             pending = saved;
@@ -365,6 +378,8 @@ export function createNavigation(core) {
                 if (pf) documentModel.restoreViewAnchor({ page: pf, y: a.y, x: a.x });
                 else if (hashPage || pending.page > 1) landPage(pending.page, false);
                 else root.scrollTop = root.scrollLeft = 0;
+                var atEnd = root.scrollTop + root.clientHeight >= root.scrollHeight - 1;
+                cutShort = late && atEnd ? { place: pending, zoom: pageZoom() } : null;
                 pending = null;
                 initialTop = root.scrollTop;
                 initialLeft = root.scrollLeft;
@@ -388,7 +403,7 @@ export function createNavigation(core) {
         }
         function resume() {
             restore(own || documentState.get('position'));
-            if (!own) documentState.onChange('position', function () { restore(documentState.get('position')); });
+            if (!own) documentState.onChange('position', function () { restore(documentState.get('position'), true); });
         }
 
         var timer = null, dirty = false;

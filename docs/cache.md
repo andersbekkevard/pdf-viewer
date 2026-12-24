@@ -235,7 +235,8 @@ The overlay (`assets/overlay-state.js`) reads synchronously from a copy
 seeded from localStorage, so first paint and resume never wait on the
 network, then merges the daemon copy and pushes whatever the browser held
 that was newer. That push is the migration of pre-existing localStorage
-state, from either origin. A differing saved zoom is applied. Without
+state, from either origin. A differing saved zoom is applied, and a place that
+came with it is then found again, since the old size may not have reached it. Without
 the routes (an older daemon, detected
 through `/openapi.json` so no 404 reaches the console) or without a daemon,
 the overlay uses localStorage alone.
