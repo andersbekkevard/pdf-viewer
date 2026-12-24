@@ -208,8 +208,14 @@ class CacheCatalog:
         return out
 
     def _manifest_mapping(self, hash_: str, manifest: dict) -> Mapping:
-        name = manifest.get("name") or hash_
-        return Mapping(hash_, manifest.get("source_ref", ""), name, self.root / hash_ / f"{name}.html")
+        source_ref = manifest.get("source_ref") or ""
+        name = manifest.get("name")
+        if len(manifest.get("source_refs", ())) > 1 and source_ref.startswith("/") and not self._chosen_name(manifest):
+            # The entry was named after a path the file has been moved or
+            # copied from; it goes by the one it was last opened at.
+            name = self._sanitize_name(self._source_stem(source_ref))
+        name = name or hash_
+        return Mapping(hash_, source_ref, name, self.root / hash_ / f"{name}.html")
 
     def _mapping(self, hash_: str) -> Optional[Mapping]:
         """Look up one entry without constructing the rest of the library."""

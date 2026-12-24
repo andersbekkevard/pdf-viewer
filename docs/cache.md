@@ -136,7 +136,9 @@ A document's title (tab title, finder rows, the reader address) is, in
 order: a name chosen with `:rename`, a usable metadata `title`, the
 `heading`, the entry name (`CacheCatalog.display_title`). A name counts as
 chosen when it is neither the source URL's file stem nor that of the stored
-PDF: arXiv serves `/pdf/2610.20563` as `2610.20563v1.pdf`.
+PDF: arXiv serves `/pdf/2610.20563` as `2610.20563v1.pdf`. A local file that was
+moved, renamed or copied goes by the path it was last opened at; a name that is
+the stem of any of its paths was never chosen.
 
 ## Opening a document that is not stored yet
 

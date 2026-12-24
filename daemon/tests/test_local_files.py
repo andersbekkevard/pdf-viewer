@@ -84,6 +84,34 @@ class LocalFiles(unittest.TestCase):
         moved.write_bytes(pdf(2))
         self.assertEqual(self.catalog.entry_name(self.open(moved)), 'final')
 
+    def test_a_moved_or_copied_file_is_called_what_it_is_called_now(self):
+        old = self.open()
+        def titles():
+            row, = [r for r in self.catalog.finder_entries({}) if r['hash'] == old]
+            entry, = [e for e in self.catalog.list_entries() if e['hash'] == old]
+            return {main._reader_title(old, self.catalog.source_pdf(old)), row['title'], row['name'], entry['name']}
+        self.assertEqual(titles(), {'draft'})
+        moved = self.root / 'final.pdf'; self.path.rename(moved)
+        self.assertEqual(self.open(moved), old)
+        self.assertEqual(titles(), {'final'})
+        copy = self.root / 'submitted.pdf'; copy.write_bytes(moved.read_bytes())
+        self.assertEqual(self.open(copy), old)
+        self.assertEqual(titles(), {'submitted'})
+        # A name chosen with :rename stays, wherever the file goes.
+        self.catalog.rename(old, 'Thesis')
+        self.assertEqual(self.open(moved), old)
+        self.assertEqual(titles(), {'Thesis'})
+
+    def test_a_moved_file_keeps_the_title_of_its_document(self):
+        old = self.open()
+        meta = {'title': 'A Study of Invented Things', 'heading': None}
+        with patch.object(self.reader, 'meta', return_value=meta):
+            source = self.catalog.source_pdf(old)
+            self.assertEqual(main._reader_title(old, source), meta['title'])
+            moved = self.root / 'final.pdf'; self.path.rename(moved)
+            self.assertEqual(self.open(moved), old)
+            self.assertEqual(main._reader_title(old, source), meta['title'])
+
     def test_a_copy_is_called_after_itself_once_the_first_file_has_a_new_version(self):
         old = self.open()
         copy = self.root / 'submitted.pdf'; copy.write_bytes(self.path.read_bytes())
