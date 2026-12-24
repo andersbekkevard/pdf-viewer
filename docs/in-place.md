@@ -37,9 +37,9 @@ response arrives, as described below.
    A response served entirely from Chrome's cache says nothing about the
    host's current version. The stored copy is shown at once and the host is
    asked behind it, with the same validators and the tab's own session
-   (`checkSource`). A 304 leaves the page alone; a new version, a redirect
+   (`checkSource`). A 304 leaves the page alone. A new version, a redirect
    to a sign-in page or an error reloads the tab, which opens whatever the
-   host now has. With no connection the stored copy stays. When the daemon
+   host now has, unless the tab is already on its way elsewhere. With no connection the stored copy stays. When the daemon
    does not store that revision the tab reloads first, once.
    A response already validated by the host can also set
    `fromCache` but transferred response headers, so it proceeds directly.

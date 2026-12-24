@@ -463,9 +463,10 @@ every page for native find; only raster ownership changes.
   extracted, on every first open, starts at once.
 - **Idle workers.** macOS compresses or swaps out a worker that has been idle
   for a while, and the first page then waits for its memory to come back.
-  A request that looks like a PDF makes every worker draw a small built-in
-  page (`pdfium_doc.wake`) while the tab still waits for its response, at
-  most once per 20 s without work.
+  After five minutes without work, a web request that looks like a PDF makes
+  every worker draw a small built-in page (`pdfium_doc.wake`) while the tab
+  still waits for its response. Awake workers are left alone: the drawing
+  could hold up a page that is ready at once.
 - **Disk.** The daemon counts the raster cache once and then per write, and
   evicts least-recently-used rasters to 80 % of `PDF_VIEWER_RASTER_CACHE_MB`
   as soon as a write takes it over.

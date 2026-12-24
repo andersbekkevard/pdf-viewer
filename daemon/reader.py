@@ -56,7 +56,7 @@ SHELL_RASTER_SCALE = 2
 # Pages per text range: the unit of `/r/<hash>/text/<k>.json` and its cache.
 TEXT_RANGE_PAGES = 32
 # After this long without a task a worker's memory may be out of reach.
-IDLE_SECONDS = 20
+IDLE_SECONDS = 300
 # Pages per worker task, so that one range spreads over several workers.
 TEXT_TASK_PAGES = 8
 # A slow landing page must not hold up the image indefinitely. Allow a

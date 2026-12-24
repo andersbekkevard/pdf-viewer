@@ -106,6 +106,7 @@ function makePdf(pages = 10, imageBytes = 2 * 1024 * 1024, gap = 0, beforeImage 
   return Buffer.concat(parts);
 }
 const GATED_PDF = makePdf();
+const CHANGED_PDF = makePdf(8, 200 * 1024);
 // PDFV_VERIFY_BIG_MB=<n> adds an unpaced gated PDF of that size, to check the
 // extension's upload of a large body.
 const BIG_MB = Number(process.env.PDFV_VERIFY_BIG_MB || 0);
@@ -213,6 +214,8 @@ function sendPaced(res, body, mbps = MBPS) {
 // answers HTML even when signed in, an ordinary HTML page on the gated host,
 // and the login and logout that set and clear the cookie.
 const flaky = { down: false };
+// The host has a newer version than Chrome, and how long it takes to say so.
+const turned = { now: false, delay: 0 };
 // Hold the body of the original response until the test has interacted
 // with the reader. The supplementary section is served independently.
 const papers = new Map();
@@ -319,6 +322,18 @@ function startOrigin(log, port = ORIGIN_PORT) {
         const body = n <= 2 ? GATED_PDF : PDF;
         res.writeHead(200, { ...headers, 'Content-Type': 'application/pdf', 'Content-Length': body.length });
         sendPaced(res, body);
+      } else if (/^\/open\/turned-\d\.pdf$/.test(url.pathname)) {
+        // Chrome keeps this one for a day. The host's own copy can change.
+        const body = turned.now ? CHANGED_PDF : GATED_PDF;
+        const headers = { 'Cache-Control': 'private, max-age=86400', ETag: turned.now ? '"new"' : '"old"',
+          'Content-Type': 'application/pdf', 'Content-Length': body.length };
+        setTimeout(() => { res.writeHead(200, headers); sendPaced(res, body); },
+          req.headers['sec-fetch-mode'] === 'same-origin' ? turned.delay : 0);
+      } else if (url.pathname === '/open/slow.html') {
+        setTimeout(() => {
+          res.writeHead(200, { 'Content-Type': 'text/html' });
+          res.end('<!doctype html><title>Slow</title><p>Slow page</p>');
+        }, 1500);
       } else if (url.pathname === '/open/marked.html') {
         res.writeHead(200, { 'Content-Type': 'text/html', 'Server-Timing': 'pdfv' });
         res.end('<!doctype html><title>Not a PDF</title><p>Ordinary document</p>');
@@ -1574,6 +1589,52 @@ async function main() {
             requests.every((hits, i) => hits.map(r => r.mode).join() === modes[i].join() &&
               (!i || hits[0].conditional === '"original"')), JSON.stringify({ counts, requests }));
         }
+      }
+
+      // The host has a new version of a document Chrome still holds.
+      if (nativeStream) {
+        const pages = () => page.locator('.pf').count().catch(() => 0);
+        const landed = [];
+        // The answer can come before the reader has mounted and saved its page.
+        const cdp = await context.newCDPSession(page);
+        const slow = rate => cdp.send('Emulation.setCPUThrottlingRate', { rate });
+        for (let n = 0; n < 4; n++) {
+          const address = `${ORIGIN}/open/turned-${n}.pdf`;
+          turned.now = false;
+          await slow(1);
+          await gotoLoose(page, address);
+          await readerReady(page);
+          await page.keyboard.press(':');
+          await page.locator('#pdf2html-palette-input').fill('6');
+          await page.keyboard.press('Enter');
+          await waitFor(() => page.url().endsWith('#page=6'), 3000);
+          await sleep(800);
+          await page.goto('about:blank');
+          turned.now = true;
+          await slow(10);
+          await gotoLoose(page, address + '#page=3');
+          await waitFor(async () => await pages() === 8 && await readerReady(page), 10000);
+          await sleep(300);
+          landed.push(new URL(page.url()).hash);
+        }
+        await cdp.detach();
+        check('a new version behind a cached one opens on the page the address asked for',
+          landed.every(hash => hash === '#page=3'), landed.join());
+
+        const address = `${ORIGIN}/open/turned-9.pdf`;
+        turned.now = false;
+        await gotoLoose(page, address);
+        await readerReady(page);
+        await page.goto('about:blank');
+        turned.now = true;
+        turned.delay = 700;
+        await gotoLoose(page, address);
+        await waitFor(() => pages(), 5000);
+        await page.evaluate(() => { location.href = '/open/slow.html'; }).catch(() => {});
+        await sleep(3500);
+        check('checking a cached document never calls the tab back from another page',
+          page.url() === `${ORIGIN}/open/slow.html`, page.url());
+        turned.delay = 0;
       }
 
       // The query identifies this PDF. The same path without it returns 404.

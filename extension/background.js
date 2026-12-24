@@ -834,8 +834,9 @@ chrome.webRequest.onBeforeRequest.addListener(({ tabId, url }) => {
     opening.delete(tabId);
     discardTail(tabId);
     // The address only decides whether idle workers should stir while the
-    // request is under way. Whether it is a PDF is still Chrome's word.
-    if (/\.pdf(?:[?#]|$)|^https?:\/\/arxiv\.org\/pdf\//i.test(url) && Date.now() - lastWake > 5000) {
+    // request is under way. Whether it is a PDF is still Chrome's word. A
+    // local file is here at once: there is no wait to use.
+    if (/^https?:.*\.pdf(?:[?#]|$)|^https?:\/\/arxiv\.org\/pdf\//i.test(url) && Date.now() - lastWake > 5000) {
         lastWake = Date.now();
         fetch(DAEMON + '/extension/wake', { method: 'POST' }).catch(() => {});
     }
@@ -899,10 +900,10 @@ chrome.webRequest.onResponseStarted.addListener((details) => {
         // Chrome filters ETag out of getStreamInfo(). Keep only this
         // response's validator until the matching document starts.
         const modified = get('last-modified') || '';
-        entry.stream = { etag: get('etag') || '', modified, cached: details.fromCache === true };
+        const size = Number(get('content-length')) || null;
+        entry.stream = { etag: get('etag') || '', modified, size, cached: details.fromCache === true };
         if (entry.stream.etag || modified) {
-            entry.revisit = { url, page, viewport: lastViewport, etag: entry.stream.etag, modified,
-                size: Number(get('content-length')) || null };
+            entry.revisit = { url, page, viewport: lastViewport, etag: entry.stream.etag, modified, size };
             if (lastViewport) entry.known = revisitPdf(entry.revisit).catch(() => null);
         }
         if (!entry.stream.cached && url.startsWith(arxivRoot)) {

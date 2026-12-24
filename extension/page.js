@@ -196,17 +196,25 @@
     // copy and ask now: the reader is only right if the site still has it. A
     // new version, a sign-in page or an error is a reload, which revalidates
     // as an ordinary navigation. Out of reach, the stored copy stays.
-    function checkSource(url, { etag, modified }) {
+    function checkSource(url, { etag, modified, size }) {
         const headers = {};
         if (etag) headers['If-None-Match'] = etag;
         if (modified) headers['If-Modified-Since'] = modified;
         const controller = new AbortController();
+        // Once the tab is on its way elsewhere, a reload would call it back.
+        let leaving = false;
+        window.addEventListener('beforeunload', () => { leaving = true; }, { once: true });
         fetch(url, { mode: 'same-origin', credentials: 'same-origin', cache: 'no-store', redirect: 'manual',
             headers, signal: controller.signal }).then(response => {
-            const same = response.status === 304 || (response.status === 200
-                && (etag ? response.headers.get('etag') === etag : response.headers.get('last-modified') === modified));
+            const get = name => response.headers.get(name);
+            const same = response.status === 304 || (response.status === 200 && (etag ? get('etag') === etag
+                : get('last-modified') === modified && Number(get('content-length')) === size));
             controller.abort();
-            if (!same) location.reload();
+            if (same || leaving) return;
+            // The page this address asked for may not be saved yet. Leave it
+            // to the reload as a request, not as this tab's own position.
+            if (requestedHash) history.replaceState({ ...history.state, pdfvFragment: null }, '');
+            location.reload();
         }, () => {});
     }
 
