@@ -19,7 +19,7 @@
 // the only store, as before.
 //
 // localStorage layout (unchanged formats, so a rollback still reads them):
-//   pdf2html-position:<hash>  {page, ts}
+//   pdf2html-position:<hash>  {page, anchor?: {page, x, y}, ts}
 //   pdf2html-marks:<hash>     {letter: {page, label, ts} | {deleted, ts}}
 //   pdf2html-zoom:<hash>      'auto' | '<number>'  (ts in pdf2html-zoom-ts:<hash>)
 export function createDocumentState(core) {
@@ -43,6 +43,18 @@ export function createDocumentState(core) {
         try { return JSON.parse(storage.getItem(k) || 'null'); } catch (_) { return null; }
     }
     function stamp(v) { return typeof v === 'number' && isFinite(v) && v >= 0 ? v : 0; }
+    // Keep a page-only record useful if an older reader wrote it or a
+    // damaged anchor cannot be used. A small negative y is the page gap.
+    function position(v) {
+        if (!v || !Number.isSafeInteger(v.page) || v.page < 1) return null;
+        var result = { page: v.page }, a = v.anchor;
+        if (a && Number.isSafeInteger(a.page) && a.page > 0 && a.page <= v.page &&
+            Number.isFinite(a.y) && a.y >= -1 && a.y <= 1 &&
+            Number.isFinite(a.x) && a.x >= -1 && a.x <= 1) {
+            result.anchor = { page: a.page, y: a.y, x: a.x };
+        }
+        return result;
+    }
     function marksTs(marks) {
         var ts = 0;
         for (var l in marks) if (marks[l]) ts = Math.max(ts, stamp(marks[l].ts));
@@ -54,10 +66,11 @@ export function createDocumentState(core) {
         position: {
             load: function () {
                 var v = readJSON('pdf2html-position:' + hash);
-                return v && v.page ? { value: { page: v.page }, ts: stamp(v.ts) } : null;
+                var saved = position(v);
+                return saved ? { value: saved, ts: stamp(v.ts) } : null;
             },
             save: function (row) {
-                storage.setItem('pdf2html-position:' + hash, JSON.stringify({ page: row.value.page, ts: row.ts }));
+                storage.setItem('pdf2html-position:' + hash, JSON.stringify(Object.assign({ ts: row.ts }, row.value)));
             },
         },
         marks: {
@@ -112,6 +125,11 @@ export function createDocumentState(core) {
     function absorb(key, remote) {
         var local = memory[key];
         if (!remote) return !!local;
+        if (key === 'position') {
+            var saved = position(remote.value);
+            if (!saved) return !!local;
+            remote = { value: saved, ts: stamp(remote.ts) };
+        }
         if (key === 'marks') {
             var merged = mergeMarks(remote.value || {}, local ? local.value : {});
             var row = { value: merged, ts: Math.max(remote.ts, marksTs(merged)) };
@@ -171,17 +189,24 @@ export function createDocumentState(core) {
     }
     function load() {
         if (!hash) return Promise.resolve();
+        // The in-place shell carries the same state used to pick its raster.
+        // Reconcile before the first layout, keeping newer local changes.
+        if (core.initial && typeof core.initial === 'object') {
+            merge(core.initial);
+            return Promise.resolve();
+        }
         return hasRoutes().then(function (ok) {
             if (!ok) return null;
             return fetch(stateUrl(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; });
-        }).then(function (remote) {
-            if (!remote || typeof remote !== 'object') { available = false; dirty = {}; return; }
-            available = true;
-            Object.keys(codecs).forEach(function (key) {
-                if (absorb(key, remote[key] || null)) dirty[key] = true;
-            });
-            flush(false);
-        }).catch(function () { available = false; dirty = {}; });
+        }).then(merge).catch(function () { available = false; dirty = {}; });
+    }
+    function merge(remote) {
+        if (!remote || typeof remote !== 'object') { available = false; dirty = {}; return; }
+        available = true;
+        Object.keys(codecs).forEach(function (key) {
+            if (absorb(key, remote[key] || null)) dirty[key] = true;
+        });
+        flush(false);
     }
 
     var ready = new Promise(function (resolve) {
@@ -214,7 +239,12 @@ export function createDocumentState(core) {
         save(key, row);
         if (available === false) return;
         dirty[key] = true;
-        if (hiding) flush(true); else schedule();
+        // Position already waited for navigation's scroll debounce. Send
+        // it now so a quick reopen can prefetch the right page. Keep other
+        // writes batched and retain the page-hide safeguard.
+        if (hiding) flush(true);
+        else if (key === 'position' && available === true) put(key, false);
+        else schedule();
     }
     function onChange(key, fn) { (listeners[key] = listeners[key] || []).push(fn); }
 

@@ -13,44 +13,55 @@ Nothing is converted ahead of time. The shell and every raster are derived
 artifacts under `<hash>/reader/`, rebuilt on demand and safe to delete.
 PDFium runs in worker processes only (`pdfium_doc`).
 
-Text arrives in ranges of TEXT_RANGE_PAGES pages. The first open of a
-document gets every page frame but text only for the first range (and the
-saved position's); the overlay fetches the other ranges from
-`/r/<hash>/text/<k>.json` and inserts them. Ranges are cached under
-`<hash>/reader/text/`; once all exist, the complete shell is written and
-later opens get everything in one response.
+Each shell includes the frames for every page. At a PDF's own address the
+initial text covers just the landing page when available. The overlay loads
+the rest in ranges of TEXT_RANGE_PAGES from `/r/<hash>/text/<k>.json`.
+The daemon caches these under `<hash>/reader/text/` and writes the complete
+shell for its own reader URL once all the ranges are present.
 """
 from __future__ import annotations
 
 import concurrent.futures
+from collections.abc import Callable
 import functools
 import heapq
 import html
 import json
+import math
 import multiprocessing
 import os
 import pathlib
 import re
+import sys
+import tempfile
 import threading
 import unicodedata
 import zlib
+
+import orjson
 
 import ocr
 import pdfium_doc
 
 # Bump when the shell markup changes, so cached shells are rebuilt.
-SHELL_VERSION = 9
+SHELL_VERSION = 14
 REPRESENTATION = "raster-v1"
-MIN_RASTER_WIDTH = 64
+MIN_RASTER_WIDTH = 1
 MAX_RASTER_WIDTH = 6000
 MAX_RASTER_PIXELS = 48_000_000
-# Width baked into the shell for a page's first paint, as a multiple of its
-# CSS width. The overlay replaces it with the exact device width.
+MAX_TILED_DIMENSION = 1_000_000
+# Default width for consumers of the shell that do not run the overlay.
 SHELL_RASTER_SCALE = 2
 # Pages per text range: the unit of `/r/<hash>/text/<k>.json` and its cache.
 TEXT_RANGE_PAGES = 32
 # Pages per worker task, so that one range spreads over several workers.
 TEXT_TASK_PAGES = 8
+# A slow landing page must not hold up the image indefinitely. Allow a
+# few frames for its selectable text before falling back to range loading.
+LANDING_TEXT_TIMEOUT = 0.050
+# Let Chromium skip whole stretches of a long book on a zoom. Each
+# group ends before a change in page size, even in a mixed-size PDF.
+FRAME_GROUP_PAGES = 8
 
 BASE_CSS = """
 html,body{margin:0;padding:0;height:100%}
@@ -67,7 +78,7 @@ html,body{margin:0;padding:0;height:100%}
 font-family:sans-serif;font-kerning:none;font-variant-ligatures:none;cursor:text}
 .t.fs{font-family:serif}.t.fm{font-family:monospace}.t.fb{font-weight:bold}.t.fi{font-style:italic}
 .t .g{font-size:0}
-.t::selection,.t *::selection{color:transparent;background:rgba(0,100,163,.4)}
+#page-container::selection{color:transparent;background:rgba(0,100,163,.4)}
 .pc>a.l{position:absolute;display:block;margin:0;padding:0;border:0;background:transparent;cursor:pointer;
 -webkit-user-drag:none;user-select:none}
 #page-container.pdf2html-link-pass .pc>a.l{pointer-events:none}
@@ -122,6 +133,7 @@ def monogram_svg(title: str, key: str) -> str:
 _ROTATIONS = {1: "rotate(90deg)", 2: "rotate(180deg)", 3: "rotate(-90deg)"}
 
 
+@functools.lru_cache(maxsize=8192)
 def _num(value: float) -> str:
     text = f"{value:.2f}".rstrip("0").rstrip(".")
     return text if text and text != "-0" else "0"
@@ -198,6 +210,21 @@ def raster_width(page_width: float, requested: int, page_height: float) -> int:
     return max(MIN_RASTER_WIDTH, width)
 
 
+def landing_width(sizes, index: int, container: float, ratio: float, zoom=None) -> int:
+    """Match autoFit's two-decimal CSS width and the tile underlay limit."""
+    try:
+        zoom = float(zoom)
+        if not 0.25 <= zoom <= 10:
+            raise ValueError
+    except (TypeError, ValueError):
+        zoom = min(4 / 3, max(0.5, 0.85 * container / round(sizes[0][0], 2)))
+    w, h = sizes[index]
+    width = max(1, math.ceil(round(w, 2) * (zoom * ratio)))
+    if width > raster_width(w, width, h) or width * width * h / w > 16_000_000:
+        width = raster_width(w, int(math.sqrt(2_000_000 * w / h)), h)
+    return width
+
+
 def page_body(lines: list[dict], links: list[dict]) -> str:
     """A page's markup inside `.pc` after its raster: text lines, then links."""
     return "".join(_line_html(line) for line in lines) + "".join(_link_html(link) for link in links)
@@ -240,7 +267,7 @@ def _canonical_script(path: str) -> str:
 
 
 def shell_html(hash_: str, title: str, sizes: list[tuple[float, float]],
-               outline: list[dict], bodies: list[str | None]) -> str:
+               outline: list[dict], bodies: list[str | None], *, group_pages: bool = True) -> str:
     """The shell markup. A page whose body is None has no text yet: its
     frame carries `data-reader-pending`, and the root names where the
     overlay fetches it."""
@@ -260,14 +287,25 @@ def shell_html(hash_: str, title: str, sizes: list[tuple[float, float]],
         f"<script>{_canonical_script(reader_path(hash_, title))}</script>"
         f"<style>{BASE_CSS}</style>"
         f'<link id="pdf2html-favicon" rel="icon" href="/r/{html.escape(hash_, quote=True)}/icon?v={ICON_VERSION}">'
+        '<link rel="stylesheet" href="/_assets/fonts/fk.css">'
         '<link id="pdf2html-overlay-css" rel="stylesheet" href="/_assets/overlay.css">'
         '<script id="pdf2html-overlay-js" type="module" src="/_assets/overlay.js"></script>'
         "</head><body>"
         f'<div id="sidebar"><div id="outline">{_outline_html(outline)}</div></div>'
         '<div id="page-container">'
     ]
+    group_end = 0
     for index, (width, height) in enumerate(sizes):
         number = index + 1
+        if group_pages and len(sizes) >= 128 and index == group_end:
+            group_end = number
+            limit = min(len(sizes), index + FRAME_GROUP_PAGES)
+            while group_end < limit and sizes[group_end] == sizes[index]:
+                group_end += 1
+            parts.append(
+                f'<div class="pdf2html-pages" style="--sheet-width:{_num(width)}px;'
+                f'--sheet-height:{_num(height)}px;--sheet-count:{group_end - index}">'
+            )
         body = bodies[index] if index < len(bodies) else None
         base = f"/r/{hash_}/p/{number}/"
         first = raster_width(width, round(width * SHELL_RASTER_SCALE), height)
@@ -277,10 +315,13 @@ def shell_html(hash_: str, title: str, sizes: list[tuple[float, float]],
             + (' data-reader-ocr="pending"' if getattr(body, 'scanned', False) else "")
             + f' style="width:{_num(width)}px;height:{_num(height)}px">'
             f'<div class="pc"><img class="bi" alt="" data-pdf2html-src="{base}{first}.png" '
-            f'data-reader-raster="{base}">'
+            f'data-reader-raster="{base}" data-reader-max-width="{raster_width(width, MAX_RASTER_WIDTH, height)}" '
+            f'data-reader-page-size="{width} {height}">'
             + (body or "")
             + "</div></div>"
         )
+        if number == group_end:
+            parts.append("</div>")
     parts.append("</div></body></html>\n")
     return "".join(parts)
 
@@ -294,13 +335,25 @@ def ocr_workers() -> int:
         return 2
 
 
+def _worker_ready() -> bool:
+    """Import the worker's native scanner before any document is opened."""
+    return pdfium_doc.NATIVE_TEXT
+
+
+class RasterFuture(concurrent.futures.Future):
+    """After publication the first response may reuse the worker's PNG."""
+
+    payload: bytes | None = None
+    stat: os.stat_result | None = None
+
+
 class Reader:
     """Derived reader artifacts for cache entries, built on demand."""
 
     def __init__(self, cache_root: pathlib.Path, *, workers: int | None = None,
                  raster_cache_bytes: int | None = None):
         self.root = cache_root
-        self.workers = workers or max(2, min(6, (os.cpu_count() or 4) - 2))
+        self.workers = workers or max(2, min(10, (os.cpu_count() or 4) - 2))
         if raster_cache_bytes is None:
             raster_cache_bytes = int(os.environ.get("PDF_VIEWER_RASTER_CACHE_MB", "1500")) * 1024 * 1024
         self.raster_cache_bytes = raster_cache_bytes
@@ -308,6 +361,8 @@ class Reader:
         self._lock = threading.Lock()
         self._building: dict[str, threading.Lock] = {}
         self._sizes: dict[tuple[str, int, int], list[tuple[float, float]]] = {}
+        self._opening_ranges = threading.BoundedSemaphore(4)
+        self._opening_threads = concurrent.futures.ThreadPoolExecutor(4, thread_name_prefix="reader-open")
         # Raster jobs and the cache's byte count. Reentrant: cancelling a
         # queued render runs its done callback, which takes it again.
         self._raster_lock = threading.RLock()
@@ -334,8 +389,15 @@ class Reader:
         with self._lock:
             if self._pool is None:
                 self._pool = concurrent.futures.ProcessPoolExecutor(
-                    max_workers=self.workers, mp_context=multiprocessing.get_context("spawn"))
+                    max_workers=self.workers, mp_context=multiprocessing.get_context("spawn"),
+                    initializer=pdfium_doc.warm_standard_fonts if sys.platform == "darwin" else None)
             return self._pool
+
+    def start_workers(self) -> None:
+        # Python's spawn on macOS otherwise makes an interactive render
+        # wait for new workers to import the native libraries mid-open.
+        for _ in range(self.workers):
+            self._submit(_worker_ready)
 
     def _discard(self, pool: concurrent.futures.ProcessPoolExecutor) -> None:
         """Forget a broken pool; the next task starts a fresh one. Only the
@@ -430,6 +492,27 @@ class Reader:
     def validate_local(self, snapshot: pathlib.Path) -> list[tuple[float, float]]:
         return self._run(pdfium_doc.page_sizes, str(snapshot))
 
+    def landing_page(self, sections, size, index, container, ratio, *, defer_sizes=False,
+                     preview=False, defer_outline=False):
+        measure = functools.partial(landing_width, index=index, container=container, ratio=ratio)
+        result = self._run(pdfium_doc.landing_page, sections, size, index, measure, self.workers >= 4,
+                           defer_sizes, preview, defer_outline)
+        if not isinstance(result, pdfium_doc.LandingPage) or isinstance(result.image, bytes):
+            return result
+        width, cuts = result.width, result.image
+        jobs = [self._submit(pdfium_doc.landing_band, sections, size, index, width, cuts[-1], a, b)
+                for a, b in zip(cuts, cuts[1:])]
+        image = pdfium_doc.join_bands((job.result() for job in jobs), width, cuts[-1])
+        return result._replace(image=image) if image else None
+
+    def finish_figure(self, pieces, sections, total: int, width: int) -> bytes | None:
+        # Map the large prefix in a worker instead of serializing it through
+        # the process pool. This file never enters the library or raster cache.
+        with tempfile.NamedTemporaryFile() as file:
+            file.writelines(pieces)
+            file.flush()
+            return self._run(pdfium_doc.finish_figure, file.name, sections, total, width)
+
     def remember_sizes(self, pdf: pathlib.Path, sizes: list[tuple[float, float]]) -> None:
         """Reuse page sizes read during validation of the immutable snapshot."""
         self._sizes[self._sizes_key(pdf)] = sizes
@@ -456,7 +539,7 @@ class Reader:
 
     def _cached_range(self, hash_: str, index: int, stamp: list) -> list[str] | None:
         try:
-            data = json.loads(self._range_path(hash_, index).read_text(encoding="utf-8"))
+            data = orjson.loads(self._range_path(hash_, index).read_bytes())
         except (OSError, ValueError):
             return None
         if not isinstance(data, dict) or data.get("stamp") != stamp or not isinstance(data.get("pages"), list):
@@ -496,7 +579,8 @@ class Reader:
         path = self._range_path(hash_, index)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
-        tmp.write_text(json.dumps({"stamp": stamp, "pages": bodies, "ocr": [i for i, body in enumerate(bodies) if getattr(body, "scanned", False)]}, ensure_ascii=False), encoding="utf-8")
+        tmp.write_bytes(orjson.dumps({"stamp": stamp, "pages": bodies,
+                                      "ocr": [i for i, body in enumerate(bodies) if getattr(body, "scanned", False)]}))
         tmp.replace(path)
 
     def text_range(self, hash_: str, pdf: pathlib.Path, index: int) -> tuple[int, list[str]]:
@@ -527,8 +611,71 @@ class Reader:
         stat = pdf.stat()
         return json.dumps([SHELL_VERSION, pdfium_doc.TEXT_LAYER_VERSION, str(pdf), stat.st_mtime_ns, stat.st_size, title])
 
+    def look_ahead(self, hash_: str, pdf: pathlib.Path, index: int) -> None:
+        # Keep one request window of text in progress while the tab parses
+        # its current four ranges. Only actual tab requests advance it.
+        k = index + 4
+        if k < self.range_count(pdf) and not self._range_path(hash_, k).is_file():
+            self._start_range(hash_, pdf, k)
+
+    def _start_range(self, hash_: str, pdf: pathlib.Path, k: int) -> None:
+        """Overlap the first text request with shell delivery. A browser
+        asking for it joins the same extraction under text_range's lock."""
+        if not self._opening_ranges.acquire(blocking=False):
+            return
+
+        def load():
+            try:
+                self.text_range(hash_, pdf, k)
+            except Exception:
+                pass  # the ordinary range endpoint can retry
+            finally:
+                self._opening_ranges.release()
+
+        self._opening_threads.submit(load)
+
+    def opening_shell(self, hash_: str, pdf: pathlib.Path, page: int, title: Callable[[], str]) -> str:
+        """A bounded first response for the reader at a PDF's own address.
+
+        Parsing an entire warm book before restoring a page is slower than
+        fetching its ranges progressively. Include only the landing page's
+        text, starting it alongside the outline and title on a cold open.
+        Never store this partial response as a complete shell.
+        """
+        sizes = self.sizes(pdf)
+        page = page if isinstance(page, int) and 1 <= page <= len(sizes) else 1
+        outline = self._submit(pdfium_doc.outline, str(pdf))
+        bodies: list[str | None] = [None] * len(sizes)
+        k, offset = divmod(page - 1, TEXT_RANGE_PAGES)
+        cached = self._cached_range(hash_, k, self._text_stamp(pdf))
+        if cached and offset < len(cached):
+            bodies[page - 1] = cached[offset]
+            first = None
+        else:
+            first = self._submit(range_bodies, str(pdf), page - 1, page)
+        # The title may itself need a PDFium worker. Leave the pool to
+        # it, the outline, the requested text and the visible raster.
+        name = title()
+        entries = outline.result()
+        if first is not None and sizes:
+            try:
+                bodies[page - 1] = first.result(timeout=LANDING_TEXT_TIMEOUT)[0]
+            except Exception:
+                # A slow or failed page still gets normal range retries.
+                first.cancel()
+        document = shell_html(hash_, name, sizes, entries, bodies)
+        # Start the remaining ranges as the shell leaves. Starting them
+        # sooner makes a single page compete with up to 128 others.
+        if first is not None and len(sizes) > 1:
+            ahead = min(4, max(1, (self.workers - 1) // 2))
+            for index in range(k, min(k + ahead, self.range_count(pdf))):
+                self._start_range(hash_, pdf, index)
+        stat = pdf.stat()
+        return document.replace(f"/r/{hash_}/p/", f"/r/{hash_}/rev/{stat.st_mtime_ns}-{stat.st_size}/p/")
+
     def shell(self, hash_: str, pdf: pathlib.Path, title: str,
-              near_pages: tuple[int, ...] = (), *, defer_text: bool = False) -> pathlib.Path | str:
+              near_pages: tuple[int, ...] = (), *, defer_text: bool = False,
+              only_complete: bool = False) -> pathlib.Path | str | None:
         """The reader shell for an entry.
 
         The complete shell (a file) when every text range is cached. Before
@@ -536,6 +683,7 @@ class Reader:
         for the ranges of `near_pages` (1-based, such as the saved position)
         and for any range already cached, and a pending marker on the rest.
         HTTP opens use defer_text so uncached extraction cannot delay paint.
+        Background completion skips the whole build at the first stale range.
         """
         path = self.shell_path(hash_)
         stamp_path = path.with_suffix(".stamp")
@@ -547,7 +695,11 @@ class Reader:
             count = len(sizes)
             ranges = -(-count // TEXT_RANGE_PAGES)
             text_stamp = self._text_stamp(pdf)
-            cached = {k: self._cached_range(hash_, k, text_stamp) for k in range(ranges)}
+            cached = {}
+            for k in range(ranges):
+                cached[k] = self._cached_range(hash_, k, text_stamp)
+                if only_complete and cached[k] is None:
+                    return None
             wanted = {0} | {(page - 1) // TEXT_RANGE_PAGES for page in near_pages if 1 <= page <= count}
             if defer_text:
                 wanted = set()  # Fetch uncached text after the raster can paint.
@@ -597,7 +749,7 @@ class Reader:
         except OSError:
             return False
 
-    def finish_shell(self, hash_: str, pdf: pathlib.Path, title: str) -> None:
+    def finish_shell(self, hash_: str, pdf: pathlib.Path, title: str | Callable[[], str]) -> None:
         """Write the complete shell once every text range is cached, so the
         next open needs one response. Cheap until the last range lands."""
         ranges = self.range_count(pdf)
@@ -606,11 +758,13 @@ class Reader:
                 return
         except OSError:
             return
+        if callable(title):
+            title = title()
         if self._shell_current(self.shell_path(hash_), self._shell_stamp(pdf, title)):
             return
-        text_stamp = self._text_stamp(pdf)
-        if all(self._cached_range(hash_, k, text_stamp) is not None for k in range(ranges)):
-            self.shell(hash_, pdf, title)
+        # shell() checks stamps under the build lock. Only a complete,
+        # current set is published. Never extract a stale range in this task.
+        self.shell(hash_, pdf, title, defer_text=True, only_complete=True)
 
     def meta(self, hash_: str, pdf: pathlib.Path) -> dict:
         """`<hash>/meta.json`, which the sidebar header, the library and the
@@ -784,7 +938,7 @@ class Reader:
 
     # --------------------------------------------------------------- rasters
     def raster_path(self, hash_: str, pdf: pathlib.Path, page: int, width: int,
-                    fmt: str = "png") -> tuple[pathlib.Path, int]:
+                    fmt: str = "png", tile: tuple[int, int] | None = None) -> tuple[pathlib.Path, int]:
         """Cache path and clamped width of a 1-based page's raster."""
         sizes = self.sizes(pdf)
         if page < 1 or page > len(sizes):
@@ -792,13 +946,29 @@ class Reader:
         if fmt not in pdfium_doc.RASTER_FORMATS:
             raise ValueError(fmt)
         page_width, page_height = sizes[page - 1]
-        width = raster_width(page_width, width, page_height)
+        if tile is None:
+            width = raster_width(page_width, width, page_height)
+        else:
+            if not MIN_RASTER_WIDTH <= width <= MAX_TILED_DIMENSION:
+                raise IndexError(tile)
+            scale = width / page_width
+            height = math.ceil(page_height * scale)
+            column, row = tile
+            size = pdfium_doc.RASTER_TILE_SIZE
+            if not (0 < height <= MAX_TILED_DIMENSION and fmt == "png" and
+                    0 <= column * size < width and
+                    0 <= row * size < height):
+                raise IndexError(tile)
         stat = pdf.stat()
         revision = f"{stat.st_mtime_ns}-{stat.st_size}"
-        return self.entry_dir(hash_) / "px" / revision / str(width) / f"{page}.{fmt}", width
+        directory = self.entry_dir(hash_) / "px" / revision / str(width)
+        if tile is not None:
+            return directory / f"{page}-tiles" / f"{column}-{row}.png", width
+        return directory / f"{page}.{fmt}", width
 
     def raster_job(self, hash_: str, pdf: pathlib.Path, page: int, width: int,
-                   fmt: str = "png", priority: float = 0) -> tuple[concurrent.futures.Future, str | None]:
+                   fmt: str = "png", priority: float = 0, *,
+                   tile: tuple[int, int] | None = None) -> tuple[concurrent.futures.Future, str | None]:
         """A future for the raster's cache path, and a key to `raster_release`
         it with (None when it was already cached).
 
@@ -807,23 +977,27 @@ class Reader:
         the reader has scrolled past or a zoom level already left costs no
         worker time. `priority` orders queued work (lower first); the default 0
         runs before text ranges (1) and OCR (2)."""
-        path, width = self.raster_path(hash_, pdf, page, width, fmt)
-        if path.is_file():
-            try:
-                os.utime(path)
-            except OSError:
-                pass
-            done: concurrent.futures.Future = concurrent.futures.Future()
-            done.set_result(path)
-            return done, None
+        path, width = self.raster_path(hash_, pdf, page, width, fmt, tile)
         key = f"{hash_}:{path}:{fmt}:{width}:{page}"
         with self._raster_lock:
             job = self._raster_jobs.get(key)
             if job is None:
-                job = {"done": concurrent.futures.Future(), "waiters": 0}
+                # Check for the published file under the same lock as the
+                # in-flight job. There must never be a gap between the two.
+                if path.is_file():
+                    try:
+                        os.utime(path)
+                    except OSError:
+                        pass
+                    done: concurrent.futures.Future = concurrent.futures.Future()
+                    done.set_result(path)
+                    return done, None
+                job = {"done": RasterFuture(), "waiters": 0}
                 self._raster_jobs[key] = job
-                job["task"] = self._submit(pdfium_doc.render_raster, str(pdf), page - 1, width, fmt,
-                                           priority=priority)
+                args = (str(pdf), page - 1, width, fmt)
+                if tile is not None:
+                    args += (tile,)
+                job["task"] = self._submit(pdfium_doc.render_raster, *args, priority=priority)
                 job["task"].add_done_callback(functools.partial(self._raster_rendered, key, job, hash_, path))
             job["waiters"] += 1
         return job["done"], key
@@ -847,15 +1021,11 @@ class Reader:
 
     def _raster_rendered(self, key: str, job: dict, hash_: str, path: pathlib.Path,
                          task: concurrent.futures.Future) -> None:
-        with self._raster_lock:
-            if self._raster_jobs.get(key) is job:
-                del self._raster_jobs[key]
         done = job["done"]
-        if task.cancelled():
-            if not done.done():
-                done.cancel()
-            return
         try:
+            if task.cancelled():
+                done.cancel()
+                return
             data = task.result()
             if not (self.root / hash_).is_dir():
                 # Deleted while this page rendered: do not bring it back.
@@ -864,10 +1034,24 @@ class Reader:
             tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
             tmp.write_bytes(data)
             tmp.replace(path)
+            # A fresh small raster is already in memory. Let the waiting
+            # requests send those bytes with the same file validators.
+            if len(data) <= 1024 * 1024:
+                done.stat = path.stat()
+                done.payload = data
         except BaseException as error:  # noqa: BLE001 - handed to the waiters
             if not done.done():
                 done.set_exception(error)
             return
+        finally:
+            # A preload and the visible image share this work through
+            # the atomic rename, including clients arriving during I/O.
+            with self._raster_lock:
+                if self._raster_jobs.get(key) is job:
+                    del self._raster_jobs[key]
+                # The task retains its callback and the callback holds job.
+                # Break that cycle to release the encoded image promptly.
+                job.pop("task", None)
         self._raster_written(len(data))
         if not done.done():
             done.set_result(path)

@@ -1,5 +1,21 @@
 // Small stateless DOM helpers shared by the overlay modules.
 
+// A native pinch moves a smaller visual viewport over the layout viewport.
+// Keep a fixed control anchored at the same screen position. The control's
+// transform origin is its anchor on the top edge of the layout viewport.
+export function followViewport(viewport, apply, centered) {
+    if (!viewport) return;
+    function follow() {
+        var s = viewport.scale || 1;
+        if (s <= 1.00001) return apply('');
+        var x = viewport.offsetLeft + (centered ? viewport.width * (1 - s) / 2 : 0);
+        apply('translate(' + x + 'px,' + viewport.offsetTop + 'px) scale(' + (1 / s) + ')');
+    }
+    viewport.addEventListener('resize', follow);
+    viewport.addEventListener('scroll', follow, { passive: true });
+    follow();
+}
+
 // Declarative element construction: el('div', {class, html, onClick, dataset,
 // ...attrs}, children). Not a framework, just sugar.
 export function el(tag, attrs, children) {

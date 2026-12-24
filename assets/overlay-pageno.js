@@ -1,8 +1,7 @@
-// Page counter — the "Ch. 3 · 12 / 340 · Title" pill at top-center.
-//
-// Hidden by default; ⌘⇧. or `:counter` toggles the pageCounterVisible
-// preference. It only displays the reading position that navigation
-// tracks (pdf2html-page-change / pdf2html-chapter-change).
+// The counter follows navigation. By default it appears on a page turn
+// and fades after the last turn. ⌘⇧. or :counter keeps it on screen.
+import { followViewport } from './overlay-dom.js';
+
 export function createPageCounter(core) {
     var document = core.document;
     var prefs = core.prefs;
@@ -12,31 +11,38 @@ export function createPageCounter(core) {
 
     var pill, cur, leftEl, rightEl, leftText, rightText;
     // The first page-change event is the load itself, not a move.
-    var seenFirstPage = false;
-
+    var lastPage = null;
     var flashTimer = null;
 
+    function hideBrief() {
+        if (flashTimer !== null) clearTimeout(flashTimer);
+        flashTimer = null;
+        document.body.classList.remove('pageno-flash');
+    }
     function applyVisibility() {
         var visible = prefs.get('pageCounterVisible');
         document.body.classList.toggle('pageno-hidden', !visible);
-        if (visible) render();
+        if (visible || !prefs.get('pageCounterBrief')) hideBrief();
+        if (visible) renderChapter(navigation.chapter());
+        else {
+            pill.removeAttribute('title');
+            leftEl.hidden = rightEl.hidden = true;
+            recenter();
+        }
     }
-    // Brief mode: the hidden counter appears for a moment on a page change.
-    function flash() {
+    function pageChanged(e) {
+        var page = e.detail && e.detail.page;
+        if (!page || page === lastPage) return;
+        var initial = lastPage === null;
+        lastPage = page;
+        cur.textContent = String(page);
+        pill.setAttribute('aria-label', 'Open pages, page ' + page + ' of ' + documentModel.totalPages());
+        if (initial) return;
         if (prefs.get('pageCounterVisible') || !prefs.get('pageCounterBrief')) return;
+        // Extend one continuous appearance even if a turn interrupts the fade.
         document.body.classList.add('pageno-flash');
-        render();
-        if (flashTimer) clearTimeout(flashTimer);
-        flashTimer = setTimeout(function () {
-            flashTimer = null;
-            document.body.classList.remove('pageno-flash');
-        }, 1400);
-    }
-
-    function render() {
-        if (!pill) return;
-        cur.textContent = String(navigation.page());
-        renderChapter(navigation.chapter());
+        if (flashTimer !== null) clearTimeout(flashTimer);
+        flashTimer = setTimeout(hideBrief, 1100);
     }
 
     // Split the active outline label into "Ch. N" + title when it follows the
@@ -88,7 +94,7 @@ export function createPageCounter(core) {
         if (!total) return;
         pill = document.createElement('button');
         pill.type = 'button';
-        pill.setAttribute('aria-label', 'Open pages');
+        pill.setAttribute('aria-label', 'Open pages, page 1 of ' + total);
         pill.addEventListener('click', function () { document.querySelector('[data-tab="thumbs"]').click(); document.body.classList.add('sidebar-shown'); });
         pill.id = 'pdf2html-pageno';
         pill.innerHTML =
@@ -107,15 +113,17 @@ export function createPageCounter(core) {
         // Content changes and viewport resizes can trip the max-width clamp.
         try { new ResizeObserver(recenter).observe(pill); } catch (_) {}
 
-        document.addEventListener('pdf2html-page-change', function (e) {
-            if (e.detail && e.detail.page) cur.textContent = String(e.detail.page);
-            if (seenFirstPage) flash();
-            seenFirstPage = true;
-        });
+        followViewport(core.window.visualViewport, function (transform) {
+            pill.style.setProperty('--pageno-viewport', transform);
+        }, true);
+        document.addEventListener('pdf2html-page-change', pageChanged);
+        // A changing chapter title would move the numbers between turns.
+        // The pinned counter keeps the full outline and hover details.
         document.addEventListener('pdf2html-chapter-change', function (e) {
-            renderChapter(e.detail && e.detail.entry);
+            if (prefs.get('pageCounterVisible')) renderChapter(e.detail && e.detail.entry);
         });
         prefs.onChange('pageCounterVisible', applyVisibility);
+        prefs.onChange('pageCounterBrief', applyVisibility);
         applyVisibility();
 
         document.addEventListener('keydown', function (e) {

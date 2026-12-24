@@ -135,7 +135,10 @@ export function createNavigation(core) {
         if (!total) return;
         // A single page turn is reading, not a jump to come back from.
         if (Math.abs(delta) > 1) remember();
-        landPage(Math.min(total, Math.max(1, currentPage + delta)), false);
+        // The tracker runs once per frame. Several taps can arrive in that
+        // frame, so step from the actual viewport after the preceding tap.
+        var from = documentModel.mostVisiblePage(documentModel.visiblePages()) || currentPage;
+        landPage(Math.min(total, Math.max(1, from + delta)), false);
     }
     // A reader outline entry names a point on its page; land the heading at
     // the viewport top, as a PDF XYZ destination does.
@@ -236,15 +239,15 @@ export function createNavigation(core) {
         var container = documentModel.container();
         var pages = documentModel.pages();
         if (!container || !pages.length) return;
-        var visible = new Set();
         var lastPage = -1;
         var raf = null;
+        document.addEventListener('pdf2html-outline-ready', updateChapter, { once: true });
 
         function update() {
             raf = null;
-            var candidates = visible.size ? Array.from(visible) : pages;
-            var n = documentModel.mostVisiblePage(candidates)
-                || (candidates === pages ? null : documentModel.mostVisiblePage(pages));
+            // Reuse the binary search for pages on screen. This sees a
+            // jump immediately, before any queued intersection callbacks.
+            var n = documentModel.mostVisiblePage();
             if (!n || n === lastPage) return;
             lastPage = currentPage = n;
             if (pickedEntry && pickedEntry.page !== n) pickedEntry = null;
@@ -253,14 +256,13 @@ export function createNavigation(core) {
         }
         function sched() { if (!raf) raf = requestAnimationFrame(update); }
 
-        var observer = new window.IntersectionObserver(function (changes) {
-            for (var i = 0; i < changes.length; i++) {
-                if (changes[i].isIntersecting) visible.add(changes[i].target);
-                else visible.delete(changes[i].target);
-            }
-            sched();
-        }, { root: container, rootMargin: '-20px 0px', threshold: 0 });
-        pages.forEach(function (p) { observer.observe(p); });
+        window.addEventListener('resize', sched);
+        // Native pinch and pan can cross a page boundary without moving
+        // the document scroller or changing a page's intersection with it.
+        if (window.visualViewport) {
+            window.visualViewport.addEventListener('scroll', sched, { passive: true });
+            window.visualViewport.addEventListener('resize', sched);
+        }
         // A scroll of several screens in one event is a jump made outside
         // this module; record where it left from. `currentPage` is still the
         // page before the jump here, because the tracker runs a frame later.
@@ -288,115 +290,106 @@ export function createNavigation(core) {
     }
 
     // ------------------------------------------------------------------- resume
-    // Jump back to the last-visited page on reopen.
-    //
-    // Stored through the document state as `position` → {page}: the local
-    // copy (`pdf2html-position:<hash>`) is read at init, the daemon copy may
-    // arrive a moment later. Written on every page change (debounced 400ms),
-    // but only once the daemon read has merged, so a fresh browser's page-1
-    // start cannot outrank the position another browser saved.
-    //
-    // A daemon position that arrives after load moves the reader only while
-    // the page is still where it opened: not after a `#pf` deep link, and
-    // not once the reader has scrolled.
-    //
-    // The URL hash and the saved position must not fight each other:
-    //   - A `#pfXX` deep link (outline/bookmark) wins on load, but native
-    //     anchoring is unreliable here — pages under content-visibility
-    //     land at the top before late layout, so we actively scroll to the
-    //     target ourselves.
-    //   - Once the reader scrolls away from that target the writer strips the
-    //     now-stale `#pfXX`, so the next reload takes the saved-position path
-    //     instead of re-anchoring to a page they already left.
-    //   - Any other hash (`#foo`) is treated as no
-    //     hash: strip it (else the browser's own anchor scroll fights the
-    //     restore) and resume normally.
-    // Saved page 1 is treated as "nothing to resume."
-    function mountResume() {
-        var hash = entryHash();
-        if (!hash) return;
+    // The page covering most of the viewport drives the library, URL and
+    // opening raster. The top edge can still be on the preceding page, so
+    // keep the actual two-axis anchor separately, as we do for jump history.
+    var previewOrigin = null;
+    function readingPosition() {
+        var visible = documentModel.visiblePages();
+        var page = documentModel.mostVisiblePage(visible);
+        var a = documentModel.viewAnchor(visible);
+        if (!page || !a) return null;
+        return { page: page, anchor: { page: documentModel.pageNumber(a.page), y: a.y, x: a.x } };
+    }
+    function preview(active) {
+        if (!active) previewOrigin = null;
+        else if (!previewOrigin) previewOrigin = readingPosition();
+    }
 
+    function mountResume() {
+        var root = documentModel.container();
+        if (!entryHash() || !root) return;
+        var hashPage = documentModel.pageNumberFromHash(location.hash);
+        if (!documentModel.page(hashPage)) hashPage = null;
         function stripHash() {
             try { history.replaceState(null, '', location.pathname + location.search); } catch (_) {}
         }
-        // Wait a frame so the zoom and layout have settled, then land the page.
-        // A restore in flight can be retargeted; `landedPage` is where the
-        // document opened (1 when nothing was restored).
-        var restoreTarget = null;
-        var landedPage = 1;
-        function restore(page) {
-            var running = restoreTarget != null;
-            restoreTarget = page;
-            if (running) return;
+
+        // Merge the local copy and the daemon snapshot before writing. A
+        // late read may refine where we landed, but never undo even a small
+        // scroll on the same page. Check geometry too, since scroll events
+        // can arrive a frame later.
+        var pending = null, moved = false;
+        var initialTop = root.scrollTop, initialLeft = root.scrollLeft;
+        function leftLanding() {
+            return root.scrollTop !== initialTop || root.scrollLeft !== initialLeft;
+        }
+        function restore(saved) {
+            if (!saved || !documentModel.page(saved.page) || moved || previewOrigin || leftLanding()) return;
+            if (pending) { pending = saved; return; }
+            pending = saved;
             var tries = 0;
-            requestAnimationFrame(function go() {
-                var pf = documentModel.page(restoreTarget);
-                if (pf && pf.getBoundingClientRect().height > 0) {
-                    landedPage = restoreTarget;
-                    restoreTarget = null;
-                    quiet();
-                    landPage(landedPage, false);
-                    document.dispatchEvent(new CustomEvent('pdf2html-viewport-change'));
+            (function go() {
+                if (moved || previewOrigin || leftLanding()) { pending = null; return; }
+                var a = pending.anchor;
+                var pf = a && documentModel.page(a.page);
+                var target = pf || documentModel.page(pending.page);
+                if (!target.getBoundingClientRect().height && tries++ < 60) {
+                    requestAnimationFrame(go);
                     return;
                 }
-                if (tries++ < 60) requestAnimationFrame(go);
-                else restoreTarget = null;
-            });
+                quiet();
+                if (pf) documentModel.restoreViewAnchor({ page: pf, y: a.y, x: a.x });
+                else if (hashPage || pending.page > 1) landPage(pending.page, false);
+                else root.scrollTop = root.scrollLeft = 0;
+                pending = null;
+                initialTop = root.scrollTop;
+                initialLeft = root.scrollLeft;
+                document.dispatchEvent(new CustomEvent('pdf2html-viewport-change'));
+            })();
         }
-        function savedPage() {
-            var saved = documentState.get('position');
-            return saved && saved.page > 1 ? saved.page : null;
-        }
-
-        var hashPage = documentModel.pageNumberFromHash(location.hash);
-        if (hashPage) {
-            restore(hashPage);
-        } else {
+        if (hashPage) restore({ page: hashPage });
+        else {
             if (location.hash) stripHash();
-            if (savedPage()) restore(savedPage());
+            restore(documentState.get('position'));
+            documentState.onChange('position', function () { restore(documentState.get('position')); });
         }
-        documentState.onChange('position', function () {
-            if (hashPage) return;
-            var page = savedPage();
-            if (!page) return;
-            if (restoreTarget != null) { restoreTarget = page; return; }
-            var now = documentModel.mostVisiblePage(documentModel.pages());
-            if (now && now !== landedPage) return;
-            if (page !== now) restore(page);
-        });
 
-        var writeTimer = null;
-        var lastWritten = null;
-        var pendingPage = null;
-        function flush(force) {
-            if (writeTimer) { clearTimeout(writeTimer); writeTimer = null; }
-            if (pendingPage == null) return;
-            // Mid-restore pages are transit, not reading; the landing fires
-            // its own page change.
-            if (!force && restoreTarget != null) return;
-            var p = pendingPage;
-            pendingPage = null;
-            documentState.set('position', { page: p });
-            lastWritten = p;
-            // Keep the URL hash honest: a stale `#pfXX` would re-anchor on the
-            // next reload and skip the saved-position restore.
-            var hp = documentModel.pageNumberFromHash(location.hash);
-            if (hp != null && hp !== p) stripHash();
+        var timer = null, dirty = false;
+        var savedTop = initialTop, savedLeft = initialLeft;
+        function flush() {
+            if (timer) { clearTimeout(timer); timer = null; }
+            if (pending || (!dirty && root.scrollTop === savedTop && root.scrollLeft === savedLeft)) return;
+            var value = previewOrigin || readingPosition();
+            if (!value) return;
+            dirty = false;
+            savedTop = root.scrollTop;
+            savedLeft = root.scrollLeft;
+            documentState.set('position', value);
+            // Clear an explicit link once the reader has left its landing.
+            if (location.hash && (hashPage !== value.page || moved)) stripHash();
         }
-        document.addEventListener('pdf2html-page-change', function (e) {
-            var p = e.detail && e.detail.page;
-            if (!p || p < 1) return;
-            pendingPage = p;
-            if (writeTimer) clearTimeout(writeTimer);
-            writeTimer = setTimeout(function () {
-                writeTimer = null;
-                documentState.ready.then(function () { flush(false); });
-            }, 400);
+        function schedule() {
+            dirty = true;
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(function () {
+                timer = null;
+                documentState.ready.then(flush);
+            }, 120);
+        }
+        root.addEventListener('scroll', function () {
+            if (previewOrigin) return;
+            if (leftLanding()) moved = true;
+            schedule();
+        }, { passive: true });
+        document.addEventListener('pdf2html-page-change', function () {
+            if (!previewOrigin) schedule();
         });
-        // A reload/close inside the debounce window would lose the last
-        // movement; flush synchronously on pagehide.
-        window.addEventListener('pagehide', function () {
-            if (pendingPage != null && pendingPage !== lastWritten) flush(true);
+        // A tab switch, reload or close can beat both the debounce and the
+        // scroll event itself. Document state sends this with keepalive.
+        window.addEventListener('pagehide', flush);
+        document.addEventListener('visibilitychange', function () {
+            if (document.visibilityState === 'hidden') flush();
         });
     }
 
@@ -423,6 +416,7 @@ export function createNavigation(core) {
         remember: function () { remember(); },
         // The next scroll is not a jump to record (quick open's previews).
         quiet: quiet,
+        preview: preview,
         gotoChapter: gotoChapter,
         gotoChapterBy: gotoChapterBy,
         marks: marks,

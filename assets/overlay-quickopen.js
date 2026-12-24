@@ -32,7 +32,7 @@ function icon(name) {
 var MODES = {
     sections: { key: 'O', chip: 'This document', placeholder: 'Section title or page number' },
     documents: { key: 'P', chip: 'Documents', placeholder: 'Title, author or file name' },
-    all: { key: 'K', chip: '', placeholder: 'Sections, documents, commands · @ sections  # pages  > commands' },
+    all: { key: 'K', chip: '', placeholder: 'Find text, sections, documents or commands' },
 };
 var NARROW = { '@': { scope: 'sections', chip: 'Sections' }, '#': { scope: 'pages', chip: 'Pages' },
     '>': { scope: 'commands', chip: 'Commands' } };
@@ -212,7 +212,7 @@ export function createQuickOpen(core) {
         else if (e.pages) bits.push(e.pages + (e.pages === 1 ? ' page' : ' pages'));
         var when = relTime(e.last_read || e.last_seen);
         if (when) bits.push(when);
-        return { kind: 'doc', key: 'd' + e.hash, primary: item.title, hits: hit && hit.positions[0],
+        return { kind: 'doc', key: 'd' + e.hash, href: e.href, primary: item.title, hits: hit && hit.positions[0],
             secondary: item.secondary, secondaryHits: hit && hit.positions[1],
             marker: mixed ? icon('doc') : (e.previous ? icon('back') : ''),
             hint: bits.join(' · '), alt: 'New tab',
@@ -228,7 +228,7 @@ export function createQuickOpen(core) {
     }
     function findRow(text) {
         return { kind: 'find', key: 'find', primary: prepare('Find “' + text + '” in this document'),
-            secondary: '', marker: icon('find'), hint: '/', alt: '',
+            secondary: '', marker: icon('find'), hint: '/', alt: '', query: text,
             commit: function () { if (core.find) core.find(text); } };
     }
     function heading(label) { return { heading: label }; }
@@ -410,6 +410,7 @@ export function createQuickOpen(core) {
         root.scrollTop = panel.origin.top;
         root.scrollLeft = panel.origin.left;
         panel.previewed = false;
+        navigation.preview(false);
     }
     // Show a target just below the panel, so the dimmed document behind it
     // shows the heading and what follows. Enter lands it the usual way.
@@ -423,6 +424,7 @@ export function createQuickOpen(core) {
         var box = panel.box.getBoundingClientRect(), rootBox = root.getBoundingClientRect();
         var lead = Math.min(root.clientHeight * 0.6, Math.max(0, box.bottom - rootBox.top + PREVIEW_GAP));
         navigation.quiet();
+        navigation.preview(true);
         panel.previewed = true;
         var point = row.place.point;
         if (!(point && documentModel.scrollToPagePoint(pf, point.y, lead))) documentModel.scrollToPage(pf, lead, false);
@@ -494,6 +496,19 @@ export function createQuickOpen(core) {
         if (want) for (var i = 0; i < panel.rows.length; i++) if (panel.rows[i].key === want) { idx = i; break; }
         if (idx < 0) for (var j = 0; j < panel.rows.length; j++) if (selectable(j)) { idx = j; break; }
         panel.idx = idx;
+        hintDestination(opts.paste);
+        // A paste, the library response and Enter can arrive before the
+        // same paint. Resolve the command immediately, draw only the last
+        // list that can actually be seen.
+        panel.drawing = { center: result.center, keep: keep, empty: result.empty };
+        if (!panel.drawFrame) panel.drawFrame = window.requestAnimationFrame(drawRows);
+        if (panel.previewed) schedulePreview();
+    }
+    function drawRows() {
+        if (!panel || !panel.drawing) return;
+        var result = panel.drawing, idx = panel.idx;
+        panel.drawFrame = 0;
+        panel.drawing = null;
         panel.window = null;
         if (!panel.rows.length) {
             panel.tops = [0];
@@ -501,12 +516,36 @@ export function createQuickOpen(core) {
         } else {
             layout();
             if (result.center) centerActive();
-            else if (!keep) { panel.list.scrollTop = 0; scrollActive(); }
+            else if (!result.keep) { panel.list.scrollTop = 0; if (idx > 1) scrollActive(); }
             renderWindow();
         }
         panel.input.setAttribute('aria-activedescendant', idx >= 0 ? 'pdf2html-finder-row-' + idx : '');
         renderFoot();
-        if (panel.previewed) schedulePreview();
+    }
+    function hintDestination(paste) {
+        var row = panel.rows[panel.idx];
+        if (panel.hintFrame) window.cancelAnimationFrame(panel.hintFrame);
+        panel.hintFrame = 0;
+        if (row && row.kind === 'find' && core.hintFind) {
+            if (paste) { core.hintFind(row.query); return; }
+            // Do a single lookup for the latest input. Committing never
+            // waits for a hint or changes the current selection in advance.
+            panel.hintFrame = window.requestAnimationFrame(function () {
+                panel.hintFrame = 0;
+                core.hintFind(row.query);
+            });
+        }
+        else if (row && row.kind === 'goto') documentModel.hintPage(documentModel.page(row.place.page));
+        else {
+            documentModel.hintPage(null);
+            if (row && row.kind === 'doc' && row.href && core.daemon.prepareOpen) {
+                if (panel.mode === 'documents') core.daemon.prepareOpen(row.href);
+                else panel.hintFrame = window.requestAnimationFrame(function () {
+                    panel.hintFrame = 0;
+                    core.daemon.prepareOpen(row.href);
+                });
+            }
+        }
     }
     function activeEl() { return panel.list.querySelector('.pdf2html-finder-row.active'); }
     // Bring the selected row into view; at the top of a group, its heading too.
@@ -543,9 +582,14 @@ export function createQuickOpen(core) {
     }
     function setActive(i, fromKeyboard) {
         if (!panel || i === panel.idx || !selectable(i)) return;
+        if (panel.drawFrame) {
+            window.cancelAnimationFrame(panel.drawFrame);
+            drawRows();
+        }
         var old = activeEl();
         if (old) { old.classList.remove('active'); old.setAttribute('aria-selected', 'false'); }
         panel.idx = i;
+        hintDestination();
         if (fromKeyboard) scrollActive();
         var el = panel.list.querySelector('[data-i="' + i + '"]');
         if (el) { el.classList.add('active'); el.setAttribute('aria-selected', 'true'); }
@@ -573,18 +617,22 @@ export function createQuickOpen(core) {
             return;
         }
         var selection = panel.selection;
-        closePanel(true);
+        closePanel(true, true);
         try { row.commit(alt, selection); }
         catch (err) { console.warn('[quick open] commit failed:', err); }
+        finally { documentModel.hintPage(null); }
     }
 
     // ------------------------------------------------------------- lifecycle
     // Close; with `restore`, put the reader back where the panel found them.
-    function closePanel(restore) {
+    function closePanel(restore, committing) {
         if (!panel) return false;
         var p = panel;
         if (restore) returnToOrigin();
         if (p.previewFrame) window.cancelAnimationFrame(p.previewFrame);
+        if (p.drawFrame) window.cancelAnimationFrame(p.drawFrame);
+        if (p.hintFrame) window.cancelAnimationFrame(p.hintFrame);
+        if (!committing) documentModel.hintPage(null);
         panel = null;
         removeOverlay(p.bg);
         if (restore) core.restoreSelection(p.selection);
@@ -602,7 +650,7 @@ export function createQuickOpen(core) {
             '<div class="pdf2html-finder" role="dialog" aria-label="Quick open">'
           +   '<div class="pdf2html-finder-input-row">'
           +     '<span class="pdf2html-finder-chip" hidden></span>'
-          +     '<input type="text" class="pdf2html-finder-input" id="pdf2html-finder-input" role="combobox" '
+          +     '<input type="text" class="pdf2html-finder-input" id="pdf2html-finder-input" data-vimium-pass-escape role="combobox" '
           +       'aria-expanded="true" aria-controls="pdf2html-finder-list" aria-autocomplete="list" '
           +       'autocomplete="off" spellcheck="false" autocapitalize="off">'
           +     '<button type="button" class="pdf2html-finder-close" aria-label="Close"><span class="pdf2html-kbd sm">Esc</span></button>'
@@ -621,7 +669,7 @@ export function createQuickOpen(core) {
         };
         wire(panel);
         applyMode(mode);
-        panel.input.focus();
+        panel.input.focus({ preventScroll: true });
     }
     function applyMode(mode) {
         panel.mode = mode;
@@ -650,6 +698,7 @@ export function createQuickOpen(core) {
             if (ev.target !== input) ev.preventDefault();
             var rowEl = ev.target.closest && ev.target.closest('.pdf2html-finder-row');
             if (rowEl) {
+                if (p.drawFrame) return;
                 var i = Number(rowEl.getAttribute('data-i'));
                 if (selectable(i)) { setActive(i, false); commit(ev.metaKey || ev.ctrlKey); }
                 return;
@@ -658,15 +707,15 @@ export function createQuickOpen(core) {
         });
         p.list.addEventListener('scroll', function () {
             if (p.scrollFrame) return;
-            p.scrollFrame = window.requestAnimationFrame(function () { p.scrollFrame = 0; if (panel === p) renderWindow(); });
+            p.scrollFrame = window.requestAnimationFrame(function () { p.scrollFrame = 0; if (panel === p && !p.drawFrame) renderWindow(); });
         }, { passive: true });
         p.list.addEventListener('mousemove', function (ev) {
             var rowEl = ev.target.closest && ev.target.closest('.pdf2html-finder-row');
-            if (rowEl) setActive(Number(rowEl.getAttribute('data-i')), false);
+            if (rowEl && !p.drawFrame) setActive(Number(rowEl.getAttribute('data-i')), false);
         });
-        input.addEventListener('input', function () {
+        input.addEventListener('input', function (event) {
             p.interacted = true;
-            render();
+            render({ paste: event.inputType === 'insertFromPaste' || event.data?.length > 1 });
             if (panel && (panel.previewed || input.value.trim())) schedulePreview();
         });
         input.addEventListener('keydown', function (ev) {
@@ -695,13 +744,18 @@ export function createQuickOpen(core) {
         });
     }
 
-    // The library arrived or changed while the panel was open.
-    library.onChange(function () {
+    // The library or a deferred outline arrived while the panel was open.
+    function refreshResults() {
         if (!panel) return;
         var row = panel.rows[panel.idx];
         render(panel.interacted && row ? { keepKey: row.key } : {});
         if (panel && panel.pendingCommit && panel.rows[panel.idx]) commit(panel.pendingCommit === 'alt');
-    });
+    }
+    library.onChange(refreshResults);
+    document.addEventListener('pdf2html-outline-ready', function () {
+        sectionCache = null;
+        refreshResults();
+    }, { once: true });
 
     // Index the outline while the reader is idle, so the first ⌘O is as quick
     // as the rest.

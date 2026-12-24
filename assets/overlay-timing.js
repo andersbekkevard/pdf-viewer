@@ -30,6 +30,7 @@ export function mountTiming() {
                 }))));
             });
             document.addEventListener('load', safe(e => raster(e.target)), true);
+            document.addEventListener('pdf2html-raster-ready', safe(e => raster(e.target)), true);
             document.addEventListener('error', safe(e => { if (e.target?.matches?.('.pf img.bi')) { data.raster_failures++; dirty = true; flush(); } }), true);
             addEventListener('error', safe(e => { if (e.error && data.errors.length < 10) { data.errors.push(({TypeError:'type-error', RangeError:'range-error', SyntaxError:'syntax-error'})[e.error.name] || 'overlay-error'); dirty = true; flush(); } }));
             addEventListener('unhandledrejection', safe(() => { if (data.errors.length < 10) { data.errors.push('unhandled-rejection'); dirty = true; flush(); } }));

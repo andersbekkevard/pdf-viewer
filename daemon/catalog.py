@@ -176,10 +176,23 @@ class CacheCatalog:
         for hash_, manifest in self.manifests().items():
             if hash_ in out:
                 continue
-            name = manifest.get("name") or hash_
-            out[hash_] = Mapping(hash_, manifest.get("source_ref", ""), name,
-                                 self.root / hash_ / f"{name}.html")
+            out[hash_] = self._manifest_mapping(hash_, manifest)
         return out
+
+    def _manifest_mapping(self, hash_: str, manifest: dict) -> Mapping:
+        name = manifest.get("name") or hash_
+        return Mapping(hash_, manifest.get("source_ref", ""), name, self.root / hash_ / f"{name}.html")
+
+    def _mapping(self, hash_: str) -> Optional[Mapping]:
+        """Look up one entry without constructing the rest of the library."""
+        memo = getattr(self._listing, "mappings", None)
+        if memo is not None:
+            return memo.get(hash_)
+        legacy = self._tsv_mappings().get(hash_)
+        if legacy:
+            return legacy
+        manifest = self.manifests().get(hash_)
+        return self._manifest_mapping(hash_, manifest) if manifest is not None else None
 
     # ------------------------------------------------------------ manifests
     def manifests(self) -> dict[str, dict]:
@@ -300,12 +313,12 @@ class CacheCatalog:
                 if before != self.local_stamp(path):
                     raise InvalidCatalogInput("local PDF changed during validation; retry shortly")
                 hash_ = self._content_hash(snapshot)
-                target_exists = hash_ in self.mappings()
+                inherit_state = previous and previous != hash_ and self._mapping(hash_) is None
                 dest = self.root / hash_ / "_source" / "source.pdf"
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 if not dest.exists():
                     snapshot.replace(dest)
-                if previous and previous != hash_ and not target_exists:
+                if inherit_state:
                     inherit(previous, hash_, len(pages))
                 manifest = self.register(hash_, source, path.stem)
                 # Track each browser-visible local alias independently.
@@ -347,17 +360,24 @@ class CacheCatalog:
 
     def _mapped_hash_for_path(self, path: pathlib.Path) -> Optional[str]:
         lexical = self.local_path(path)
-        resolved = str(path.expanduser().resolve())
+        # Preserve legacy row order and alias precedence. Take one catalog
+        # snapshot instead of allocating every Mapping and stat'ing the
+        # cache root for each item, including unrelated web documents.
+        legacy = self._tsv_mappings()
+        manifests = self.manifests()
         candidates = []
-        for hash_, mapping in self.mappings().items():
-            refs = self.manifests().get(hash_, {}).get("source_refs", [mapping.source_ref])
+        for hash_ in dict.fromkeys((*legacy, *manifests)):
+            manifest = manifests.get(hash_, {})
+            primary = legacy[hash_].source_ref if hash_ in legacy else manifest.get("source_ref")
+            refs = manifest.get("source_refs", [primary])
             for ref in refs:
                 if ref and ref.startswith("/"):
                     if ref == lexical:
                         return hash_
                     candidates.append((hash_, ref))
+        resolved = str(path.expanduser().resolve())
         return next((hash_ for hash_, ref in candidates
-                     if str(pathlib.Path(ref).resolve()) == resolved), None)
+                     if os.path.realpath(ref) == resolved), None)
 
     def _hash_for_local_path(self, path: pathlib.Path) -> Optional[str]:
         mapped = self._mapped_hash_for_path(path)
@@ -392,7 +412,7 @@ class CacheCatalog:
         return ResolvedSource(hash_, source_ref, self.is_disabled(hash_))
 
     def source_ref(self, hash_: str) -> Optional[str]:
-        mapping = self.mappings().get(hash_)
+        mapping = self._mapping(hash_)
         return strip_passthrough(mapping.source_ref) if mapping else None
 
     def cached_source(self, hash_: str) -> Optional[pathlib.Path]:
@@ -418,7 +438,7 @@ class CacheCatalog:
     def entry_name(self, hash_: str) -> str:
         """Display name: the mapping's name (what :rename changes), else the
         source file's stem."""
-        mapping = self.mappings().get(hash_)
+        mapping = self._mapping(hash_)
         if mapping is not None:
             return mapping.name
         source = self.source_pdf(hash_)
@@ -592,7 +612,8 @@ class CacheCatalog:
         title, author, source host, file name, pages, the saved page, when it
         was last read and the frecency score, in frecency order. `last_read`
         is the later of the last open and the last saved page change, in
-        seconds. `previous` marks the most recently read document other than
+        seconds, retaining the saved position's milliseconds. `previous`
+        marks the most recently read document other than
         `current`: ⌘P then Enter goes back to it.
         """
         out = []
@@ -602,7 +623,7 @@ class CacheCatalog:
             web = parsed.scheme in {"http", "https"}
             path = urllib.parse.unquote(parsed.path) if web else ref
             saved = positions.get(entry["hash"])
-            last_read = max(entry["last_seen"] or 0, saved[1] // 1000 if saved else 0) or None
+            last_read = max(entry["last_seen"] or 0, saved[1] / 1000 if saved else 0) or None
             out.append({"hash": entry["hash"], "href": entry["href"], "name": entry["name"],
                         "title": self.display_title(entry["name"], ref, entry["title"], entry["heading"],
                                                     entry["source_file"]),

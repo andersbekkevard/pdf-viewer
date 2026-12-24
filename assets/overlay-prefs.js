@@ -33,7 +33,7 @@ export function createPreferences(storage) {
         },
         // Show the page counter for a moment on each page change while it is
         // otherwise hidden.
-        pageCounterBrief: flag('pdf2html-pageno-brief', false),
+        pageCounterBrief: flag('pdf2html-pageno-brief', true),
         // Invert the pages for reading in the dark.
         darkPages: flag('pdf2html-dark-pages', false),
         sidebarTab: {

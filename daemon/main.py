@@ -48,17 +48,21 @@ Run:
 from __future__ import annotations
 
 import asyncio
+import base64
+import concurrent.futures
 import contextlib
 import html as html_lib
 import json
 import os
 import pathlib
-import math
 import re
+import secrets
 import threading
 import time
 import urllib.parse
-from typing import Optional
+from typing import NamedTuple, Optional
+
+import orjson
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
@@ -70,7 +74,7 @@ import sources
 import opens
 import state
 import visits
-from reader import Reader, monogram_svg, reader_path
+from reader import RasterFuture, Reader, landing_width, monogram_svg, page_body, reader_path, shell_html
 from state_routes import router as state_router
 from catalog import (
     CacheCatalog,
@@ -100,6 +104,7 @@ async def _lifespan(_app: FastAPI):
     # this loop, which owns the asyncio objects those use.
     _loop = asyncio.get_running_loop()
     visits.init()
+    reader.start_workers()
     yield
 
 
@@ -1152,69 +1157,70 @@ def _reader_source(hash_: str) -> pathlib.Path:
     return pdf
 
 
+def _position_page(snapshot: dict) -> Optional[int]:
+    value = snapshot.get("position", {}).get("value")
+    page = value.get("page") if isinstance(value, dict) else None
+    return page if isinstance(page, int) and page > 1 else None
+
+
 def _saved_page(hash_: str) -> Optional[int]:
     """The reading position the daemon holds for an entry, if any."""
     try:
-        page = state.get_all(hash_).get("position", {}).get("value", {}).get("page")
+        return _position_page(state.get_all(hash_))
     except Exception:
         return None
-    return page if isinstance(page, int) and page > 1 else None
 
 
 _VIEWPORT_COOKIE = "pdfv_vp"
 
 
-def _first_raster(hash_: str, pdf: pathlib.Path, viewport: Optional[str]) -> Optional[tuple[int, int]]:
+def _viewport(viewport):
+    container, _, ratio = (viewport or "").partition("x")
+    width, ratio = float(container), float(ratio)
+    if not (200 <= width <= 10000 and 0.5 <= ratio <= 4):
+        raise ValueError("invalid viewport")
+    return width, ratio
+
+
+def _first_raster(hash_: str, pdf: pathlib.Path, viewport: Optional[str],
+                  requested: int = 0, saved: dict | None = None) -> Optional[tuple[int, int]]:
     """(page, device width) of the raster the overlay will ask for first.
 
     The overlay leaves the pages' container width and the pixel ratio of its
     last load in a cookie; with the saved page and zoom that is enough to
     repeat its arithmetic (overlay-zoom.js autoFit, overlay-document.js
-    sourceFor). A wrong guess costs one unused render, nothing else."""
+    wantedWidth). A wrong guess costs one unused render, nothing else."""
     try:
-        container, _, ratio = (viewport or "").partition("x")
-        container_width, ratio = float(container), float(ratio)
-        if not (200 <= container_width <= 10000 and 0.5 <= ratio <= 4):
-            return None
+        container_width, ratio = _viewport(viewport)
         sizes = reader.sizes(pdf)
-        saved = state.get_all(hash_)
-        page = saved.get("position", {}).get("value", {}).get("page")
+        if saved is None:
+            saved = state.get_all(hash_)
+        page = requested or _position_page(saved)
         page = page if isinstance(page, int) and 1 <= page <= len(sizes) else 1
         zoom = saved.get("zoom", {}).get("value")
-        try:
-            zoom = float(zoom)
-            if not 0.25 <= zoom <= 10:
-                raise ValueError
-        except (TypeError, ValueError):
-            zoom = min(4 / 3, max(0.5, 0.85 * container_width / round(sizes[0][0], 2)))
-        # Widths as the shell declares them (two decimals), and the overlay's
-        # arithmetic in its order: Math.round(cssWidth * (zoom * ratio)).
-        return page, max(64, math.floor(round(sizes[page - 1][0], 2) * (zoom * ratio) + 0.5))
+        return page, landing_width(sizes, page - 1, container_width, ratio, zoom)
     except Exception:
         return None
 
 
-def _prewarm_first_raster(hash_: str, pdf: pathlib.Path, viewport: Optional[str]) -> Optional[str]:
-    """Start rendering that raster now; returns its URL for a preload header."""
-    first = _first_raster(hash_, pdf, viewport)
+def _prewarm_first_raster(hash_: str, pdf: pathlib.Path, viewport: Optional[str],
+                          requested: int = 0, saved: dict | None = None):
+    """Return the preload address and the existing or pending cached image."""
+    first = _first_raster(hash_, pdf, viewport, requested, saved)
     if first is None:
-        return None
+        return None, None
     page, width = first
     stat = pdf.stat()
     revision = f"{stat.st_mtime_ns}-{stat.st_size}"
 
-    def render():
-        try:
-            reader.raster(hash_, pdf, page, width, "jpg")
-        except Exception:
-            pass
-    threading.Thread(target=render, daemon=True).start()
+    try:
+        done, key = reader.raster_job(hash_, pdf, page, width, "png")
+        done.add_done_callback(lambda _: reader.raster_release(key))
+    except (OSError, ValueError, IndexError):
+        return None, None
     # Exactly the URL overlay-document.js asks for first (mountReaderRasters,
-    # `want`), so the preloaded response is the one the page's image uses.
-    return f"/r/{hash_}/rev/{revision}/p/{page}/{width}.jpg"
-
-
-_FIRST_IMG = '<img class="bi" alt=""'
+    # `wantedWidth`), so the preloaded response is the one the page's image uses.
+    return f"/r/{hash_}/rev/{revision}/p/{page}/{width}.png", done
 
 
 def _reader_title(hash_: str, pdf: pathlib.Path) -> str:
@@ -1234,7 +1240,7 @@ def reader_shell(hash_: str, background: BackgroundTasks, request: Request = Non
     # An in-place open has no cookie on this origin: the extension sends the
     # same value as a header.
     viewport = (request.cookies.get(_VIEWPORT_COOKIE) or request.headers.get("x-pdfv-viewport")) if request else None
-    preload = _prewarm_first_raster(hash_, pdf, viewport) if request else None
+    preload, _ = _prewarm_first_raster(hash_, pdf, viewport) if request else (None, None)
     try:
         shell = reader.shell(hash_, pdf, _reader_title(hash_, pdf), near_pages=(saved,) if saved else (), defer_text=True)
     except Exception as error:
@@ -1244,17 +1250,6 @@ def reader_shell(hash_: str, background: BackgroundTasks, request: Request = Non
     if preload:
         # The browser fetches the first page image while the overlay scripts load.
         headers["Link"] = f"<{preload}>; rel=preload; as=image"
-    if preload and f"/p/1/" in preload:
-        # Page 1 is on screen as soon as the markup is parsed, so its image
-        # goes into the markup itself and paints without waiting for the
-        # overlay. Only page 1: a source set on a page that content-visibility
-        # still skips can leave the image without a box (docs/reader.md).
-        try:
-            text = shell if isinstance(shell, str) else shell.read_text(encoding="utf-8")
-            marked = text.replace(_FIRST_IMG, f'{_FIRST_IMG} src="{preload}"', 1)
-            return Response(marked, media_type="text/html; charset=utf-8", headers=headers)
-        except OSError:
-            pass
     if isinstance(shell, str):
         # Text still loading: the overlay fetches the rest by range.
         return Response(shell, media_type="text/html; charset=utf-8", headers=headers)
@@ -1270,8 +1265,15 @@ def reader_text(hash_: str, index: int, background: BackgroundTasks):
         raise HTTPException(404, f"no text range {index}")
     except Exception as error:
         raise HTTPException(502, f"could not read text range {index}: {error}") from error
-    background.add_task(reader.finish_shell, hash_, pdf, _reader_title(hash_, pdf))
-    return JSONResponse({"first": first, "pages": pages, "ocr": [first + i for i, body in enumerate(pages) if getattr(body, "scanned", False)]}, headers={"Cache-Control": "no-cache"})
+    background.add_task(_finish_reader_text, hash_, pdf, index)
+    body = orjson.dumps({"first": first, "pages": pages,
+                        "ocr": [first + i for i, page in enumerate(pages) if getattr(page, "scanned", False)]})
+    return Response(body, media_type="application/json", headers={"Cache-Control": "no-cache"})
+
+
+def _finish_reader_text(hash_: str, pdf: pathlib.Path, index: int) -> None:
+    reader.look_ahead(hash_, pdf, index)
+    reader.finish_shell(hash_, pdf, lambda: _reader_title(hash_, pdf))
 
 
 def _page_ranges(spec: str, limit: int) -> list[int]:
@@ -1312,14 +1314,18 @@ def reader_ocr(hash_: str, pages: str = "", wait: float = 0.0):
         raise HTTPException(502, f"could not read PDF: {error}") from error
 
 
-async def _reader_raster(request: Request, hash_: str, page: int, width: int, fmt: str):
+async def _reader_raster(request: Request, hash_: str, page: int, width: int, fmt: str,
+                         tile: tuple[int, int] | None = None):
     """A page raster, rendered when not cached. A request that disconnects
     while its render is still queued releases it (Reader.raster_release), so
     pages scrolled past and zoom levels left behind cost no worker time."""
     from starlette.concurrency import run_in_threadpool
 
     def job():
-        return reader.raster_job(hash_, _reader_source(hash_), page, width, fmt)
+        pdf = _reader_source(hash_)
+        if tile is None:
+            return reader.raster_job(hash_, pdf, page, width, fmt)
+        return reader.raster_job(hash_, pdf, page, width, fmt, tile=tile)
 
     try:
         future, key = await run_in_threadpool(job)
@@ -1331,12 +1337,15 @@ async def _reader_raster(request: Request, hash_: str, page: int, width: int, fm
         raise HTTPException(502, f"could not render page {page}: {error}") from error
     try:
         waiting = asyncio.wrap_future(future)
+        # The asyncio wrapper propagates cancellation into the shared
+        # concurrent future. Only raster_release knows whether this was
+        # the last viewer. Observe any late failure if this client leaves.
+        waiting.add_done_callback(lambda done: None if done.cancelled() else done.exception())
         while True:
             done, _ = await asyncio.wait({waiting}, timeout=0.05)
             if done:
                 break
             if await request.is_disconnected():
-                waiting.cancel()
                 return Response(status_code=499)
         path = waiting.result()
     except asyncio.CancelledError:
@@ -1348,8 +1357,14 @@ async def _reader_raster(request: Request, hash_: str, page: int, width: int, fm
     finally:
         reader.raster_release(key)
     # Keyed by content hash, page, width and format, so the bytes never change.
-    return FileResponse(path, media_type="image/jpeg" if fmt == "jpg" else "image/png",
-                        headers={"Cache-Control": "no-cache"})
+    media = "image/jpeg" if fmt == "jpg" else "image/png"
+    # Fewer thread-pool round trips, still bounded and range-capable.
+    response = FileResponse(path, media_type=media, headers={"Cache-Control": "no-cache"})
+    if isinstance(future, RasterFuture) and future.payload is not None and "range" not in request.headers:
+        response.set_stat_headers(future.stat)
+        return Response(future.payload, headers=response.headers)
+    response.chunk_size = 1024 * 1024
+    return response
 
 
 @app.get("/r/{hash_}/icon")
@@ -1372,10 +1387,17 @@ async def reader_raster(request: Request, hash_: str, page: int, width: int):
     return await _reader_raster(request, hash_, page, width, "png")
 
 
+@app.get("/r/{hash_}/rev/{revision}/p/{page}/{width}/tile/{column}/{row}.png")
+@app.get("/r/{hash_}/p/{page}/{width}/tile/{column}/{row}.png")
+async def reader_raster_tile(request: Request, hash_: str, page: int, width: int, column: int, row: int):
+    """A visible lossless tile of a page beyond the full bitmap budget."""
+    return await _reader_raster(request, hash_, page, width, "png", (column, row))
+
+
 @app.get("/r/{hash_}/rev/{revision}/p/{page}/{width}.jpg")
 @app.get("/r/{hash_}/p/{page}/{width}.jpg")
 async def reader_raster_jpeg(request: Request, hash_: str, page: int, width: int):
-    """The overlay's page rasters: JPEG, encoded 5x faster than PNG."""
+    """JPEG page images for clients that explicitly request them."""
     return await _reader_raster(request, hash_, page, width, "jpg")
 
 
@@ -1563,6 +1585,8 @@ def extension_toggle(body: ExtensionToggleRequest, request: Request):
 
 class ExtensionLocateRequest(BaseModel):
     url: str
+    viewport: str = ""
+    page: int = 0
 
 
 def _local_path_of_file_url(url: str) -> pathlib.Path:
@@ -1584,8 +1608,19 @@ def _native_file_url(path: pathlib.Path) -> str:
     return f"{path.as_uri()}?{PASSTHROUGH_MARKER}"
 
 
-@app.post("/extension/locate")
-def extension_locate(body: ExtensionLocateRequest, request: Request):
+class _LocateResponse(JSONResponse):
+    """Encode the initial shell and optional image directly to UTF-8."""
+
+    def render(self, content) -> bytes:
+        try:
+            return orjson.dumps(content)
+        except TypeError:
+            # A legacy JSON preference may contain a number outside 64 bits.
+            return super().render(content)
+
+
+@app.post("/extension/locate", response_class=_LocateResponse)
+def extension_locate(body: ExtensionLocateRequest, request: Request, background: BackgroundTasks = None):
     """Where the reader of a tab's URL is. Answers one of
     {"reader": "/r/<hash>/…", "hash": h}   build the reader from that shell
     {"native": url}                        leave it to the browser's viewer
@@ -1597,10 +1632,9 @@ def extension_locate(body: ExtensionLocateRequest, request: Request):
     if url.startswith("file:"):
         path = _local_path_of_file_url(strip_passthrough(url.split("#", 1)[0]))
         native = _native_file_url(path)
-        previous = catalog.local_entry(path)
-        if previous and catalog.is_disabled(previous):
-            return {"native": native}
         try:
+            # _view_path already checks disabled aliases. Its inline file
+            # response falls through to the native address below.
             response = _view_path(str(path))
         except HTTPException as error:
             return {"native": native, "error": str(error.detail)}
@@ -1619,8 +1653,267 @@ def extension_locate(body: ExtensionLocateRequest, request: Request):
     target = response.headers.get("location", "") if isinstance(response, RedirectResponse) else ""
     match = re.match(r"^/r/([a-f0-9]{6,32})/", target)
     if match:
-        return {"reader": target, "hash": match.group(1)}
+        return _located_reader(match.group(1), target, body, background)
     return {"native": native}
+
+
+def _located_reader(hash_: str, target: str, body: ExtensionLocateRequest, background: BackgroundTasks | None):
+    answer = {"reader": target, "hash": hash_}
+    if body.viewport:
+        # The extension starts this request while its bridge and modules
+        # load. An older client still gets just the reader address.
+        pdf = _reader_source(hash_)
+        try:
+            saved = state.get_all(hash_)
+        except Exception:
+            saved = None  # The usual state endpoint will retry in the tab.
+        page = body.page or _position_page(saved or {}) or 1
+        preload, raster = _prewarm_first_raster(hash_, pdf, body.viewport, page, saved)
+        try:
+            shell = reader.opening_shell(hash_, pdf, page, lambda: _reader_title(hash_, pdf))
+        except Exception:
+            return answer  # ordinary shell route handles errors and retries
+        if len(shell) <= 2_000_000:
+            answer.update(shell=shell, preload=preload, warm=reader.shell_path(hash_).is_file(), state=saved)
+            # Returning a shell closes Chrome's original handler. When it is
+            # already rendering the page, race that render against the actual
+            # full-source image. Never wait on the event loop or a normal open.
+            if isinstance(body, StreamMetadata) and body.rendering and raster is not None and not raster.done():
+                concurrent.futures.wait([raster], timeout=0.5)
+            if raster is not None and raster.done() and not raster.cancelled() and not raster.exception():
+                try:
+                    path = raster.result()
+                    if path.stat().st_size <= 1024 * 1024:
+                        answer["png"] = base64.b64encode(path.read_bytes()).decode("ascii")
+                except OSError:
+                    pass
+            if background is not None:
+                background.add_task(visits.record, hash_, "reader")
+    return answer
+
+
+class StreamMetadata(ExtensionLocateRequest):
+    disposition: str | None = None
+    etag: str | None = None
+    modified: str | None = None
+    rendering: bool = False
+
+
+_publish_stream = threading.Lock()
+
+
+def _finish_stream(upload: sources.Upload, last: bytes, source, meta: StreamMetadata, background: BackgroundTasks):
+    if last:
+        upload.append(last)
+    with _publish_stream:
+        if catalog.is_disabled(source.hash):
+            raise HTTPException(409, "reader disabled")
+        name = upload.finish(source.source_ref, meta.disposition or "")
+        catalog.register(source.hash, source.source_ref, pathlib.PurePath(name).stem)
+        sources.remember_validators(upload.target_dir, source.source_ref, name, meta.etag or "",
+                                    meta.modified or "", "browser")
+    opens.resolved(source)
+    return _located_reader(source.hash, _reader_target(source.hash), meta, background)
+
+
+def _stream_source(request: Request, model=StreamMetadata):
+    # The custom header and media type require a preflight from web origins.
+    # Keep the URL and validators out of request paths and access logs.
+    if request.headers.get("content-type") != "application/pdf" or "x-pdfv-stream" not in request.headers:
+        raise HTTPException(415, "expected an extension PDF stream")
+    try:
+        meta = model.model_validate_json(urllib.parse.unquote(request.headers["x-pdfv-stream"]))
+        source = catalog.resolve_source(meta.url)
+        if source.source_ref != meta.url or "#" in meta.url or urllib.parse.urlsplit(meta.url).username is not None:
+            raise ValueError("not a web PDF address")
+    except (ValueError, InvalidCatalogInput):
+        raise HTTPException(400, "invalid PDF stream metadata") from None
+    if source.disabled:
+        raise HTTPException(409, "reader disabled")
+    return source, meta
+
+
+class LandingMetadata(StreamMetadata):
+    total: int
+    deferSizes: bool = False
+    deferOutline: bool = False
+    previewFigures: bool = False
+    finishFigures: bool = False
+    headBytes: int = 1024 * 1024
+    tailBytes: int = 1024 * 1024
+    extra: tuple[tuple[int, int], ...] = ()
+
+
+_WINDOW = 1024 * 1024
+
+
+def _landing(source, meta, sections):
+    # Only the completed stream can write files, create a library entry
+    # or record a visit. Never speculate over a saved position or revision.
+    key = source.hash
+    if catalog.cached_source(key) or state.get_all(key):
+        return {}
+    number = meta.page or 1
+    try:
+        result = reader.landing_page(sections, meta.total, number - 1, *_viewport(meta.viewport),
+                                     defer_sizes=meta.deferSizes, preview=meta.previewFigures,
+                                     defer_outline=meta.deferOutline and meta.deferSizes and number == 1)
+        if not result or catalog.is_disabled(key):
+            return {}
+        if isinstance(result, dict):
+            return result
+        sizes, entries, title, heading, width, lines, image, pending = result
+        # A small PDF prefix can contain a highly compressed illustration.
+        # Bound the outgoing image independently of the amount downloaded.
+        if len(image) > 4 * _WINDOW:
+            return {}
+        file = sources.filename_for(meta.url, meta.disposition or "")
+        title = catalog.display_title(pathlib.PurePath(file).stem, meta.url, title, heading, file)
+        bodies = [None] * len(sizes)
+        bodies[number - 1] = page_body(lines, [])
+        # Only a temporary shell can have estimated, ungrouped frames.
+        shell = shell_html(key, title, sizes, entries or [], bodies, group_pages=not meta.deferSizes)
+        if len(shell) > 2_000_000:
+            return {}
+        answer = {"reader": _reader_target(key), "hash": key, "shell": shell, "state": {},
+                  "landing": number, "deferSizes": meta.deferSizes, "preload": f"/r/{key}/p/{number}/{width}.png",
+                  "outlinePending": entries is None, "figuresPending": pending,
+                  "png": base64.b64encode(image).decode("ascii")}
+        if pending and meta.finishFigures and number == 1:
+            answer["figureWidth"] = width
+        return answer
+    except Exception:
+        return {}  # the ordinary, complete stream is already in flight
+
+
+@app.post("/extension/landing", response_class=_LocateResponse)
+async def extension_landing(request: Request):
+    """Render from a bounded set of in-memory sections. No source writes."""
+    source, meta = _stream_source(request, LandingMetadata)
+    # Longer prefixes come from the original. For a cover, all the other
+    # sections must fit in the final MiB. A jump may have only a tail.
+    jump = meta.page > 1
+    head_limit, total_limit = _WINDOW, 4 * _WINDOW
+    if meta.headBytes > _WINDOW:
+        if jump and not meta.extra and 4 * _WINDOW <= meta.total < 8 * _WINDOW:
+            head_limit, total_limit = 6 * _WINDOW, 7 * _WINDOW
+        elif (not jump and meta.total >= 8 * _WINDOW and meta.extra
+              and all(offset >= meta.total - _WINDOW for offset, _ in meta.extra)):
+            head_limit, total_limit = 4 * _WINDOW, 5 * _WINDOW
+    if (not 2 * _WINDOW < meta.total <= sources.MAX_BYTES or meta.page < 0
+            or not 1024 <= meta.headBytes <= head_limit or not 1024 <= meta.tailBytes <= _WINDOW):
+        raise HTTPException(400, "invalid landing request")
+    parts = [(0, meta.headBytes), (meta.total - meta.tailBytes, meta.tailBytes), *meta.extra]
+    length = sum(size for _, size in parts)
+    # A jump can need a directory, outline and image in separate blocks.
+    # Keep the same aggregate budget across all supplementary sections.
+    extra_limit = 3 if jump and meta.total >= 8 * _WINDOW else 2
+    if (len(meta.extra) > extra_limit or sum(size for _, size in meta.extra) > 2 * _WINDOW
+            or length > total_limit):
+        raise HTTPException(413, "too many PDF sections")
+    limit = 0
+    for offset, size in sorted(parts):
+        if offset < limit or size <= 0 or offset + size > meta.total:
+            raise HTTPException(400, "invalid PDF section bounds")
+        limit = offset + size
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > length:
+            raise HTTPException(413, "landing request too large")
+        data.extend(chunk)
+    end = meta.headBytes + meta.tailBytes
+    if len(data) != length or not data.startswith(b"%PDF-") or b"%%EOF" not in data[end - 1024:end]:
+        raise HTTPException(400, "invalid PDF sections")
+    sections = []
+    start = 0
+    for offset, size in parts:
+        sections.append((offset, bytes(memoryview(data)[start:start + size])))
+        start += size
+    result = await asyncio.to_thread(_landing, source, meta, sections)
+    width = result.pop("figureWidth", None)
+    if width and meta.extra and 12 * _WINDOW <= meta.total <= 64 * _WINDOW:
+        # A verified section after the large image marks the end of the
+        # missing prefix. Only continue if a substantial download remains.
+        limit = min(offset for offset, _ in meta.extra)
+        if 8 * _WINDOW < limit <= min(32 * _WINDOW, meta.total - 3 * _WINDOW) and len(_figures) < 3:
+            ticket = secrets.token_hex(16)
+            _figures[ticket] = _Figure(source.source_ref, meta.total, width, limit, [sections[0][1]], sections[1:])
+            asyncio.get_running_loop().call_later(20, _figures.pop, ticket, None)
+            result["figure"] = {"ticket": ticket, "limit": limit, "offset": meta.headBytes}
+    return result
+
+
+class _Figure(NamedTuple):
+    url: str
+    total: int
+    width: int
+    limit: int
+    pieces: list[bytes | bytearray]
+    sections: list[tuple[int, bytes]]
+
+    @property
+    def offset(self):
+        return sum(map(len, self.pieces))
+
+
+class FigureChunk(StreamMetadata):
+    ticket: str
+    offset: int
+
+
+# Event-loop owned. Only a successful reading preview can issue a ticket.
+# Each tab supplies the intervening bytes from its own ongoing response.
+_figures: dict[str, _Figure] = {}
+
+
+@app.post("/extension/figure")
+async def extension_figure(request: Request):
+    """Complete one pending illustration without publishing a partial file."""
+    source, meta = _stream_source(request, FigureChunk)
+    job = _figures.get(meta.ticket)
+    if not job or job.url != source.source_ref or job.offset != meta.offset or meta.offset >= job.limit:
+        raise HTTPException(409, "no matching figure")
+    size = min(4 * _WINDOW, job.limit - meta.offset)
+    piece = bytearray()
+    async for chunk in request.stream():
+        if len(piece) + len(chunk) > size:
+            raise HTTPException(413, "figure chunk too large")
+        piece.extend(chunk)
+    # Another request or the expiry callback could have won during the read.
+    if len(piece) != size or _figures.get(meta.ticket) is not job or job.offset != meta.offset:
+        raise HTTPException(409, "invalid figure chunk")
+    job.pieces.append(piece)
+    if job.offset < job.limit:
+        return {"offset": job.offset}
+    try:
+        image = await asyncio.to_thread(reader.finish_figure, job.pieces, job.sections, job.total, job.width)
+        if image and not catalog.is_disabled(source.hash):
+            return {"png": base64.b64encode(image).decode("ascii")}
+    except Exception:
+        pass  # The complete source still supplies the ordinary page image.
+    finally:
+        _figures.pop(meta.ticket, None)
+    return {}
+
+
+@app.post("/extension/stream", response_class=_LocateResponse)
+async def extension_stream(request: Request, background: BackgroundTasks):
+    """Chrome's original, authenticated main-frame response. No URL fetch."""
+    source, meta = _stream_source(request)
+    upload = sources.Upload(catalog.root / source.hash / "_source", secrets.token_hex(12))
+    try:
+        batch = bytearray()
+        async for chunk in request.stream():
+            batch.extend(chunk)
+            if len(batch) >= 1024 * 1024:
+                await asyncio.to_thread(upload.append, bytes(batch))
+                batch.clear()
+        return await asyncio.to_thread(_finish_stream, upload, bytes(batch), source, meta, background)
+    except BaseException as error:
+        upload.abort()  # include a client that closed the tab during upload
+        if isinstance(error, (sources.SourceError, OSError)):
+            raise HTTPException(400, "could not store PDF stream") from error
+        raise
 
 
 @app.get("/extension/address/{hash_}")

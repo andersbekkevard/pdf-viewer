@@ -88,19 +88,19 @@ async function main() {
         await page.waitForLoadState('domcontentloaded', { timeout: spec.openTimeoutMs }).catch(() => {});
         out.domMs = Date.now() - t0;
         out.firstRasterMs = spec.textOnly ? null : await page.waitForFunction(
-            () => document.querySelector('#page-container > .pf[data-pdf2html-raster-state="ready"]'),
+            () => document.querySelector('#page-container .pf[data-pdf2html-raster-state="ready"]'),
             null, { timeout: spec.rasterWaitMs, polling: 20 },
         ).then(() => Date.now() - t0).catch(() => null);
         if (out.firstRasterMs === null) {
             out.firstRasterState = await page.evaluate(() => {
-                const pf = document.querySelector('#page-container > .pf');
+                const pf = document.querySelector('#page-container .pf');
                 return pf ? (pf.dataset.pdf2htmlRasterState || 'none') : 'no-page';
             }).catch(() => 'eval-failed');
         }
         Object.assign(out, await page.evaluate(() => {
             const root = document.getElementById('page-container');
             return {
-                pfCount: document.querySelectorAll('#page-container > .pf').length,
+                pfCount: document.querySelectorAll('#page-container .pf').length,
                 representation: document.documentElement.getAttribute('data-pdf2html-representation'),
                 zoomVar: root ? root.style.getPropertyValue('--pdf2html-zoom') : null,
             };

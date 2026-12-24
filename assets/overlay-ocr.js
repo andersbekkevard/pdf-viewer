@@ -161,6 +161,7 @@ export function createOcr(core) {
     // ------------------------------------------------------------- status
     function updateStatus() {
         if (!status) return;
+        if (!total && !pending.size && status.hidden) return;
         var visible = documentModel.visiblePages();
         var waiting = false, unavailable = false, failed = false;
         visible.forEach(function (pf) {
@@ -188,10 +189,12 @@ export function createOcr(core) {
         base = '/r/' + hash + '/ocr';
         for (var i = 0; i < marked.length; i++) pending.set(documentModel.pageNumber(marked[i]), marked[i]);
         total = marked.length;
-        document.addEventListener('pdf2html-text-ready', function () {
-            document.querySelectorAll('.pf[data-reader-ocr="pending"]').forEach(function (pf) {
-                pending.set(documentModel.pageNumber(pf), pf);
+        document.addEventListener('pdf2html-text-ready', function (event) {
+            event.detail.pages.forEach(function (n) {
+                var pf = documentModel.page(n);
+                if (pf && pf.getAttribute('data-reader-ocr') === 'pending') pending.set(n, pf);
             });
+            if (!pending.size) return;
             updateStatus();
             if (pending.size) run();
         });

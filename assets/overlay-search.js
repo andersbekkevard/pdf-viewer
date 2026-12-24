@@ -33,15 +33,22 @@ export function createSearch(core) {
     var isFingerActive = core.isFingerActive;
 
     var searchState = { hits: [], activeIdx: -1, entered: false };
+    var pageText = new WeakMap();
 
     // Single capture-phase handler owns every key that matters to search.
     // Listen on WINDOW at capture so we fire before any document- or
     // input-level listener (Vimium and friends hook those and can otherwise
     // swallow Enter / Esc before we see them).
     function mount() {
+        document.addEventListener('pdf2html-text-ready', function (e) {
+            e.detail.pages.forEach(function (n) { pageText.delete(documentModel.page(n)); });
+        });
+        document.addEventListener('pdf2html-text-added', function (e) {
+            pageText.delete(documentModel.page(e.detail.page));
+        });
         prefs.onChange('searchCaseSensitive', function () {
             var input = document.getElementById('pdf2html-search-input');
-            if (input) refresh(input.value);
+            if (input) { cancelPending(); refresh(input.value); }
         });
         window.addEventListener('keydown', function (e) {
             // Finger mode owns its alphabet while active. Search is also a
@@ -166,10 +173,11 @@ export function createSearch(core) {
         var input = el('input', {
             type: 'text',
             id: 'pdf2html-search-input',
+            'data-vimium-pass-escape': '',
             autocomplete: 'off',
             spellcheck: 'false',
             autocapitalize: 'off',
-            placeholder: 'find in visible pages · Enter to jump · n/N next/prev',
+            placeholder: 'Find in visible pages',
         });
         var countEl = el('span', {
             class: 'pdf2html-search-count',
@@ -180,12 +188,13 @@ export function createSearch(core) {
                 el('span', { id: 'pdf2html-search-prompt' }, '/'),
                 input,
                 countEl,
+                el('span', { id: 'pdf2html-search-progress', class: 'pdf2html-search-count', role: 'status' }),
                 el('span', {
                     class: 'pdf2html-search-hint',
                     html:
-                        '<span class="pdf2html-kbd sm">Enter</span> jump · ' +
+                        '<span class="pdf2html-kbd sm">Enter</span> jump ' +
                         '<span class="pdf2html-kbd sm">n</span>/' +
-                        '<span class="pdf2html-kbd sm">N</span> nav · ' +
+                        '<span class="pdf2html-kbd sm">N</span> next/previous ' +
                         '<span class="pdf2html-kbd sm">Esc</span> close',
                 }),
             ]),
@@ -196,6 +205,7 @@ export function createSearch(core) {
         // closeWhenFocusLeaves). Before Enter that means "close"; after
         // Enter the bar is already gone and the hits stay.
         input.addEventListener('blur', function () {
+            cancelPending();
             window.setTimeout(function () {
                 if (!wrap.isConnected || !document.hasFocus()) return;
                 if (document.activeElement === input || searchState.entered) return;
@@ -207,6 +217,7 @@ export function createSearch(core) {
         // document capture-phase listener in mountSearch so they fire even
         // if something else (Vimium, extensions) has hooked this input.
         input.addEventListener('input', function () {
+            cancelPending();
             searchState.entered = false;
             searchState.activeIdx = -1;
             updateSearchHits(input.value);
@@ -215,11 +226,13 @@ export function createSearch(core) {
     }
 
     function dismissSearchBar() {
+        cancelPending();
         var ex = document.getElementById('pdf2html-search');
         removeOverlay(ex);
     }
 
     function closeSearch() {
+        cancelPending();
         // Selection was already promoted on Enter by focusActiveHit, so Vimium
         // V / ⌘C already work. Esc just tears down the visual affordances and
         // leaves whatever Selection is current alone. Drop the body class so
@@ -398,10 +411,10 @@ export function createSearch(core) {
         if (!cEl) return;
         var n = searchState.hits.length;
         if (!n) { cEl.textContent = ''; return; }
-        // "· / N" while still typing; "K / N" once Enter has activated a hit.
+        // No current hit while typing. Enter activates one.
         var cur = searchState.activeIdx >= 0
             ? String(searchState.activeIdx + 1)
-            : '·';
+            : '–';
         cEl.textContent = cur + ' / ' + n;
     }
 
@@ -413,6 +426,7 @@ export function createSearch(core) {
     // Open the bar holding `text`, with its hits on the visible pages marked;
     // returns how many there are. Quick open's "Find" row starts here.
     function find(text) {
+        cancelPending();
         if (!document.getElementById('pdf2html-search')) openSearch();
         var input = document.getElementById('pdf2html-search-input');
         if (!input) return 0;
@@ -423,5 +437,70 @@ export function createSearch(core) {
         return searchState.hits.length;
     }
 
-    return { mount: mount, close: closeSearch, refresh: refresh, find: find };
+    // A pending query belongs to one edit of one field. Even retyping the
+    // identical string or moving focus must not revive an older jump.
+    var pending = null;
+    function cancelPending() {
+        if (!pending) return;
+        pending = null;
+        var progress = document.getElementById('pdf2html-search-progress');
+        if (progress) progress.textContent = '';
+        updateSearchCount();
+    }
+    function waiting(text) {
+        var input = document.getElementById('pdf2html-search-input');
+        var count = document.getElementById('pdf2html-search-count');
+        var progress = document.getElementById('pdf2html-search-progress');
+        var token = pending = {};
+        if (count) count.textContent = 'Searching…';
+        return function (checked) {
+            if (token !== pending || !input || !input.isConnected ||
+                input !== document.activeElement || input.value !== text) return false;
+            if (progress) progress.textContent = checked + ' of ' + documentModel.totalPages() + ' pages';
+            return true;
+        };
+    }
+
+    // Use the same per-line literal matching as the highlights. textContent
+    // does not unskip the layout of hundreds of offscreen reader pages as
+    // window.find does. Invalidate the page filter when late text or OCR
+    // arrives. Always check the actual line before choosing a destination.
+    function* lookup(raw) {
+        var q = raw.trim();
+        var visible = documentModel.visiblePages();
+        if (!q || !visible.length) return null;
+        var cs = prefs.get('searchCaseSensitive');
+        var needle = cs ? q : q.toLowerCase();
+        function contains(node) {
+            var text = node.textContent || '';
+            return (cs ? text : text.toLowerCase()).indexOf(needle) !== -1;
+        }
+        var pages = documentModel.pages();
+        var start = documentModel.pageNumber(visible[0]) - 1;
+        for (var i = 0; i < pages.length; ++i) {
+            var pf = pages[(start + i) % pages.length];
+            // Resume exactly here after its range finishes. A later range
+            // arriving first cannot change which occurrence wins.
+            if (documentModel.isTextPending(pf)) {
+                yield { pending: documentModel.pageNumber(pf), checked: i };
+                if (documentModel.isTextPending(pf)) continue;
+            }
+            var content = pageText.get(pf);
+            if (!content || content.cs !== cs) {
+                var rawText = pf.textContent || '';
+                content = { cs: cs, value: cs ? rawText : rawText.toLowerCase() };
+                pageText.set(pf, content);
+            }
+            if (content.value.indexOf(needle) < 0) continue;
+            var lines = pf.querySelectorAll('.t');
+            for (var j = 0; j < lines.length; ++j) {
+                if (!contains(lines[j])) continue;
+                var y = parseFloat(lines[j].style.top);
+                if (!isFinite(y) || lines[j].style.transform) return { native: true };
+                return { page: pf, y: y, lead: documentModel.container().clientHeight / 3 };
+            }
+        }
+        return null;
+    }
+    return { mount: mount, close: closeSearch, refresh: refresh, find: find, lookup: lookup, waiting: waiting };
 }

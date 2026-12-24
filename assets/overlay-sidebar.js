@@ -12,7 +12,7 @@
 // Outline and Pages follow the reading position (active row) and offer a second,
 // temporary keyboard selection: Ctrl-j/k or ↓/↑ move it, Enter jumps to it.
 // The selection is only drawn while it differs from the active row.
-import { el, svgIcon, ICONS, isInputTarget } from './overlay-dom.js';
+import { el, svgIcon, ICONS, isInputTarget, followViewport } from './overlay-dom.js';
 
 export function createSidebar(core) {
     var document = core.document;
@@ -29,6 +29,7 @@ export function createSidebar(core) {
 
     var panels = {};
     var bodyEl = null;
+    var prepareHeader = null;
 
     function isShown() { return document.body.classList.contains('sidebar-shown'); }
     function setShown(on) { document.body.classList.toggle('sidebar-shown', on); }
@@ -49,12 +50,19 @@ export function createSidebar(core) {
 
     // ------------------------------------------------------------------ chrome
     function mountToggleButton() {
-        document.body.appendChild(el('button', {
+        var button = el('button', {
             id: 'pdf2html-toggle',
             title: 'Toggle sidebar (⌘. or ⌘B)',
+            'aria-label': 'Toggle sidebar',
             html: svgIcon(ICONS.sidebar, 16),
             onClick: toggle,
-        }));
+        });
+        document.body.appendChild(button);
+        var sidebar = document.getElementById('sidebar');
+        followViewport(window.visualViewport, function (transform) {
+            button.style.transform = transform;
+            if (sidebar) sidebar.style.transform = transform;
+        });
     }
 
     function mountChrome() {
@@ -107,12 +115,17 @@ export function createSidebar(core) {
         sidebar.appendChild(tabs);
         sidebar.appendChild(bodyEl);
         sidebar.appendChild(footer);
-        loadHeaderMeta(titleEl, metaEl);
+        // Keep the tab title until the sidebar is actually opened.
+        prepareHeader = function () {
+            prepareHeader = null;
+            loadHeaderMeta(titleEl, metaEl);
+        };
+        if (isShown()) prepareHeader();
         return true;
     }
 
-    // Title, author and page count from /<hash>/meta.json (written by
-    // scripts/extract-pdf-meta.sh). Non-fatal: the header keeps <title>.
+    // Title, author and page count from /<hash>/meta.json. If the
+    // request fails, the header keeps the document title.
     function loadHeaderMeta(titleEl, metaEl) {
         var hash = entryHash();
         if (!hash) return;
@@ -220,6 +233,8 @@ export function createSidebar(core) {
         document.addEventListener('pdf2html-chapter-change', function (e) {
             setActive(e.detail && e.detail.entry || null);
         });
+        // The current chapter may already be known on a streamed cover.
+        setActive(navigation.chapter());
         // A free sidebar scroll moves the selection with it.
         bodyEl.addEventListener('scroll', function () {
             if (raf) return;
@@ -446,19 +461,28 @@ export function createSidebar(core) {
         var root = documentModel.container();
         var pages = documentModel.pages();
         if (!sidebar || !root || !pages.length) return;
-        var widest = pages.reduce(function (w, p) { return p.offsetWidth > w.offsetWidth ? p : w; }, pages[0]);
+        var widest = null;
         var GUTTER = 14;
         var raf = null;
         var settleFrames = 0;
+        var currentShift = 0;
 
         function apply() {
             var shift = 0;
             if (isShown()) {
+                if (!widest) widest = pages.reduce(function (w, p) {
+                    return parseFloat(p.style.width) > parseFloat(w.style.width) ? p : w;
+                }, pages[0]);
                 var naturalLeft = (root.getBoundingClientRect().width - widest.getBoundingClientRect().width) / 2;
-                shift = Math.max(0, Math.round(sidebar.getBoundingClientRect().right + GUTTER - naturalLeft));
+                // Panning the magnified view must not shift the PDF.
+                var width = sidebar.getBoundingClientRect().width * (window.visualViewport?.scale || 1);
+                shift = Math.max(0, Math.round(width + GUTTER - naturalLeft));
             }
+            if (shift === currentShift) return;
+            currentShift = shift;
             document.documentElement.style.setProperty('--pdf2html-page-shift', shift + 'px');
             document.body.classList.toggle('pdf2html-page-shifted', shift > 0);
+            document.dispatchEvent(new CustomEvent('pdf2html-page-shift-change'));
         }
         // Re-measure for a few frames: the sidebar can still be settling.
         function step() {
@@ -480,7 +504,12 @@ export function createSidebar(core) {
         mountToggleButton();
         if (!mountChrome()) return;
         panels.outline = mountOutlinePanel();
-        panels.thumbs = mountThumbsPanel();
+        if (!panels.outline) document.addEventListener('pdf2html-outline-ready', function () {
+            panels.outline = mountOutlinePanel();
+            if (panels.outline && tabVisible('outline')) panels.outline.onShow();
+        }, { once: true });
+        // Thousands of thumbnail nodes need not exist before Pages opens.
+        // Its constructor reads the current page even after an earlier jump.
         panels.pins = mountPinsPanel();
         setTab(prefs.get('sidebarTab'));
         mountKeys();
@@ -492,6 +521,8 @@ export function createSidebar(core) {
             var visible = isShown() ? currentTab() : null;
             if (visible === last) return;
             last = visible;
+            if (visible && prepareHeader) prepareHeader();
+            if (visible === 'thumbs' && !panels.thumbs) panels.thumbs = mountThumbsPanel();
             if (visible && panels[visible]) panels[visible].onShow();
         }).observe(document.body, { attributes: true, attributeFilter: ['class', 'data-sidebar-tab'] });
     }

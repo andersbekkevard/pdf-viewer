@@ -8,7 +8,7 @@
 # are printed at the end. Safe to re-run on an already-configured machine:
 # every step is a no-op when its target is already correct (no duplicate
 # launchd jobs, no clobbered symlinks, the running daemon is left untouched
-# unless the plist content actually changed).
+# unless the plist or the loaded scheduling class needs updating).
 #
 # The chain it wires:
 #   uv → templated launchd job (:7435) → cache dir →
@@ -33,7 +33,7 @@
 #                          (default: the repo this script lives in).
 #   PDF_VIEWER_PORT        forwarded to scripts/doctor.sh (default 7435).
 #
-# This script never auto-installs uv and never restarts a healthy daemon.
+# This script never auto-installs uv or restarts a correctly configured daemon.
 # ============================================================================
 
 set -euo pipefail
@@ -54,7 +54,7 @@ DOCTOR="$REPO_DIR/scripts/doctor.sh"
 
 # Original hardcoded values in the repo plist — what we substitute OUT.
 TEMPLATE_HOME="/Users/andersbekkevard"
-TEMPLATE_REPO="/Users/andersbekkevard/dev/misc/pdf_viewer"
+TEMPLATE_REPO="/Users/andersbekkevard/repos/pdf-viewer"
 
 # --- output helpers ----------------------------------------------------------
 
@@ -147,19 +147,32 @@ else
         ok "plist already up to date (content matches templated output)"
     fi
 
-    # Is the job currently bootstrapped?
+    # An existing symlink can already show the new template while launchd
+    # still runs the old background job. A kickstart retains that policy.
     job_loaded=0
-    if launchctl print "gui/$(id -u)/${LAUNCHD_LABEL}" >/dev/null 2>&1; then
+    if job_info=$(launchctl print "gui/$(id -u)/${LAUNCHD_LABEL}" 2>/dev/null); then
         job_loaded=1
+        if grep -Eq '^[[:space:]]*spawn type = background([[:space:]]|$)' <<<"$job_info"; then
+            plist_changed=1
+        fi
     fi
 
     if [ "$job_loaded" -eq 1 ] && [ "$plist_changed" -eq 0 ]; then
         ok "job already loaded and plist unchanged — leaving it alone"
     elif [ "$job_loaded" -eq 1 ] && [ "$plist_changed" -eq 1 ]; then
-        note "plist changed — reloading job (bootout + bootstrap)…"
-        launchctl bootout "gui/$(id -u)/${LAUNCHD_LABEL}" >/dev/null 2>&1 || true
+        note "updating the loaded reader configuration…"
+        target="gui/$(id -u)/${LAUNCHD_LABEL}"
+        launchctl bootout "$target"
+        # bootout can return while the previous daemon is still exiting.
+        # Loading the same label then fails with launchctl error 5.
+        for attempt in {1..200}; do
+            if ! launchctl print "$target" >/dev/null 2>&1; then
+                break
+            fi
+            sleep 0.1
+        done
         launchctl bootstrap "gui/$(id -u)" "$PLIST_DEST"
-        launchctl kickstart -k "gui/$(id -u)/${LAUNCHD_LABEL}" >/dev/null 2>&1 || true
+        # RunAtLoad starts it. A second forced launch interrupts startup.
         ok "job reloaded"
     else
         note "job not loaded — bootstrapping…"
@@ -186,6 +199,13 @@ step "Running doctor.sh (success gate)"
 if [ -n "${PDF_VIEWER_PLIST_OUT:-}" ]; then
     ok "test render mode — skipping doctor gate"
     exit 0
+fi
+
+# A successful bootstrap returns while the daemon is still importing.
+# Allow a new listener to come up before doctor checks it once.
+if [ "$job_loaded" -eq 0 ] || [ "$plist_changed" -eq 1 ]; then
+    curl -fs --retry-connrefused --retry 5 --retry-delay 1 --max-time 2 \
+        "http://127.0.0.1:${PDF_VIEWER_PORT:-7435}/healthz" >/dev/null || true
 fi
 
 set +e

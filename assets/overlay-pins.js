@@ -50,6 +50,7 @@ export function createPins(core) {
         positionMarkers();
     }
     function positionMarkers() {
+        if (!markers.length) return;
         var box = model.container().getBoundingClientRect();
         var lastBottom = {};
         markers.slice().sort(function (a,b) { return Number(a.dataset.page)-Number(b.dataset.page) || Number(a.dataset.y)-Number(b.dataset.y); }).forEach(function (m) {

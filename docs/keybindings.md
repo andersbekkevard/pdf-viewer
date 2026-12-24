@@ -25,14 +25,14 @@ For the rationale on the overall keyboard strategy, see
 | `c` / `C`              | Next / prev chapter; active browser selection + `c` selects the whole chapter; count-prefixed (`3c` = +3, `3C` = −3)    |
 | `⌘+` / `⌘−` / `⌘0`     | Zoom in / out (manual, per document) / back to fit-width      |
 | `⌘Z` / `⌘⇧Z`           | Back to where you were before the last jump / forward again (outline, links, `:42`, `gg`/`G`, a find match, `Home`/`End`) |
-| `⌘⇧.`                  | Toggle page counter                                           |
+| `⌘⇧.`                  | Pin or unpin the page counter                                 |
 | `:`                    | Open command palette                                          |
 | `⌘O`                   | Quick open: sections (or pages) and marks of this document    |
 | `⌘P`                   | Quick open: documents; the previous one is selected, so `⌘P` `Enter` goes back to it |
 | `⌘K`                   | Quick open: sections, documents and commands together         |
 | `⌘,`                   | Open settings (intercepts browser preferences shortcut)       |
 | `⌥N`                   | Dark pages on / off, remembered for every document; open reader tabs follow. With Anders Dark Mode installed, Chrome gives Option+N to it; it asks this extension whether the tab is a reader (`docs/in-place.md`) and the reader switches its own pages |
-| `?`                    | Toggle cheatsheet (needs Vimium `?` disabled for `localhost:7435`) |
+| `?`                    | Toggle cheatsheet |
 | `Esc`                  | Close quick open / palette → finger mode → settings → cheatsheet → sidebar → clear selection |
 
 Jumps land consistently. Page jumps (`:42`, `e` / `q`, marks, thumbnails,
@@ -63,16 +63,18 @@ typed.
   days (`daemon/visits.py`). Rows show the title (a `:rename`d name, else the
   PDF's metadata title, else the file name), the author or source host, and
   the saved page or page count with when it was last read. `Enter` opens it in
-  this tab at its saved page; `⌘Enter` opens a new tab. This document is not
+  this tab at the saved reading position. `⌘Enter` opens a new tab. This document is not
   listed.
 - `⌘K` with nothing typed lists the previous document, the next sections from
   where the reader is, recent documents and the commands. Typing ranks
   sections, documents and commands together. Prefixes narrow it: `@`
   sections, `#` pages (`#42` or a bare number goes to that page), `>`
   commands. When no section matches, the last row offers "Find … in this
-  document": the `/` search with that text, or, when the text is not on
-  screen, a jump to its next occurrence (the browser's find, which sees every
-  page) and the `/` search there.
+  document". The search starts at the first visible page and wraps around.
+  It can jump while later pages are still loading. If an intervening page
+  is missing, the search shows progress and checks that page before choosing
+  a later match. Editing the query, leaving the input or pressing Escape
+  cancels the jump. Rotated lines use the browser's own search.
 
 Typing is fuzzy: each word is matched as a subsequence, ignoring case and
 diacritics, ranked higher at word starts and for consecutive letters, and
@@ -130,13 +132,17 @@ Vimium's `f` hints reach them. No overlay key leads here; use the address bar.
 | `:case`                      | Toggle case-sensitive `/` search                                                 |
 | `:zoom N` / `:zoom auto`     | Manual page zoom for this document, or back to fit-width                         |
 | `:delete confirm`            | Wipe this PDF's cache entry and open the original                                |
-| `:yank <kind>` / `:y <kind>` | `ref` (default, "Chapter · p. N") · `quote` (the selection with document, page, source and a link back) · `page` · `chapter` · `document` |
+| `:yank <kind>` / `:y <kind>` | Copy `ref` (default), `quote`, `page`, `chapter` or `document` |
 | `:back` / `:forward`         | Undo / redo the last jump (`⌘Z` / `⌘⇧Z`)                                         |
 | `:dark`                      | Toggle dark pages, like `⌥N` (also in Settings)                                  |
 | `:finger` / `:f`             | Hint visible URL / DOI / ISBN / long-ID tokens; exact hint copies token          |
-| `:counter` / `:num`          | Toggle page counter; `:counter brief` shows it for a moment on each page change while hidden |
+| `:counter` / `:num`          | Pin or unpin the counter. By default it appears when the page number changes, then fades. `:counter brief` switches from pinned to brief or toggles this feedback. |
 | `:set`                       | Open Settings modal                                                              |
 | `:help` / `:h`               | Open cheatsheet                                                                  |
+
+`:yank quote` copies the selection, its reference and a link to its first
+page. A web PDF's link includes its full query, even while the library is
+loading. Check signed links for access tokens before sharing a quote.
 
 Count-prefix bindings are `e` / `q` / `E` (page step) and `c` / `C` (chapter
 step). Digits buffer for 1.5 s or until a non-digit/non-motion key
@@ -172,8 +178,7 @@ never become overlay shortcuts.
 - `gp` — contains `p`
 - `gn` — contains `n`
 - `go` — contains `o`
-- `g?` — `?` is handled by our listener; Vimium's `?` is disabled via
-  exclusion rule
+- `g?` — the reader already has `?` for help
 - `g<letter>` for toggles — "wrong letter family"; toggles live in the
   palette instead
 
@@ -194,20 +199,30 @@ grants this permission per extension. The reader can otherwise mount at
 `file://` while Vimium’s keyboard handlers are absent. Reopen the PDF after
 changing permissions.
 
-In Vimium's options, add two exclusion rules, both with the keys
-`? s / n N h l e q E c C 0 1 2 3 4 5 6 7 8 9`:
+**Anders Vimium** recognizes the reader when its page counter is mounted.
+No PDF rules are needed. Remove any old PDF-specific localhost and `*#page=*`
+rules to keep them from changing ordinary pages. The reader's keys take
+precedence over partial site rules in normal mode. A fully disabled site
+stays disabled. Vimium handles hints, visual selection and key sequences.
+In the document scroller a tap such as `d` finishes its full distance promptly
+on release. Holding a key keeps the usual acceleration. The sidebar and
+other pages keep Vimium's usual scroll timing.
+
+`ma` bookmarks the current PDF page. Both `'a` and backtick followed by
+`a` jump to it. These are the same per-document bookmarks as `:mark a` and
+`:jump a`. Lowercase letters a through z work. A custom apostrophe binding
+takes precedence. Shifted global marks still belong to Vimium.
+
+**Stock Vimium** needs two exclusion rules in Options, both with the keys
+`: ? s / n N h l e q E c C 0 1 2 3 4 5 6 7 8 9`:
 
 | Pattern | For |
 |---|---|
 | `*#page=*` | a PDF read at its own address, which carries a `#page=<n>` fragment (`docs/in-place.md`) |
 | `https?://localhost:7435/*` | the daemon's own pages |
 
-Without them, Vimium swallows these keys before the overlay's handlers see
-them — in particular, Vimium's own count buffer eats the digits in `10e` /
-`10q`. The first rule also matches any other page whose address contains
-`#page=`; there Vimium leaves the same keys to the page.
-
-Two details that `scripts/verify-vimium.sh` checks with the real extension:
+The first pattern also matches ordinary pages containing `#page=`.
+Use `:mark` and `:jump` for PDF bookmarks with stock Vimium.
 
 - The localhost pattern needs the scheme and the trailing `/*`. Vimium
   matches the whole URL, so a bare `localhost:7435` matches nothing; for the
@@ -216,9 +231,6 @@ Two details that `scripts/verify-vimium.sh` checks with the real extension:
   `<c-f>` passes `<`, `c`, `-`, `f` and `>` through, and plain `f` stops
   opening link hints. Vimium does not bind Ctrl-f, so the overlay's finger
   mode gets it without a rule.
-
-Vimium's own marks (`m` / `'`) do nothing here: they store the window's scroll
-position, and the viewer scrolls `#page-container`. Use `:mark` / `:jump`.
 
 ### Local-file live reload
 
@@ -240,8 +252,27 @@ child. `Ctrl-←`/`Ctrl-→` cycle Outline, Pages and Pins; their tab buttons ar
 also clickable/hintable. All three panels use Ctrl-J/Ctrl-K or ↑/↓ and Enter.
 Below the second level starts collapsed, the current entry's ancestors open
 automatically, and disclosure choices are remembered per document in state.db.
-The counter shows the top-level chapter; hover reveals the deeper section.
-Clicking the counter opens Pages.
+
+## Page feedback and zoom
+
+The counter shows the current page and total at the top center when the
+page covering most of the view changes. Opening a document or scrolling
+within one page keeps it hidden. Each turn restarts the 1.1 second timer.
+Then it fades over 180 ms, or disappears immediately with reduced motion.
+Numbered jumps go straight to the requested page, even a few pages away.
+
+`⌘⇧.` or `:counter` pins the counter with the chapter name. Hover for the
+deeper section. Click to open Pages. `:counter brief` switches from pinned
+to temporary feedback and toggles it when unpinned. Both choices are also
+in Settings.
+
+Pinching zooms the paper under the pointer. Pinch and `⌘+` / `⌘−` share
+one saved page scale. The reader checks the current display scale on
+each movement, so the pinch distance stays consistent when moving a tab
+between screens. `⌘0` restores automatic fit after either. The sidebar,
+its button and the page counter stay at their screen size. Keyboard zoom uses the symbol
+from the active keyboard layout on each press, so a key labeled `+` on a
+Norwegian keyboard still zooms in when it occupies the US minus position.
 
 ## Downloading the PDF
 

@@ -165,13 +165,27 @@ def crashing_bodies(path: str, start: int, stop: int) -> list[str]:
 
 
 class ShellMarkupTest(unittest.TestCase):
+    def test_long_reader_preserves_page_sizes_and_order_across_groups(self):
+        sizes = [(612, 792)] * 17 + [(970.5, 521.75)] * 2 + [(595.28, 841.89)] * 110
+        shell = reader.shell_html("abc", "T", sizes, [], [None] * len(sizes))
+        groups = shell.split('<div class="pdf2html-pages" style="')[1:]
+        self.assertEqual(len(groups), 18)
+        self.assertEqual([g.count('class="pf"') for g in groups], [8, 8, 1, 2] + [8] * 13 + [6])
+        self.assertTrue(groups[3].startswith('--sheet-width:970.5px;--sheet-height:521.75px;--sheet-count:2"'))
+        self.assertTrue(groups[-1].startswith('--sheet-width:595.28px;--sheet-height:841.89px;--sheet-count:6"'))
+        self.assertEqual(shell.count('data-reader-pending'), len(sizes))
+        self.assertEqual(shell.count('<div '), shell.count('</div>'))
+        self.assertLess(shell.index('id="pf11"'), shell.index('id="pf12"'))
+
     def test_pending_pages_are_marked(self):
         html = reader.shell_html("abc", "T", [(100.0, 100.0)] * 3, [], ["<b>1</b>", None, ""])
         self.assertIn('data-reader-text="loading" data-reader-text-src="/r/abc/text/" '
                       f'data-reader-text-range="{reader.TEXT_RANGE_PAGES}"', html)
         self.assertEqual(html.count("data-reader-pending"), 1)
+        self.assertNotIn('class="pdf2html-pages"', html)
         self.assertIn('<div id="pf2" class="pf" data-page-no="2" data-reader-pending="" style=', html)
-        self.assertIn('data-reader-raster="/r/abc/p/1/"><b>1</b></div></div>', html)
+        self.assertIn('data-reader-raster="/r/abc/p/1/" data-reader-max-width="6000" '
+                      'data-reader-page-size="100.0 100.0"><b>1</b></div></div>', html)
 
     def test_complete_shell_has_no_markers(self):
         line = {"x": 0, "y": 0, "h": 10, "segs": [{"t": "x", "w": 5, "gap": 0, "sp": False}]}
@@ -243,6 +257,75 @@ class TextRangeTest(unittest.TestCase):
         self.assertTrue((self.reader.entry_dir(self.hash) / "text" / "0.json").is_file())
         self.assertFalse(self.reader.shell_path(self.hash).exists())
 
+    def test_opening_shell_keeps_the_complete_shell_and_only_includes_the_landing_page(self):
+        path = self.reader.shell(self.hash, self.pdf, "Doc", near_pages=(35,))
+        original = path.read_bytes()
+        with patch.object(self.reader, "_start_range", side_effect=AssertionError("cache already warm")):
+            shell = self.reader.opening_shell(self.hash, self.pdf, 35, lambda: "Doc")
+            fallback = self.reader.opening_shell(self.hash, self.pdf, 1000, lambda: "Doc")
+        self.assertIn("Page 35<br>", shell)
+        self.assertNotIn("Page 34<br>", shell)
+        self.assertIn("Page 1<br>", fallback)
+        self.assertEqual(shell.count("data-reader-pending"), self.PAGES - 1)
+        self.assertIn('data-reader-text="loading"', shell)
+        self.assertIn(f'/r/{self.hash}/rev/{self.pdf.stat().st_mtime_ns}-{self.pdf.stat().st_size}/p/35/', shell)
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_opening_prioritizes_landing_text_over_entire_ranges(self):
+        submit = self.reader._submit
+        events = []
+
+        class Landing(concurrent.futures.Future):
+            def result(self, timeout=None):
+                events.append("landing")
+                if timeout is not None and timeout < .015:
+                    raise TimeoutError
+                return ["Requested text"]
+
+        def submit_page(task, *args, **kwargs):
+            if task is reader.range_bodies:
+                self.assertEqual(args[1:], (34, 35))
+                return Landing()
+            return submit(task, *args, **kwargs)
+
+        with patch.object(self.reader, "_start_range", side_effect=lambda *args: events.append("range")), \
+                patch.object(self.reader, "_submit", submit_page):
+            shell = self.reader.opening_shell(self.hash, self.pdf, 35, lambda: "Doc")
+        self.assertEqual(events, ["landing", "range"])
+        self.assertEqual(shell.count("data-reader-pending"), self.PAGES - 1)
+        self.assertIn("Requested text", shell)
+
+    def test_opening_shell_leaves_slow_pages_pending_and_retryable(self):
+        import concurrent.futures
+        blocked = concurrent.futures.Future()
+        submit = self.reader._submit
+
+        def hold_page(task, *args, **kwargs):
+            if task is reader.range_bodies:
+                return blocked
+            return submit(task, *args, **kwargs)
+
+        with patch.object(self.reader, "_start_range") as start, patch.object(self.reader, "_submit", hold_page):
+            shell = self.reader.opening_shell(self.hash, self.pdf, 35, lambda: "Doc")
+        self.assertTrue(blocked.cancelled())
+        self.assertEqual(shell.count("data-reader-pending"), self.PAGES)
+        self.assertFalse(self.reader.shell_path(self.hash).exists())
+        start.assert_called_once_with(self.hash, self.pdf, 1)
+        first, pages = self.reader.text_range(self.hash, self.pdf, 1)
+        self.assertIn("Page 35<br>", pages[35 - first])
+
+    def test_look_ahead_follows_the_request_window_and_skips_existing_files(self):
+        with patch.object(self.reader, "range_count", return_value=8), patch.object(self.reader, "_start_range") as start:
+            self.reader.look_ahead(self.hash, self.pdf, 0)
+            start.assert_called_once_with(self.hash, self.pdf, 4)
+            start.reset_mock()
+            self.reader.look_ahead(self.hash, self.pdf, 4)  # past the last range
+            cached = self.reader._range_path(self.hash, 5)
+            cached.parent.mkdir(parents=True, exist_ok=True)
+            cached.touch()
+            self.reader.look_ahead(self.hash, self.pdf, 1)
+            start.assert_not_called()
+
     def test_near_pages_add_their_range(self):
         shell = self.reader.shell(self.hash, self.pdf, "Doc", near_pages=(35,))
         self.assertEqual(sorted(self.extractions), [0, 1])
@@ -283,6 +366,19 @@ class TextRangeTest(unittest.TestCase):
             pdfium_doc.pages_text(str(self.pdf), 0, 40), pdfium_doc.pages_links(str(self.pdf), 0, 40))
         self.assertEqual(shell.read_text(encoding="utf-8"), expected.replace(
             f"/r/{self.hash}/p/", f"/r/{self.hash}/rev/{stat.st_mtime_ns}-{stat.st_size}/p/"))
+
+    def test_partial_and_stale_ranges_do_not_publish_or_reextract(self):
+        self.reader.text_range(self.hash, self.pdf, 0)
+        self.reader.finish_shell(self.hash, self.pdf, lambda: self.fail("premature title lookup"))
+        self.assertFalse(self.reader.shell_path(self.hash).exists())
+        self.reader.text_range(self.hash, self.pdf, 1)
+        stat = self.pdf.stat()
+        os.utime(self.pdf, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+        self.reader.sizes(self.pdf)  # the new revision needs a fresh page count
+        with patch.object(self.reader, "_submit", side_effect=AssertionError("stale ranges must not start a build")):
+            self.reader.finish_shell(self.hash, self.pdf, lambda: "Doc")
+        self.assertFalse(self.reader.shell_path(self.hash).exists())
+        self.assertEqual(self.extractions, [0, 1])
 
     def test_invalidation(self):
         self.reader.shell(self.hash, self.pdf, "Doc", near_pages=(35,))

@@ -96,7 +96,8 @@ export function createLibrary(core) {
     }
     function currentSourceRef() {
         var hash = entryHash();
-        if (!hash || !entries) return '';
+        if (!hash) return '';
+        if (!entries) return daemon?.sourceRef || '';
         for (var i = 0; i < entries.length; i++) if (entries[i].hash === hash) {
             return String(entries[i].source_ref || '');
         }

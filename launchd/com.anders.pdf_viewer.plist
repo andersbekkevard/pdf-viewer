@@ -3,9 +3,10 @@
 <!--
     LaunchAgent for the pdf_viewer FastAPI daemon.
 
-    Symlinked into ~/Library/LaunchAgents/ so edits here propagate on reload
-    without needing to re-copy. Loaded once via:
+    Run scripts/setup.sh to install or update the job. A process type
+    change needs a bootout and bootstrap, even for a symlinked plist:
 
+        launchctl bootout gui/$UID/com.anders.pdf_viewer
         launchctl bootstrap gui/$UID \
             ~/Library/LaunchAgents/com.anders.pdf_viewer.plist
 
@@ -13,7 +14,7 @@
 
         launchctl bootout gui/$UID/com.anders.pdf_viewer
 
-    Force restart after editing:
+    Force restart after editing Python code:
 
         launchctl kickstart -k gui/$UID/com.anders.pdf_viewer
 
@@ -63,7 +64,9 @@
         <string>/Users/andersbekkevard</string>
     </dict>
 
+    <!-- The browser waits for this process and its workers to draw the
+         requested page. Background throttles even foreground opens. -->
     <key>ProcessType</key>
-    <string>Background</string>
+    <string>Standard</string>
 </dict>
 </plist>

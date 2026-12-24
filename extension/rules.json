@@ -18,10 +18,8 @@
         "action": {
             "type": "modifyHeaders",
             "responseHeaders": [
-                { "header": "content-type", "operation": "set", "value": "text/plain; charset=utf-8" },
                 { "header": "x-content-type-options", "operation": "set", "value": "nosniff" },
                 { "header": "server-timing", "operation": "set", "value": "pdfv" },
-                { "header": "content-disposition", "operation": "remove" },
                 { "header": "content-security-policy", "operation": "remove" },
                 { "header": "content-security-policy-report-only", "operation": "remove" },
                 { "header": "cross-origin-embedder-policy", "operation": "remove" },
@@ -58,6 +56,25 @@
                     ]
                 }
             ]
+        }
+    },
+    {
+        "id": 5,
+        "priority": 1,
+        "action": {
+            "type": "modifyHeaders",
+            "responseHeaders": [
+                { "header": "content-type", "operation": "set", "value": "text/plain; charset=utf-8" },
+                { "header": "content-disposition", "operation": "remove" }
+            ]
+        },
+        "condition": {
+            "regexFilter": "^https?://.*",
+            "resourceTypes": ["main_frame"],
+            "requestMethods": ["get"],
+            "excludedRequestDomains": ["localhost", "127.0.0.1"],
+            "responseHeaders": [{ "header": "content-type", "values": ["application/x-pdf*"] }],
+            "excludedResponseHeaders": [{ "header": "content-disposition", "values": ["attachment*"] }]
         }
     },
     {

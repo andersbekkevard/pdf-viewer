@@ -8,8 +8,6 @@
    the only highlight). One source of truth for tokens is the :root block.
    ============================================================================ */
 
-@import url('fonts/fk.css');
-
 :root {
     /* chrome */
     --bg:                #282828;
@@ -59,6 +57,54 @@ html, body, #page-container {
     background: var(--bg) !important;
 }
 
+/* A sheet at the default letter fit, on the same canvas as the reader.
+   Once measured, the real page takes over its white or inverted backing.
+   Only a slow open shows the status. The paper itself never animates. */
+html > #pdfv-opening {
+    user-select: none;
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, sans-serif;
+}
+html > #pdfv-opening > span {
+    position: absolute;
+    inset: 50% auto auto 50%;
+    text-align: center;
+    transform: translate(-50%, -50%);
+    animation: pdfv-show-status 140ms ease-out 250ms backwards;
+}
+html > #pdfv-opening > span::after {
+    content: "";
+    display: block;
+    margin: 9px auto 0;
+    width: 88px;
+    height: 2px;
+    border-radius: 2px;
+    background: linear-gradient(90deg, transparent, currentColor, transparent) 100% 0 / 220% 100%;
+    opacity: .5;
+    animation: pdfv-wait 1.4s ease-in-out infinite alternate;
+}
+@keyframes pdfv-show-status { from { opacity: 0; } }
+@keyframes pdfv-wait { to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) {
+    html > #pdfv-opening > span { animation-duration: 0s; }
+    html > #pdfv-opening > span::after { animation: none; }
+}
+@media print { html > #pdfv-opening { display: none; } }
+
+/* A very large illustration may still be travelling with the original PDF. */
+.pdf2html-loading-figures {
+    position: fixed;
+    top: 14px;
+    right: 16px;
+    z-index: 2147483645;
+    border-radius: 7px;
+    padding: 5px 10px;
+    background: rgba(46, 46, 46, .94);
+    color: #eee;
+    font: 12px/1.4 -apple-system, BlinkMacSystemFont, sans-serif;
+    pointer-events: none;
+    user-select: none;
+}
+
 /* Must be two separate rules: if ::-moz-selection is in a comma list with
    ::selection, Chromium treats the whole selector list as invalid and drops
    the rule — text selection falls back to the Chrome-blue default.
@@ -67,8 +113,8 @@ html, body, #page-container {
    past its line box (tall delimiters, picture-mode glyphs, text over figures).
    On white this is exactly #99C1DA; over ink it leaves the ink readable.
    scripts/measure-text-fidelity.cjs measures occlusion with this rule. */
-::selection     { background: rgba(0, 100, 163, 0.4); color: #1a1816; }
-::-moz-selection { background: rgba(0, 100, 163, 0.4); color: #1a1816; }
+:root::selection      { background: rgba(0, 100, 163, 0.4); color: #1a1816; }
+:root::-moz-selection { background: rgba(0, 100, 163, 0.4); color: #1a1816; }
 
 /* Search activated an active hit: the Selection we set for Vimium's V to
    latch onto would otherwise paint blue over our orange custom highlight
@@ -77,8 +123,8 @@ html, body, #page-container {
    through — the Selection object still exists, it's just invisible. The
    class drops the moment the user presses anything besides n/N/`/`/Esc,
    so V (and any later selection) paints the normal blue. */
-body.pdf2html-search-entered ::selection     { background: transparent; color: inherit; }
-body.pdf2html-search-entered ::-moz-selection { background: transparent; color: inherit; }
+body.pdf2html-search-entered #page-container::selection     { background: transparent; color: inherit; }
+body.pdf2html-search-entered #page-container::-moz-selection { background: transparent; color: inherit; }
 
 
 /* ---- Scrolloff via scroll-padding -----------------------------------------
@@ -102,8 +148,15 @@ body.pdf2html-search-entered ::-moz-selection { background: transparent; color: 
    j/d step would move zoom × the intended distance. Inside a page, lengths
    are page-local and get multiplied by the zoom. */
 
-#page-container > .pf {
+#page-container .pf {
+    --pdf2html-scrolloff: initial;
     zoom: var(--pdf2html-zoom, 1);
+}
+
+/* The page consumes the zoom factor. A zoom change need not invalidate
+   inherited custom properties on every individual text span. */
+#page-container .pf > .pc {
+    --pdf2html-zoom: initial;
 }
 
 
@@ -195,9 +248,41 @@ body.pdf2html-search-entered ::-moz-selection { background: transparent; color: 
     contain-intrinsic-size: auto 1100px;
 }
 
-/* Paint cost for offscreen pages is controlled by `content-visibility: auto`
-   on the parent `.pf` (above), never by hiding `.pc`. */
+/* Keep the text in layout for native find. Once an auto-fit document has
+   settled, let Chrome skip restyling the offscreen contents during zoom.
+   The outer frame still supplies the full page size and scroll geometry. */
 .pf > .pc { display: block !important; }
+@media screen {
+    /* Each run of equal-size sheets has its exact footprint even when
+       Chrome skips its contents. Only the .pf pages themselves zoom.
+       Keep a wide sheet horizontally scrollable and allow for its shadow. */
+    .pdf2html-pages {
+        display: flow-root;
+        --gap: 13px;
+        width: max(100%, calc(var(--sheet-width) * var(--pdf2html-zoom, 1)));
+        height: calc((var(--sheet-height) + var(--gap)) * var(--sheet-count) * var(--pdf2html-zoom, 1));
+        overflow-clip-margin: 12px;
+        content-visibility: auto;
+    }
+    .pdf2html-pages > .pf { margin-block: var(--gap) 0; }
+    .pdf2html-pages:last-child { margin-bottom: calc(var(--gap) * var(--pdf2html-zoom, 1)); }
+    .pdf2html-pages.pdf2html-mounted,
+    body.pdf2html-page-shifted .pdf2html-pages { content-visibility: visible; }
+    /* On a long jump Blink can still hit-test the skipped frame for a
+       paint after its raster appears. Make the small set of mounted pages
+       selectable immediately, including the first click on a search hit. */
+    #page-container .pf[data-pdf2html-raster-state="ready"] {
+        content-visibility: visible;
+    }
+    /* A second skipped layer can intercept mouse presses on a newly
+       revealed line. Keep every nearby text layer immediately hittable. */
+    #page-container.pdf2html-zoom-prepared .pf[data-pdf2html-raster-state="unloaded"] > .pc {
+        content-visibility: auto;
+    }
+}
+@media print {
+    .pdf2html-pages { display: contents; }
+}
 
 /* Each page is a full-page raster image under the selectable `.t` text
    layer. Keep that raster inert so a missed text
@@ -221,40 +306,49 @@ body.pdf2html-pointer-selecting #page-container {
 /* Reader shells (daemon/reader.py): the raster holds every glyph and the
    `.t` text above it is transparent. Nothing may give that text a colour, or
    fallback-font glyphs would be drawn over the inked ones: selection and the
-   search and finger highlights tint the raster instead. */
-html[data-pdf2html-representation="raster-v1"] #page-container .t::selection,
-html[data-pdf2html-representation="raster-v1"] #page-container .t *::selection {
+   search and finger highlights tint the raster instead.
+
+   Inherit highlight styles from the scroller. A selector on every line
+   and span makes Blink compute nine extra styles per element when native
+   find or a browser content scan lays out the whole book. */
+html[data-pdf2html-representation="raster-v1"] #page-container::selection {
     color: transparent;
 }
-html[data-pdf2html-representation="raster-v1"] ::highlight(pdf2html-search-hit) {
+html[data-pdf2html-representation="raster-v1"] #page-container::highlight(pdf2html-search-hit) {
     color: transparent;
     background-color: rgba(255, 255, 4, 0.45);
 }
-html[data-pdf2html-representation="raster-v1"] ::highlight(pdf2html-search-active) {
+html[data-pdf2html-representation="raster-v1"] #page-container::highlight(pdf2html-search-active) {
     color: transparent;
     background-color: rgba(255, 150, 50, 0.55);
 }
-html[data-pdf2html-representation="raster-v1"] ::highlight(pdf2html-finger-url),
-html[data-pdf2html-representation="raster-v1"] ::highlight(pdf2html-finger-doi),
-html[data-pdf2html-representation="raster-v1"] ::highlight(pdf2html-finger-isbn),
-html[data-pdf2html-representation="raster-v1"] ::highlight(pdf2html-finger-id) {
+html[data-pdf2html-representation="raster-v1"] #page-container::highlight(pdf2html-finger-url),
+html[data-pdf2html-representation="raster-v1"] #page-container::highlight(pdf2html-finger-doi),
+html[data-pdf2html-representation="raster-v1"] #page-container::highlight(pdf2html-finger-isbn),
+html[data-pdf2html-representation="raster-v1"] #page-container::highlight(pdf2html-finger-id) {
     color: transparent;
     background-color: rgba(205, 172, 8, 0.35);
 }
 /* The browser's own find (Cmd-F) paints its matches with an opaque text
    colour by default, which would draw the fallback font over the page. */
-html[data-pdf2html-representation="raster-v1"] #page-container .t::search-text,
-html[data-pdf2html-representation="raster-v1"] #page-container .t *::search-text {
+html[data-pdf2html-representation="raster-v1"] #page-container::search-text {
     color: transparent;
     background-color: rgba(255, 255, 4, 0.45);
 }
-html[data-pdf2html-representation="raster-v1"] #page-container .t::search-text:current,
-html[data-pdf2html-representation="raster-v1"] #page-container .t *::search-text:current {
+html[data-pdf2html-representation="raster-v1"] #page-container::search-text:current {
     color: transparent;
     background-color: rgba(255, 150, 50, 0.55);
 }
 html[data-pdf2html-representation="raster-v1"] #page-container .pc > img.bi {
+    /* The reader maps bitmap pixels one-to-one onto the device grid.
+       Suppress Chromium's filtering of that sub-CSS-pixel correction. */
+    image-rendering: pixelated;
+    transform-origin: 0 0;
     pointer-events: none;
+}
+html[data-pdf2html-representation="raster-v1"] #page-container.pdf2html-zoom-moving .pc > img.bi {
+    image-rendering: auto;
+    will-change: transform;
 }
 
 
@@ -280,14 +374,17 @@ body.pdf2html-page-shifted .pf {
 #pdf2html-toggle {
     position: fixed;
     top: 10px; left: 10px;
+    transform-origin: -10px -10px;
     z-index: 9999;
     width: 32px;
     height: 32px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    background: transparent;
-    color: rgba(236, 231, 220, 0.22);
+    /* The paper can zoom underneath this fixed control. Keep its pixels
+       and contrast stable as the page edge crosses the corner. */
+    background: var(--bg);
+    color: var(--fg-dim);
     border: 1px solid transparent;
     border-radius: 7px;
     font-family: var(--font-sans);
@@ -298,7 +395,7 @@ body.pdf2html-page-shifted .pf {
                 border-color 120ms ease-out;
 }
 #pdf2html-toggle:hover {
-    background: var(--bg-hover);
+    background: var(--bg-elevated-2);
     border-color: var(--hairline);
     color: var(--fg);
 }
@@ -319,6 +416,7 @@ body.sidebar-shown #pdf2html-toggle { display: none; }
    ============================================================================ */
 
 #sidebar {
+    transform-origin: 0 0;
     background: #232323 !important;
     color: var(--fg) !important;
     padding: 0 !important;
@@ -1125,11 +1223,6 @@ body.sidebar-shown #pdf2html-sidebar-body #outline {
     justify-content: center;
     padding-top: 10vh;
     font-family: var(--font-sans);
-    animation: pdf2htmlFinderFade 100ms ease both;
-}
-@keyframes pdf2htmlFinderFade {
-    from { opacity: 0; }
-    to   { opacity: 1; }
 }
 
 .pdf2html-finder {
@@ -1144,11 +1237,6 @@ body.sidebar-shown #pdf2html-sidebar-body #outline {
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    animation: pdf2htmlFinderIn 120ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
-}
-@keyframes pdf2htmlFinderIn {
-    0%   { opacity: 0; transform: translateY(-6px) scale(0.985); }
-    100% { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 .pdf2html-finder-input-row {
@@ -1375,19 +1463,19 @@ body.pdf2html-fingers-active #page-container .t * {
     text-shadow: none !important;
 }
 
-::highlight(pdf2html-finger-url) {
+:root::highlight(pdf2html-finger-url) {
     color: #CDAC08;
     background-color: transparent;
 }
-::highlight(pdf2html-finger-doi) {
+:root::highlight(pdf2html-finger-doi) {
     color: #CDAC08;
     background-color: transparent;
 }
-::highlight(pdf2html-finger-isbn) {
+:root::highlight(pdf2html-finger-isbn) {
     color: #CDAC08;
     background-color: transparent;
 }
-::highlight(pdf2html-finger-id) {
+:root::highlight(pdf2html-finger-id) {
     color: #CDAC08;
     background-color: transparent;
 }
@@ -1446,7 +1534,8 @@ body.pdf2html-fingers-active #page-container .t * {
        midpoint stays pinned to the viewport midpoint even when left/right
        side widths differ. */
     --pageno-shift: 0px;
-    transform: translateX(calc(-50% + var(--pageno-shift)));
+    transform-origin: 0 -14px;
+    transform: var(--pageno-viewport, translateX(0)) translateX(calc(-50% + var(--pageno-shift)));
     z-index: 9998;
     display: inline-flex;
     align-items: center;
@@ -1483,11 +1572,21 @@ body.pdf2html-fingers-active #page-container .t * {
 #pdf2html-pageno .sep     { color: var(--fg-dimmer); margin: 0 2px; }
 #pdf2html-pageno .cur     { color: var(--fg); }
 #pdf2html-pageno .tot     { color: var(--fg-dim); }
-body.pageno-hidden #pdf2html-pageno { display: none; }
-/* Brief mode: the hidden counter shows for a moment on a page change. */
-body.pageno-hidden.pageno-flash #pdf2html-pageno { display: inline-flex; animation: pdf2html-pageno-flash 1400ms ease-out both; }
-@keyframes pdf2html-pageno-flash {
-    0% { opacity: 0; } 12% { opacity: 1; } 75% { opacity: 1; } 100% { opacity: 0; }
+body.pageno-hidden #pdf2html-pageno {
+    background: rgba(40, 40, 40, 0.91);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    font-weight: 500;
+}
+body.pageno-hidden #pdf2html-pageno .sep,
+body.pageno-hidden #pdf2html-pageno .tot { color: #d3cec6; }
+/* Appear immediately. Only fade when the last page turn has settled.
+   Hidden controls must be absent from tab order and Vimium hints. */
+body.pageno-hidden:not(.pageno-flash) #pdf2html-pageno {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 180ms ease-out, visibility 0s linear 180ms;
 }
 
 
@@ -1496,7 +1595,7 @@ body.pageno-hidden.pageno-flash #pdf2html-pageno { display: inline-flex; animati
    painted text) and rotate hues back so figures keep their colours roughly.
    0.9, not 1: pure black pages glare against the dark chrome.
    ============================================================================ */
-body.pdf2html-dark-pages #page-container > .pf {
+body.pdf2html-dark-pages #page-container .pf {
     filter: invert(0.9) hue-rotate(180deg);
     box-shadow: none;
 }
@@ -1533,7 +1632,7 @@ body.pdf2html-dark-pages #pdf2html-thumbs .thumb-img {
 #pdf2html-toast.error { border-color: rgba(255, 140, 120, 0.45); color: #ffd9d0; }
 @media (prefers-reduced-motion: reduce) {
     #pdf2html-toast { transition: none; }
-    body.pageno-hidden.pageno-flash #pdf2html-pageno { animation: none; }
+    body.pageno-hidden:not(.pageno-flash) #pdf2html-pageno { transition: none; }
 }
 
 
@@ -1570,7 +1669,6 @@ body.pdf2html-dark-pages #pdf2html-thumbs .thumb-img {
     border-radius: var(--r-lg);
     box-shadow: var(--lift-soft);
     min-width: 0;
-    animation: pdf2html-fade-in 100ms ease-out both;
 }
 #pdf2html-search-prompt {
     font-size: 16px;
@@ -1614,11 +1712,11 @@ body.pdf2html-dark-pages #pdf2html-thumbs .thumb-img {
 
 /* Highlight API — yellow for every match, orange for the active one after
    Enter. Dark text on both so the match stays readable on the light PDF. */
-::highlight(pdf2html-search-hit) {
+:root::highlight(pdf2html-search-hit) {
     background-color: #FFFF04;
     color: #1a1816;
 }
-::highlight(pdf2html-search-active) {
+:root::highlight(pdf2html-search-active) {
     background-color: #FF9632;
     color: #1a1816;
 }

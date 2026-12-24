@@ -182,15 +182,18 @@ opened once today, and old habits fade behind recent use.
 `GET /library?view=finder&current=<hash>` is the overlay's compact form: per
 document the display title, author, source host, file name, pages, saved page
 (from `state.db`), last read (the later of the last open and the last saved
-page change) and score, with `previous: true` on the most recently read
-document other than `current`. It reads `mappings.tsv` once per listing; 500
+position change) and score, with `previous: true` on the most recently read
+document other than `current`. The last read time retains millisecond precision
+for position changes, so two rapid switches can resolve to different documents.
+It reads `mappings.tsv` once per listing. 500
 entries list in well under a second.
 
 ## Per-document state
 
 `daemon/state.py` keeps `state.db` (SQLite, WAL; `PDFV_STATE_DB` overrides
-the path): one row per `(hash, key)` for the keys `position`, `marks` and
-`zoom`, holding a JSON value (under 64 KB) and an updated-at `ts` in ms.
+the path). Each `(hash, key)` row holds a JSON value (under 64 KB) and an
+updated-at `ts` in ms. The keys are `position`, `marks`, `zoom`, `pins` and
+`outline`.
 `daemon/state_routes.py` serves it as `GET /entry/<hash>/state` and
 `PUT /entry/<hash>/state/<key>` with body `{"value": ..., "ts": ms}`;
 invalid input is a 400. `DELETE /entry/<hash>/state` clears a hash's rows
@@ -201,24 +204,31 @@ newer one (a tie keeps the stored row). `marks` merges per letter by each
 mark's own `ts`; clearing a mark stores a tombstone `{"deleted": true, "ts"}`
 so a stale browser cannot resurrect it.
 
+The `page` in a position is the one most visible to the reader. Its optional
+`anchor` stores the page at the top of the scroller and fractional `x` and
+`y` offsets within that page. That can be the preceding page. A small
+negative `y` represents the gap above the page. An old position without a
+valid anchor still opens at its saved page. When a registered file changes
+content, the new revision receives the clamped page without the old offsets.
+
+After 120 ms without a scroll, navigation saves the current position.
+Hiding a tab or closing it flushes the last move even before a scroll event
+or timer runs. A temporary preview preserves the position where it began.
+Explicit `#page=` and `#pf` links take priority. A late position cannot
+override movement within the same page.
+
 The overlay (`assets/overlay-state.js`) reads synchronously from a copy
 seeded from localStorage, so first paint and resume never wait on the
 network, then merges the daemon copy and pushes whatever the browser held
 that was newer. That push is the migration of pre-existing localStorage
-state, from either origin. A daemon position that arrives late moves the
-reader only if they have not scrolled and no `#pf` deep link was followed;
-a differing zoom is applied. Without the routes (an older daemon, detected
+state, from either origin. A differing saved zoom is applied. Without
+the routes (an older daemon, detected
 through `/openapi.json` so no 404 reaches the console) or without a daemon,
 the overlay uses localStorage alone.
 
-Why the daemon and not localStorage: localStorage is per origin and per
-browser. The same document used to open on both `http://localhost:7435`
-(static rule, Vimium exclusion) and `http://127.0.0.1:7435`
-(the extension's dynamic redirects). The
-extension now redirects to `localhost` too (`VIEWER` in
-`extension/background.js`; its own fetches still use `127.0.0.1`), but only
-the daemon copy is shared across browsers and profiles. Global preferences
-(`overlay-prefs.js`) stay in localStorage.
+An in-place reader uses extension storage for its local copy. The loopback
+reader uses localStorage. The daemon copy is shared across browsers and
+profiles on the same machine. Global preferences stay in the browser.
 
 ## Find text
 
@@ -272,8 +282,20 @@ EOF is required within the final 2 KB; unusually padded PDFs may need resaving.
 
 ## Remote revisions
 
-Every open through a remote URL checks the server for the current revision,
-including browser-session fetches for signed-in hosts. ETag and Last-Modified
+Opening a remote URL checks the server for the current revision. With
+Chrome's PDF handler, the current navigation supplies the file. If Chrome
+answers from its cache without contacting the server, the extension
+reloads once to ask Chrome to validate its copy in the same session.
+A validated response also has the cache flag, but its navigation timing
+includes the response headers. It needs no further request.
+
+The [arXiv opening path](in-place.md#reading-a-large-arxiv-paper-during-transfer)
+can show a requested page while the original response is in flight. Its
+temporary sections never update the library, validators or disk caches.
+The complete navigation response remains the sole source for publication,
+revision checks and downloads.
+
+For direct and compatibility fetches, ETag and Last-Modified
 response headers are stored in `_source/validators-direct.json` or
 `validators-browser.json`. The next request sends If-None-Match and/or
 If-Modified-Since. A 304 Not Modified response reuses the source without
@@ -290,8 +312,8 @@ modification time and derived caches. Changed bytes replace the source atomicall
 retaining the entry identity, stored filename and reading state. Shells, text,
 metadata, OCR and rasters use the new source revision; raster URLs include the
 revision so an old browser image cache cannot mask a change. Already-open tabs
-do not poll remote servers; reopen the PDF URL. Even a conditional request adds
-a server round trip; this does not promise cached opens have zero added latency.
+do not poll remote servers. Reopen the PDF URL to check for updates.
+Even a conditional request adds a server round trip.
 
 After editing `extension/background.js`, reload the unpacked PDF Viewer extension
 in Chrome to activate conditional requests for browser-session fetches. An older

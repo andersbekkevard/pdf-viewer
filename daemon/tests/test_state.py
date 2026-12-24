@@ -34,6 +34,13 @@ class StateTestCase(unittest.TestCase):
 
 
 class PinsInheritanceTest(StateTestCase):
+    def test_new_revision_keeps_page_but_not_an_old_layout_offset(self):
+        original = {"page": 9, "anchor": {"page": 8, "x": .32, "y": .98}}
+        state.put(HASH, "position", original, 100)
+        state.inherit_local(HASH, "aabbccddeeff", 4)
+        self.assertEqual(state.get_all("aabbccddeeff")["position"]["value"], {"page": 4})
+        self.assertEqual(state.get_all(HASH)["position"]["value"], original)
+
     def test_rewrite_clamps_pin_page_and_preserves_anchor_and_number(self):
         pins = [{"number": 3, "page": 9, "y": .42, "x": .1, "title": "Return", "ts": 100}]
         state.put(HASH, "pins", pins, 100)

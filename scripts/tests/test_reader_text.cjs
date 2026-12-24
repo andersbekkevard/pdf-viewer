@@ -1,0 +1,81 @@
+'use strict';
+// Hold the initial requests through two distant jumps. Visible text can
+// use one extra request, leaving room for a page image throughout.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const flush = () => new Promise(resolve => setImmediate(resolve));
+
+async function check(createReaderText, warm) {
+    const document = new EventTarget();
+    const attrs = { 'data-reader-text': 'loading', 'data-reader-text-src': '/text/', 'data-reader-text-range': '1' };
+    document.documentElement = {
+        getAttribute: key => attrs[key],
+        setAttribute: (key, value) => { attrs[key] = value; },
+    };
+    const pages = Array.from({ length: 12 }, (_, i) => ({
+        number: i + 1, pending: true,
+        querySelector: () => ({ complete: true, naturalWidth: 200, getBoundingClientRect: () => (
+            { width: 100, top: 0, bottom: 100 }) }),
+        removeAttribute() { this.pending = false; },
+        insertAdjacentHTML(position, body) { this.body = body; },
+    }));
+    let visible = 1;
+    let reads = 0;
+    const container = new EventTarget();
+    const requests = new Map();
+    const loader = createReaderText({
+        document, window: Object.assign(new EventTarget(), { devicePixelRatio: 2, innerHeight: 600 }),
+        daemon: { embedded: true, warm }, navigation: { page: () => visible },
+        documentModel: {
+            pages: () => pages, page: n => pages[n - 1], pageNumber: p => p.number,
+            pageContent: p => p, isTextPending: p => p.pending,
+            container: () => container,
+            visiblePages: () => { reads++; return [pages[visible - 1]]; },
+        },
+        fetch: url => {
+            const n = Number(url.match(/^\/text\/(\d+)\.json$/)[1]) + 1;
+            assert(!requests.has(n), 'duplicate in-flight range');
+            return new Promise(resolve => requests.set(n, resolve));
+        },
+    });
+    async function finish(n) {
+        const respond = requests.get(n);
+        assert(respond, 'expected page ' + n);
+        requests.delete(n);
+        respond({ ok: true, json: async () => ({ first: n, pages: [String(n)] }) });
+        await flush();
+        assert.equal(pages[n - 1].body, String(n));
+    }
+    loader.mount();
+    assert.deepEqual([...requests.keys()], [1, 2, 3, 4]);
+    let result;
+    loader.whenLoaded(8, 9).then(value => { result = value; });
+    for (const n of [11, 12]) {
+        visible = n;
+        if (n === 11) document.dispatchEvent(new Event('pdf2html-page-change'));
+        else container.dispatchEvent(new Event('scroll'));
+    }
+    assert.deepEqual([...requests.keys()], [1, 2, 3, 4, 11]);
+    const readsAfterJump = reads;
+    await finish(11);
+    assert.deepEqual([...requests.keys()], [1, 2, 3, 4, 12]);
+    await finish(12);
+    await finish(1);
+    assert.deepEqual([...requests.keys()], [2, 3, 4, 8]);
+    assert.equal(result, undefined);
+    await finish(8);
+    assert.deepEqual(result, { missing: [] });
+    for (let i = 0; i < pages.length && requests.size; i++) await finish(requests.keys().next().value);
+    assert.equal(attrs['data-reader-text'], 'complete');
+    assert.equal(reads, readsAfterJump, 'inserting text should not force layout between responses');
+    assert(pages.every(p => !p.pending));
+}
+
+async function main() {
+    const src = fs.readFileSync(path.resolve(__dirname, '../../assets/overlay-readertext.js'));
+    const { createReaderText } = await import('data:text/javascript;base64,' + src.toString('base64'));
+    for (const warm of [false, true]) await check(createReaderText, warm);
+    console.log('PASS: two jumps during text loading, request limit and waiter priority');
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

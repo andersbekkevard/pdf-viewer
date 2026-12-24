@@ -9,11 +9,10 @@
 //
 // Letter-spacing rather than a transform: segments are inline, so a line
 // stays one find run. Widths come from a canvas, so fitting never forces
-// layout, and offscreen pages are fitted while the browser is idle. A page
-// whose text arrives late (overlay-readertext.js) is fitted when it lands.
+// layout. Fit the lines that can actually be seen. The text of every other
+// page remains in the document for whole-document find, selection and copy.
 export function createTextFit(core) {
     var document = core.document;
-    var window = core.window;
     var documentModel = core.documentModel;
 
     var context = null;
@@ -27,7 +26,7 @@ export function createTextFit(core) {
         for (var i = 0; i < nodes.length; i++) {
             var node = nodes[i];
             var text = node.textContent;
-            var count = Array.from(text).length;
+            var count = /[\uD800-\uDBFF]/.test(text) ? Array.from(text).length : text.length;
             var width = parseFloat(node.getAttribute('data-w'));
             if (!count || !(width > 0)) continue;
             var line = node.classList.contains('t') ? node : node.closest('.t');
@@ -52,29 +51,14 @@ export function createTextFit(core) {
         context.fontKerning = 'none';
         context.letterSpacing = '1px';
 
-        documentModel.visiblePages().forEach(fitPage);
-        var pages = documentModel.pages();
-        var next = 0;
-        var idle = window.requestIdleCallback || function (fn) {
-            return window.setTimeout(function () { fn({ timeRemaining: function () { return 8; } }); }, 16);
-        };
-        function work(deadline) {
-            while (next < pages.length && deadline.timeRemaining() > 2) fitPage(pages[next++]);
-            if (next < pages.length) idle(work);
-        }
-        idle(work);
-        // A jump can land on a page the idle pass has not reached.
-        document.addEventListener('pdf2html-page-change', function () {
-            documentModel.visiblePages().forEach(fitPage);
-        });
-        // Late text: a range is a few dozen pages, quick enough to fit at
-        // once, before the browser paints or anything reads its geometry.
-        document.addEventListener('pdf2html-text-ready', function (e) {
-            var numbers = (e.detail && e.detail.pages) || [];
-            for (var i = 0; i < numbers.length; i++) {
-                var pf = documentModel.page(numbers[i]);
-                if (pf) fitPage(pf);
-            }
+        function fitVisible() { documentModel.visiblePages().forEach(fitPage); }
+        fitVisible();
+        // A native find or scrollbar drag can move without an overlay jump.
+        // Scroll events run before paint even when no page number changes.
+        documentModel.container().addEventListener('scroll', fitVisible, { passive: true });
+        document.addEventListener('pdf2html-page-change', fitVisible);
+        document.addEventListener('pdf2html-text-ready', function (event) {
+            (event.detail.visible || documentModel.visiblePages()).forEach(fitPage);
         });
     }
 

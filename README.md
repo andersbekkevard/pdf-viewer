@@ -34,8 +34,7 @@ Two manual steps it can't script (it prints both on success):
 2. **Raycast script directory** — Raycast → Settings → Extensions →
    Script Commands → *Add script directory* → pick `raycast/`.
 
-(Optional, for the keyboard workflow: add the Vimium exclusion rule — see
-[Externalities](#externalities) §5.)
+For keyboard navigation, see [Vimium setup](docs/keybindings.md#vimium-setup).
 
 ## Why
 
@@ -63,9 +62,13 @@ palette, quick open, outline tracker, marks, pins, position restore, …).
 3. **The extension makes it frictionless.** The MV3 extension builds the
    reader in the tab at the PDF's own address (`application/pdf` responses,
    `file://` PDFs), so the address bar keeps the real URL
-   ([`docs/in-place.md`](docs/in-place.md), ADR 0016). A PDF behind a
-   sign-in is fetched by the extension inside the browser session and handed
-   to the daemon.
+   ([`docs/in-place.md`](docs/in-place.md), ADR 0016). On Chrome 151 and
+   later the extension hands the original inline PDF response to the local
+   daemon. This includes signed-in documents and single-use links.
+   On [large arXiv papers](docs/in-place.md#reading-a-large-arxiv-paper-during-transfer),
+   the viewer can display the requested page before the full transfer ends.
+   If a large figure still needs to download, a “Loading figures…” label
+   identifies the temporary view while the text is already selectable.
 4. **Overlay is the product.** `assets/overlay*.js` and `assets/overlay.css`
    are what the user actually experiences. Served live from the repo —
    edits reload on ⌘⇧R.
@@ -90,7 +93,7 @@ What works end-to-end today:
   `GET /` (home page: the library, searchable; `assets/home.*`) /
   `GET /view?path=|url=` (also `/read`) / `GET /view-raw?<url>` /
   `GET /view-file-raw?<file-url>` / `GET /r/<hash>/` (the reader shell) /
-  `GET /r/<hash>/p/<page>/<width>.jpg` (page images) /
+  `GET /r/<hash>/p/<page>/<width>.png` (lossless page images) /
   `GET /r/<hash>/text/<k>.json` / `GET /native?hash=` /
   `GET /entry/<hash>/state` (position, marks, zoom) /
   `GET /_assets/*` / `GET /healthz` / `GET /stats` /
@@ -100,10 +103,11 @@ What works end-to-end today:
   into `~/Library/LaunchAgents/` by `scripts/setup.sh` (see
   [Externalities](#externalities) §2). `KeepAlive=true`, respawns within a
   second if killed; brought up on login.
-- **Chrome MV3 extension** (`extension/`) — `declarativeNetRequest` rules
-  rewrite a PDF response's headers so Chrome builds a plain page instead of
-  its viewer; `page.js` puts the reader there and `bridge.html` carries its
-  requests to the daemon ([`docs/in-place.md`](docs/in-place.md)). An address
+- **Chrome MV3 extension** (`extension/`) — Chrome gives the document to
+  `mime.html`. The older path rewrites the response to plain text and retrieves
+  the PDF separately. In both cases `page.js` mounts the reader in the original
+  tab and `bridge.html` carries its requests to the daemon
+  ([`docs/in-place.md`](docs/in-place.md)). An address
   with the `_pdfvw=passthrough` marker is left to the browser's viewer. The
   toolbar action toggles the current PDF between the reader and the native
   viewer; disabled entries install higher-priority allow rules.
@@ -161,11 +165,12 @@ pdf_viewer/
 │   ├── catalog.py               # cache identity, discovery, and safe mutations
 │   ├── opens.py, visits.py      # open log and visit counts
 │   └── tests/
-├── extension/                   # Chrome MV3 redirect extension
+├── extension/                   # Chrome MV3 in-place reader
 │   ├── manifest.json
-│   ├── rules.json               # static redirects (*.pdf URLs, application/pdf responses) + passthrough allow
+│   ├── mime.html, bridge.js     # original PDF stream on Chrome 151+
+│   ├── rules*.json              # inline PDF response headers and passthrough allow
 │   └── background.js            # per-entry dynamic rules, daemon signals, sign-in fetches, toolbar toggle
-├── bench/                       # reader scorecard, performance and history-replay benchmarks
+├── bench/                       # reader scorecard, perf/ux paired timings, history replay
 ├── launchd/                     # LaunchAgent plist
 ├── docs/
 │   ├── adr/                     # immutable architectural decisions
@@ -200,9 +205,12 @@ macOS notification). The wrapper file keeps the name
 
 Generated into `LaunchAgents/` by `scripts/setup.sh`, which templates
 `launchd/com.anders.pdf_viewer.plist` (the repo copy hardcodes absolute
-paths) with the live `$HOME` and repo dir before loading it. Re-running
-setup only reloads the job if the templated content changed, so a
-healthy daemon is left untouched. User-level agent, no sudo.
+paths) with the live `$HOME` and repo dir before loading it. The reader runs
+as a `Standard` user job. The browser waits for its PDF requests and page
+rendering, which can take several seconds under background scheduling.
+Setup reloads changed configurations and migrates running background jobs
+even when the installed plist links directly to the updated template.
+Subsequent runs leave a matching service running. No sudo is needed.
 `RunAtLoad=true`, `KeepAlive=true`, `ThrottleInterval=5`.
 Install/uninstall commands live as comments at the top of the plist.
 
@@ -226,8 +234,8 @@ copy of a downloaded PDF, the library's names, and the reading state in
 
 In Chrome’s extensions page, enable **Allow access to file URLs** separately
 for **Vimium** and **Anders PDF Viewer**. Local PDFs stay at their `file://`
-address. Follow [Vimium setup](docs/keybindings.md#vimium-setup) to configure
-the overlay’s pass-through keys.
+address. Anders Vimium recognizes the mounted reader automatically. For
+stock Vimium, follow [Vimium setup](docs/keybindings.md#vimium-setup).
 
 ### Network
 
@@ -245,20 +253,21 @@ Port `7435`, bound to `127.0.0.1`.
 | `→` / `←` · `↓` / `↑` | Next / prev page · scroll (sidebar closed) |
 | `c` / `C` | Next / prev chapter                        |
 | `⌘+` / `⌘−` / `⌘0` | Zoom in / out / fit-width        |
-| `⌘⇧.`    | Toggle page counter                          |
+| Trackpad pinch | Zoom the page under the pointer at the same scale as the keyboard |
+| `⌘⇧.`    | Pin the page counter or let it fade after page changes |
 | `:`      | Open command palette                         |
 | `⌘O`     | Quick open: sections or pages of this document |
 | `⌘P`     | Quick open: documents (`⌘P` `Enter` = previous document) |
 | `⌘K`     | Quick open: sections, documents and commands |
 | `⌘,`     | Settings                                     |
-| `?`      | Cheatsheet (needs the Vimium exclusion rules) |
+| `?`      | Cheatsheet |
 | `Esc`    | Close the topmost overlay, then the sidebar, then clear selection |
 
 Palette: `:42`, `:p 42`, `:chapter <name>`, `:next` / `:prev`,
 `:mark <a-z>`, `:jump <a-z>`, `:clear <a-z>`, `:open <doc>` / `:o`,
 `:rename <name>`, `:path` / `:link`, `:print`, `:disable`, `:delete confirm`,
 `:pin`, `:scrolloff 25` / `:so 25`, `:case`, `:zoom N | auto`,
-`:yank <ref|page|chapter|document>` / `:y`, `:finger` / `:f`,
+`:yank <ref|quote|page|chapter|document>` / `:y`, `:finger` / `:f`,
 `:counter` / `:num`, `:set`, `:help` / `:h`.
 
 Full key + palette registry (including the Vimium-reserved keys we

@@ -164,7 +164,7 @@ export function createCommandSurface(core) {
           } },
         { name: 'page', aliases: ['p'], usage: 'page N', help: 'Go to page N',
           desc: 'goto page N', requiresArg: true,
-          handler: function (a) { if (a) navigation.gotoPage(parseInt(a, 10), true); } },
+          handler: function (a) { if (a) navigation.gotoPage(parseInt(a, 10), false); } },
         { name: 'chapter', aliases: [], usage: 'chapter <name>', help: 'Jump to a chapter by name (Tab to pick)',
           desc: 'goto chapter by name',
           argCompleter: function (tail) {
@@ -238,11 +238,12 @@ export function createCommandSurface(core) {
         { name: 'finger', aliases: ['f'], usage: 'finger', help: 'Hint visible URL / DOI / ISBN / ID tokens',
           desc: 'hint visible URL/DOI/ISBN/ID tokens',
           handler: function () { finger.openFingerMode(); } },
-        { name: 'counter', aliases: ['num'], usage: 'counter [brief]', help: 'Toggle the page counter; brief shows it on page change',
-          desc: function () { return (prefs.get('pageCounterVisible') ? 'hide' : 'show') + ' page counter'; },
+        { name: 'counter', aliases: ['num'], usage: 'counter [brief]', help: 'Pin the page counter or toggle it on page changes with brief',
+          desc: function () { return (prefs.get('pageCounterVisible') ? 'unpin' : 'pin') + ' page counter'; },
           handler: function (a) {
               if ((a || '').toLowerCase().trim() === 'brief') {
-                  var brief = prefs.toggle('pageCounterBrief');
+                  var brief = prefs.get('pageCounterVisible') || !prefs.get('pageCounterBrief');
+                  prefs.set('pageCounterBrief', brief);
                   if (brief) prefs.set('pageCounterVisible', false);
                   notify('Page counter on page change: ' + (brief ? 'on' : 'off'));
               } else prefs.toggle('pageCounterVisible');
@@ -396,14 +397,18 @@ export function createCommandSurface(core) {
             window.setTimeout(function () {
                 if (!overlay.isConnected || !document.hasFocus()) return;
                 if (document.activeElement === input || overlay.contains(document.activeElement)) return;
-                removeOverlay(overlay);
+                closePalette(overlay);
             }, 0);
         });
     }
 
+    function closePalette(node) {
+        core.documentModel.hintPage(null);
+        return removeOverlay(node);
+    }
     function openPalette(keptSelection) {
         var ex = document.getElementById('pdf2html-palette');
-        if (ex) { removeOverlay(ex); return; }
+        if (ex) { closePalette(ex); return; }
         var selection = keptSelection || saveSelection();
 
         var wrap = document.createElement('div');
@@ -417,13 +422,14 @@ export function createCommandSurface(core) {
         lineRow.id = 'pdf2html-palette-line';
         lineRow.innerHTML =
             '<span id="pdf2html-palette-prompt">:</span>' +
-            '<input type="text" id="pdf2html-palette-input" autocomplete="off" ' +
+            '<input type="text" id="pdf2html-palette-input" autocomplete="off" data-vimium-pass-escape ' +
                 'spellcheck="false" autocapitalize="off" ' +
-                'placeholder="command · Tab to complete · Enter to run">' +
+                'placeholder="Command">' +
             '<span class="pdf2html-palette-hint">' +
                 '<span class="pdf2html-kbd sm">Tab</span>/' +
                 '<span class="pdf2html-kbd sm">^J</span>/' +
-                '<span class="pdf2html-kbd sm">^K</span> cycle · ' +
+                '<span class="pdf2html-kbd sm">^K</span> cycle ' +
+                '<span class="pdf2html-kbd sm">Enter</span> run ' +
                 '<span class="pdf2html-kbd sm">Esc</span> close' +
             '</span>';
         wrap.appendChild(lineRow);
@@ -491,7 +497,17 @@ export function createCommandSurface(core) {
             state.idx = state.matches.length - 1;
         }
 
+        // Match synchronously so Enter and Tab always see the latest edit.
+        // Only build and measure the list that can reach the next paint.
+        var paint = null;
         function renderMatches() {
+            if (paint !== null) return;
+            paint = window.requestAnimationFrame(function () {
+                paint = null;
+                if (wrap.isConnected) drawMatches();
+            });
+        }
+        function drawMatches() {
             completeRow.innerHTML = '';
             if (state.matches.length === 0) {
                 completeRow.style.display = 'none';
@@ -526,7 +542,7 @@ export function createCommandSurface(core) {
                 // Mousedown (not click) so we fire before the input loses focus.
                 row.addEventListener('mousedown', function (ev) {
                     ev.preventDefault();
-                    acceptMatchOrRun(m);
+                    if (state.matches[i] === m) acceptMatchOrRun(m);
                 });
                 completeRow.appendChild(row);
             });
@@ -562,7 +578,8 @@ export function createCommandSurface(core) {
             var command = input.value;
             removeOverlay(wrap);
             restoreSelection(selection);
-            runCommand(command);
+            try { runCommand(command); }
+            finally { core.documentModel.hintPage(null); }
         }
 
         function cycleMatch(delta) {
@@ -584,10 +601,31 @@ export function createCommandSurface(core) {
 
         input.focus();
         closeWhenFocusLeaves(input, wrap);
-        input.addEventListener('input', function () { computeMatches(); renderMatches(); });
+        // Do not start a render per digit of a burst. A real pause warms
+        // the destination. Enter always commits immediately.
+        var hintTimer;
+        input.addEventListener('input', function () {
+            computeMatches();
+            renderMatches();
+            var number = /^(?:(?:page|p)\s+)?(\d+)$/i.exec(input.value.trim());
+            window.clearTimeout(hintTimer);
+            if (!number) { core.documentModel.hintPage(null); return; }
+            var value = input.value;
+            var page = Number(number[1]);
+            // There is no longer page number with this prefix.
+            if (page * 10 > core.documentModel.totalPages()) {
+                core.documentModel.hintPage(core.documentModel.page(page));
+                return;
+            }
+            hintTimer = window.setTimeout(function () {
+                if (input.isConnected && input.value === value) {
+                    core.documentModel.hintPage(core.documentModel.page(page));
+                }
+            }, 12);
+        });
         input.addEventListener('keydown', function (ev) {
             if (ev.key === 'Escape') {
-                ev.stopPropagation(); ev.preventDefault(); removeOverlay(wrap);
+                ev.stopPropagation(); ev.preventDefault(); closePalette(wrap);
             } else if (ev.key === 'Enter') {
                 ev.preventDefault();
                 // If a match is highlighted (auto-selected bottom row, or
@@ -631,15 +669,16 @@ export function createCommandSurface(core) {
             }
         });
 
-        computeMatches();
-        renderMatches();
+        completeRow.style.display = 'none';
     }
 
     function runCommand(raw) {
         var trimmed = raw.trim();
         if (!trimmed) return;
         // Bare number: `:42` = goto page 42
-        if (/^\d+$/.test(trimmed)) { navigation.gotoPage(parseInt(trimmed, 10), true); return; }
+        // A numbered jump has one destination. Animating through nearby
+        // pages also lets a late scroll tick move the following jump.
+        if (/^\d+$/.test(trimmed)) { navigation.gotoPage(parseInt(trimmed, 10), false); return; }
         var firstSpace = trimmed.indexOf(' ');
         var head = firstSpace === -1 ? trimmed : trimmed.slice(0, firstSpace);
         var tail = firstSpace === -1 ? '' : trimmed.slice(firstSpace + 1).trim();
@@ -648,6 +687,12 @@ export function createCommandSurface(core) {
     }
 
     function registerPaletteHandler() {
+        // Only the two local mark operations cross the extension boundary.
+        document.addEventListener('pdf2html-vimium-mark', function (e) {
+            if (typeof e.detail !== 'string' || !/^(mark|jump) [a-z]$/.test(e.detail)) return;
+            e.preventDefault();
+            runCommand(e.detail);
+        });
         document.addEventListener('keydown', function (e) {
             if (e.key !== ':') return;
             if (isInputTarget(e.target)) return;
@@ -711,16 +756,56 @@ export function createCommandSurface(core) {
             }
         },
         find: findInDocument,
+        hintFind: function (text) {
+            var hit = text.length >= 3 && core.search.lookup(text).next().value;
+            if (hit && hit.page) core.documentModel.hintPage(hit.page, hit.y, hit.lead);
+            else core.documentModel.hintPage(null);
+        },
     });
 
-    // The `/` search marks hits on the visible pages. When the text is not on
-    // screen, the browser's own find (which sees every page: offscreen text
-    // stays in layout) jumps to the next occurrence from here, and the bar
-    // then marks the hits around it.
-    function findInDocument(text) {
+    // Prefer visible hits, then the next matching line with wraparound.
+    // Keep native find for rotated text and browser-specific matching.
+    async function findInDocument(text) {
         var search = core.search;
         if (!search || !text) return;
-        if (search.find(text) > 0) return;
+        var query = search.lookup(text);
+        var hit = query.next().value;
+        var waiting, missing = false;
+        while (hit && hit.pending) {
+            if (!waiting) {
+                search.find(text);
+                waiting = search.waiting(text);
+            }
+            if (!waiting(hit.checked)) return;
+            var loaded = await core.readerText.whenLoaded(hit.pending, hit.pending + 1);
+            if (!waiting(hit.checked)) return;
+            if (loaded.missing.length) missing = true;
+            hit = query.next().value;
+        }
+        if (hit && hit.page) {
+            var extent = core.documentModel.pageExtent(hit.page);
+            var container = core.documentModel.container();
+            var top = extent.top - container.scrollTop +
+                hit.y * extent.height / parseFloat(hit.page.style.height);
+            if (top < 0 || top > container.clientHeight - 24) {
+                navigation.remember();
+                core.documentModel.scrollToPagePoint(hit.page, hit.y, hit.lead);
+            }
+            search.find(text);
+            if (missing) notify('Some earlier pages could not be searched', { error: true });
+            return;
+        }
+        // A transformed line needs the browser's own layout. Give its
+        // native search the complete text layer before allowing wraparound.
+        if (hit && hit.native && document.documentElement.dataset.readerText === 'loading') {
+            if (!waiting) {
+                search.find(text);
+                waiting = search.waiting(text);
+            }
+            var complete = await core.readerText.whenLoaded(1, core.documentModel.totalPages() + 1);
+            if (!waiting(core.documentModel.totalPages())) return;
+            if (complete.missing.length) missing = true;
+        }
         search.close();
         var sel = window.getSelection();
         var visible = core.documentModel.visiblePages();
@@ -730,12 +815,13 @@ export function createCommandSurface(core) {
             if (sel && start) sel.collapse(start.node, start.offset);
         } catch (_) {}
         var found = false;
-        try { found = window.find(text, false, false, true, false, false, false); } catch (_) {}
+        try { found = window.find(text, prefs.get('searchCaseSensitive'), false, true, false, false, false); } catch (_) {}
         var range = found && sel && sel.rangeCount ? sel.getRangeAt(0) : null;
         var root = core.documentModel.container();
         if (!range || !root) {
             if (sel) sel.removeAllRanges();
-            notify('No \u201c' + text + '\u201d in this document', { error: true });
+            notify(missing ? 'Some pages could not be searched' :
+                'No \u201c' + text + '\u201d in this document', { error: true });
             return;
         }
         // The browser's find selects the match but leaves the page scroller
@@ -757,7 +843,7 @@ export function createCommandSurface(core) {
             if (!mode) return;
             e.preventDefault(); e.stopPropagation();
             var palette = document.getElementById('pdf2html-palette');
-            if (palette) removeOverlay(palette);
+            if (palette) closePalette(palette);
             quickOpen.toggle(mode);
         }, true);
     }
@@ -780,7 +866,7 @@ export function createCommandSurface(core) {
     function closeFinderOrPalette() {
         if (quickOpen.close()) return true;
         var palette = document.getElementById('pdf2html-palette');
-        if (palette) return removeOverlay(palette);
+        if (palette) return closePalette(palette);
         return false;
     }
     function closeHelp() {

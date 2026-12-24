@@ -18,6 +18,7 @@
  *               commit, previous document, no-outline pages, prefixes, find
  *   interaction arrows, paging/history/zoom keys, dark, counter, quote, state
  *   smoke       boot, raster readiness (reader), find, assets, console
+ *   quality     lossless, device-resolution images through zoom, pan and display changes
  *   paint       (reader) after jumps, history and pins, on-screen pages paint their raster
  *
  * The document should have an outline and internal links. This is a
@@ -145,7 +146,7 @@ async function main() {
     if (reset) {
       // Leave the old viewer and drain its pagehide keepalive writes before
       // deleting state, or it can repopulate the daemon after the reset.
-      await page.goto(BASE + '/healthz', { waitUntil: 'networkidle' });
+      await page.goto(BASE + '/', { waitUntil: 'networkidle' });
       // Position, marks and zoom also live in the daemon (daemon/state.py);
       // a daemon without those routes answers 404/405, which is fine.
       const entry = /^\/(?:r\/)?([a-f0-9]{6,32})\//.exec(new globalThis.URL(URL).pathname);
@@ -194,15 +195,39 @@ async function main() {
     const gate = new Promise(r => {release=r;});
     let ranges = 0;
     await page.route('**/r/*/text/**', async route => {ranges++; await gate; await route.continue();});
+    const earlyQuery = n => 'Line 37 of page ' + n + ':';
+    async function searchPendingPage(n) {
+      await page.keyboard.press('Meta+k');
+      await page.locator('#pdf2html-finder-input').fill(earlyQuery(n));
+      await page.locator('.pdf2html-finder-row.active[data-kind="find"]').waitFor();
+      await page.keyboard.press('Enter');
+    }
     try {
       await page.goto(URL, {waitUntil:'load'});
       await page.waitForSelector('.pf[data-pdf2html-raster-state="ready"]', {timeout:30000});
       await probe(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
       record('[reader] first raster paints before all text', await probe(() => document.documentElement.dataset.readerText==='loading' && document.querySelectorAll('[data-reader-pending]').length>0));
+      await searchPendingPage(98);
+      record('a find on a pending page remains open', await probe(() =>
+        !!document.getElementById('pdf2html-search-input') && !document.getElementById('pdf2html-toast')?.textContent));
+      await page.keyboard.press('Escape');
+      await searchPendingPage(159);
     } finally {release();}
     await page.waitForFunction(() => document.documentElement.dataset.readerText==='complete', null, {timeout:60000});
     record('[reader] progressive ranges complete the text layer', ranges>0 && await probe(() => !document.querySelector('[data-reader-pending]') && document.querySelector('#pf9f .t')!==null));
     await page.unroute('**/r/*/text/**');
+    await page.evaluate(installProbe);
+    await settle();
+    record('only the current find jumps when pending text arrives', await probe(query => {
+      const range = [...(CSS.highlights.get('pdf2html-search-hit') || [])][0];
+      return range?.toString() === query && range.startContainer.parentElement.closest('.pf').id === 'pf9f'
+        && range.getBoundingClientRect().top >= 0 && range.getBoundingClientRect().bottom <= innerHeight;
+    }, earlyQuery(159)));
+    await page.keyboard.press('Escape');
+    await blurToDocument();
+    await page.keyboard.press('Meta+z');
+    await settle();
+    record('one undo returns past the cancelled pending find', await probe(() => window.__probe.mostVisible() === 1));
   }
 
   if (run('smoke')) {
@@ -267,6 +292,9 @@ async function main() {
       await probe(() => document.dispatchEvent(new CustomEvent('pdf2html-toggle-dark')));
       record('Anders Dark Mode toggle event disables dark pages', !await probe(() => document.body.classList.contains('pdf2html-dark-pages')));
       await palette('counter brief');
+      record(':counter brief can disable default page feedback', await probe(() => localStorage.getItem('pdf2html-pageno-brief')==='0'));
+      await palette('counter');
+      await palette('counter brief');
       record(':counter brief hides the persistent counter', await probe(() => localStorage.getItem('pdf2html-pageno-brief')==='1' && document.body.classList.contains('pageno-hidden')));
       await palette('5');
       record('brief counter flashes on page change', await probe(() => document.body.classList.contains('pageno-flash')));
@@ -286,7 +314,7 @@ async function main() {
       const hash = /^\/(?:r\/)?([a-f0-9]+)\//.exec(new globalThis.URL(URL).pathname)[1];
       const state = await (await context.request.get(BASE+'/entry/'+hash+'/state')).json();
       record('daemon stores position, zoom and marks', state.position?.value.page===12 && state.zoom?.value==='1.5' && state.marks?.value.b.page===5);
-      await page.goto(BASE+'/healthz', {waitUntil:'networkidle'});
+      await page.goto(BASE+'/', {waitUntil:'networkidle'});
       await page.evaluate(() => localStorage.clear());
       await load();
       record('daemon restores position without localStorage', near(await pageTop(12),PAGE_LEAD));
@@ -755,6 +783,31 @@ async function main() {
     record('Find opens the / search with that text', found.bar === 'zymurgical' && /\/ [1-9]/.test(found.count), JSON.stringify(found));
     await press('Escape');
 
+    if (process.env.PDFV_SYNTHETIC === '1' && total > 20) {
+      await page.waitForFunction(() => !document.querySelector('.pf[data-reader-pending]'));
+      const saved = await scrollTop();
+      const destination = Math.floor(total * .83);
+      const query = 'Line 37 of page ' + destination + ':';
+      await quick('Meta+k', query);
+      record('typing a distant find leaves the reading position alone', Math.abs(await scrollTop() - saved) < .5);
+      await press('Enter');
+      const hit = await page.evaluate(() => {
+        const marks = CSS.highlights.get('pdf2html-search-hit');
+        const range = marks && [...marks][0];
+        if (!range) return null;
+        const r = range.getBoundingClientRect();
+        return { text: range.toString(), visible: r.top >= 0 && r.bottom <= innerHeight && r.width > 0,
+          page: parseInt(range.startContainer.parentElement.closest('.pf').dataset.pageNo, 16) };
+      });
+      record('distant find highlights the requested words in view on the correct page',
+        hit && hit.text === query && hit.visible && hit.page === destination, JSON.stringify(hit));
+      await press('Escape');
+      await blurToDocument();
+      await press('Meta+z');
+      await settle();
+      record('one undo returns from the distant find to the exact position', Math.abs(await scrollTop() - saved) < .5);
+    }
+
     // Marks are listed first in ⌘O.
     await palette('mark q');
     s = await quick('Meta+o');
@@ -957,6 +1010,201 @@ async function main() {
     await helper.close();
     record('[reader] after every jump, on-screen pages show a decoded raster covering the page within 2 s',
       failures.length === 0, failures.length ? failures.slice(0, 3).join(' | ') : `${steps} steps, slowest ${worst} ms`);
+  }
+  if (run('quality') && process.env.PDFV_SYNTHETIC === '1') {
+    const cdp = await context.newCDPSession(page);
+    const fullSize = () => {
+      const img = document.querySelector('#pf1 img.bi');
+      return img?.complete && img.currentSrc.endsWith('.png') &&
+        img.naturalWidth >= Math.round(img.closest(".pf").getBoundingClientRect().width * devicePixelRatio);
+    };
+    async function checkPaintedPixels(label, selector) {
+      // Playwright's screenshot helper resets the emulated pixel ratio.
+      const { data: screenshot } = await cdp.send('Page.captureScreenshot', { format: 'png' });
+      const result = await probe(async ({ screenshot, selector }) => {
+        const shot = new Image();
+        shot.src = 'data:image/png;base64,' + screenshot;
+        await shot.decode();
+        const actual = document.createElement('canvas');
+        actual.width = shot.naturalWidth;
+        actual.height = shot.naturalHeight;
+        const painted = actual.getContext('2d');
+        painted.drawImage(shot, 0, 0);
+        const screen = painted.getImageData(0, 0, actual.width, actual.height).data;
+        const expected = document.createElement('canvas');
+        // Chromium's paint origin can round by a device pixel. Require one
+        // shared integral offset across all tiles: no filtering or seam drift.
+        const offsets = [-1, 0, 1].flatMap(y => [-1, 0, 1].map(x => (y * actual.width + x) * 4));
+        const differences = new Array(offsets.length).fill(0);
+        let checked = 0, ink = 0;
+        for (const image of document.querySelectorAll(selector)) {
+          const box = image.getBoundingClientRect();
+          const x = Math.round(box.left * devicePixelRatio), y = Math.round(box.top * devicePixelRatio);
+          const left = Math.max(96, x + 8), top = Math.max(96, y + 8);
+          const right = Math.min(actual.width - 96, x + image.naturalWidth - 8);
+          const bottom = Math.min(actual.height - 96, y + image.naturalHeight - 8);
+          if (right <= left || bottom <= top) continue;
+          const width = right - left, height = bottom - top;
+          expected.width = width;
+          expected.height = height;
+          const reference = expected.getContext('2d');
+          reference.drawImage(image, x - left, y - top);
+          const pixels = reference.getImageData(0, 0, width, height).data;
+          for (let row = 0; row < height; row++) {
+            for (let col = 0; col < width; col++) {
+              const src = (row * width + col) * 4;
+              const dst = ((top + row) * actual.width + left + col) * 4;
+              checked++;
+              if (pixels[src] < 192 || pixels[src + 1] < 192 || pixels[src + 2] < 192) ink++;
+              for (let i = 0; i < offsets.length; i++) {
+                const target = dst + offsets[i];
+                if (Math.abs(pixels[src] - screen[target]) > 1 ||
+                    Math.abs(pixels[src + 1] - screen[target + 1]) > 1 ||
+                    Math.abs(pixels[src + 2] - screen[target + 2]) > 1) differences[i]++;
+              }
+            }
+          }
+        }
+        return { checked, ink, mismatched: Math.min(...differences) };
+      }, { screenshot, selector });
+      record(label, result.ink > 100 && result.mismatched === 0, JSON.stringify(result));
+    }
+    await cdp.send('Emulation.setDeviceMetricsOverride', { ...VIEWPORT, deviceScaleFactor: 2, mobile: false });
+    try {
+      await load({ reset: true });
+      await page.waitForFunction(fullSize);
+      record('[quality] first page paints in lossless PNG at Retina resolution', true);
+      record('[quality] native find, selection and custom highlights tint only the raster', await probe(() => {
+        const line = document.querySelector('#pf1 .t');
+        const child = document.createElement('span');
+        line.appendChild(child);
+        try {
+          return [line, child].every(node => [
+            '::selection', '::search-text', '::highlight(pdf2html-search-hit)',
+            '::highlight(pdf2html-search-active)', '::highlight(pdf2html-finger-url)',
+            '::highlight(pdf2html-finger-doi)', '::highlight(pdf2html-finger-isbn)',
+            '::highlight(pdf2html-finger-id)',
+          ].every(selector => {
+            const style = getComputedStyle(node, selector);
+            return style.color === 'rgba(0, 0, 0, 0)' && style.backgroundColor !== 'rgba(0, 0, 0, 0)';
+          }));
+        } finally {
+          child.remove();
+        }
+      }));
+      await checkPaintedPixels('[quality] auto-fit paints the PDFium pixels one-to-one', '#pf1 img.bi');
+
+      await palette('zoom 1.37');
+      await page.waitForFunction(fullSize);
+      await checkPaintedPixels('[quality] fractional zoom paints the PDFium pixels one-to-one', '#pf1 img.bi');
+
+      const images = /\/p\/\d+\/\d+\.png$/;
+      let unblock, requested = false;
+      const gate = new Promise(resolve => { unblock = resolve; });
+      const delay = async (route) => {
+        if (route.request().url().includes('/p/1/')) requested = true;
+        await gate;
+        await route.continue().catch(() => {});
+      };
+      const previous = await page.locator('#pf1 img.bi').evaluate(img => img.currentSrc);
+      await page.route(images, delay);
+      try {
+        await palette('zoom 2');
+        record('[quality] slow zoom keeps the previous page visible at its exact size', requested && await page.evaluate(src => {
+          const root = document.getElementById('page-container');
+          const img = document.querySelector('#pf1 img.bi');
+          return root.style.getPropertyValue('--pdf2html-zoom') === '1.37' &&
+            img.currentSrc === src && img.complete && Math.abs(img.getBoundingClientRect().width * devicePixelRatio - img.naturalWidth) < 1;
+        }, previous));
+        await checkPaintedPixels('[quality] the waiting frame is still pixel-exact', '#pf1 img.bi');
+      } finally {
+        unblock();
+        await page.unroute(images, delay);
+      }
+      await page.waitForFunction(() => document.getElementById('page-container').style.getPropertyValue('--pdf2html-zoom') === '2');
+      await page.waitForFunction(fullSize);
+      record('[quality] zoom requests and shows a new device-resolution PNG',
+        previous !== await page.locator('#pf1 img.bi').evaluate(img => img.currentSrc));
+      await checkPaintedPixels('[quality] the replacement frame is pixel-exact', '#pf1 img.bi');
+
+      await palette('zoom 8.13');
+      const tilesCoverViewport = () => {
+        const pf = document.getElementById('pf1');
+        const root = document.getElementById('page-container');
+        const tiles = [...pf.querySelectorAll('.pdf2html-raster-tile')];
+        if (pf.dataset.pdf2htmlRasterState !== 'ready' || !tiles.length) return false;
+        const frame = pf.getBoundingClientRect();
+        const box = root.getBoundingClientRect();
+        const left = Math.max(box.left, frame.left), right = Math.min(box.left + root.clientWidth, frame.right);
+        const top = Math.max(box.top, frame.top), bottom = Math.min(box.top + root.clientHeight, frame.bottom);
+        if (right <= left || bottom <= top) return false;
+        const rects = [];
+        for (const img of tiles) {
+          const rect = img.getBoundingClientRect();
+          if (!img.complete || !img.currentSrc.includes('/tile/') ||
+              Math.abs(img.naturalWidth - rect.width * devicePixelRatio) > 1 ||
+              Math.abs(img.naturalHeight - rect.height * devicePixelRatio) > 1) return false;
+          rects.push(rect);
+        }
+        for (let y = top + 1; y < bottom; y += 32) {
+          for (let x = left + 1; x < right; x += 32) {
+            if (!rects.some(r => x >= r.left - 0.05 && x <= r.right + 0.05 && y >= r.top - 0.05 && y <= r.bottom + 0.05)) return false;
+          }
+        }
+        return true;
+      };
+      await page.waitForFunction(tilesCoverViewport);
+      record('[quality] zoom above the full-image limit paints lossless device-resolution tiles', true);
+      await checkPaintedPixels('[quality] tiles paint the PDFium pixels one-to-one', '#pf1 .pdf2html-raster-tile');
+      const tileSources = () => page.locator('#pf1 .pdf2html-raster-tile').evaluateAll(images => images.map(img => img.currentSrc));
+      const before = await tileSources();
+      await probe(() => document.getElementById('page-container').scrollBy(1100, 1100));
+      await page.waitForFunction(tilesCoverViewport);
+      const after = await tileSources();
+      record('[quality] panning covers the new viewport and releases old tiles',
+        after.some(src => !before.includes(src)) && before.some(src => !after.includes(src)));
+      await cdp.send('Emulation.setDeviceMetricsOverride',
+        { ...VIEWPORT, width: VIEWPORT.width - 32, deviceScaleFactor: 1.5, mobile: false });
+      await page.waitForFunction(() => devicePixelRatio === 1.5);
+      await page.waitForFunction(tilesCoverViewport);
+      record('[quality] a change of display pixel ratio refreshes the tiles', true);
+      await probe(() => document.getElementById('page-container').scrollTo(0, 0));
+      await page.waitForFunction(tilesCoverViewport);
+      await checkPaintedPixels('[quality] tiles at a fractional display ratio retain their pixels', '#pf1 .pdf2html-raster-tile');
+
+      // Moving a window to a narrower screen while Cmd+0 is decoding
+      // must commit auto-fit, including the preference used on reopen.
+      let resumeFit;
+      const waitingFit = new Promise(resolve => { resumeFit = resolve; });
+      const holdFit = async route => {
+        await waitingFit;
+        await route.continue().catch(() => {});
+      };
+      await page.route(images, holdFit);
+      try {
+        await Promise.all([
+          page.waitForRequest(/\/p\/1\/\d+\.png$/),
+          page.keyboard.press('Meta+0'),
+        ]);
+        await cdp.send('Emulation.setDeviceMetricsOverride',
+          { ...VIEWPORT, width: 736, deviceScaleFactor: 1, mobile: false });
+        await page.waitForFunction(() => innerWidth === 736 && devicePixelRatio === 1);
+        await probe(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
+      } finally {
+        resumeFit();
+        await page.unroute(images, holdFit);
+      }
+      await page.waitForFunction(fullSize);
+      record('[quality] a resize during Cmd+0 keeps auto-fit for the next visit', await probe(() => {
+        const page = document.getElementById('pf1').getBoundingClientRect();
+        const root = document.getElementById('page-container');
+        return Math.abs(page.width - root.clientWidth * 0.85) <= 1 &&
+          Object.keys(localStorage).some(k => k.startsWith('pdf2html-zoom:') && localStorage[k] === 'auto');
+      }));
+    } finally {
+      await cdp.send('Emulation.clearDeviceMetricsOverride');
+      await cdp.detach();
+    }
   }
   if (run('hierarchy') && reader) {
     // Generated shell only: replace its outline before the model reads it.

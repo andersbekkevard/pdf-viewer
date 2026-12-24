@@ -5,7 +5,10 @@ calling work done. Tests live in `daemon/tests/` and `scripts/tests/`; they use 
 
 ```bash
 uv run --directory daemon python -m unittest discover -s tests
+uv run --no-project python -B scripts/tests/test_setup.py
 node scripts/tests/test_reader_rasters.cjs
+node scripts/tests/test_reader_state.cjs
+node scripts/tests/test_reader_text.cjs
 ```
 
 ## Verification surfaces
@@ -16,6 +19,42 @@ real Vimium settings, and Raycast, require those actual surfaces; a standalone b
 cannot establish their integration. Daemon/cache behavior can also use curl and logs.
 Use existing browser tools for ad hoc verification; add a durable test dependency only when
 the task calls for it.
+
+## End-to-end reader timings
+
+On macOS, check the service that actually renders the page with
+`launchctl print gui/$UID/com.anders.pdf_viewer`. A service still showing
+`spawn type = background` needs a fresh bootstrap through `scripts/setup.sh`.
+Restarting the process with `kickstart` retains its previous configuration.
+Compare the same document, page, display scale and cache state in isolated
+profiles. When investigating delays in production, repeat the test with a
+disposable LaunchAgent that uses the installed process type. A daemon started
+directly in the terminal can have very different scheduling. For cloud files
+also check whether the file provider first had to download the source.
+
+Use the [paired Mac benchmark](../bench/perf/ux/README.md) for document opens,
+searchable text, Vimium scrolling, jumps, search, zoom and switching.
+Run the immediate-input variant separately. The driver uses the normal
+extensions and keyboard paths. It rejects mismatched pages and scales and
+records the request history of each web open.
+
+For complete reading tasks run the same driver with `--tasks`, then
+`check_records.py` and `score_tasks.py --enforce`. Keep both percentile
+scores, the time summed across tasks and all per-task regressions. The
+separate control scripts check the final reading position, search races,
+instant selection, the keyboard layout on each zoom press, frame pixels,
+the opening surface, counter fade, pinch after reopening at high zoom,
+coalesced trackpad input and fixed control positions while zooming.
+`check-reverse.cjs` also switches between the two inputs while the reader
+is waiting for a previous zoom's image tiles.
+Inspect `p95FrameMs` and `maxFrameMs` for each pinch. The frames include the
+wait for sharp pixels. `sharpAfterMs` measures the interval from the last
+scale change to the first frame with the verified replacement. A stationary
+button can coincide with a stalled frame. The one-second limit catches
+severe stalls only. Retain shorter
+pauses in the results, including those during browser content scans.
+Use the [benchmark commands](../bench/perf/ux/README.md#reproduce) against
+two disposable profiles and caches.
 
 ## Session checklist
 
@@ -72,11 +111,22 @@ a disposable document/cache. They require enough pages, text, outline and intern
 links for the requested groups; absent outline/link cases are explicitly reported.
 
 The groups are geometry, navigation, sidebar, commands, search, quickopen, smoke,
-interaction, paint, pins and selection. Quickopen also generates an outline-less
+interaction, paint, quality, pins and selection. Quality compares screenshot
+pixels against the decoded PDFium images at fit and fractional zoom, after
+switching to tiles, and after changing display density. It also checks
+panning, tile release, a delayed replacement during zoom and inherited
+highlight colours on lines and nested spans. Run the [fractional display
+check](../bench/perf/ux/README.md) on a Mac as well. Half-pixel offsets
+can produce exact pixels on Linux while shifting rows of glyphs on
+macOS. The resize test holds a
+`⌘0` redraw across a change of display width and density, then checks
+both the page width and saved setting. Quickopen also generates an outline-less
 second document (`PDFV_OTHER_URL`) for `⌘P` and the page-list fallback; it checks
 that a preview and `Esc` (or a blur, or a click outside) restore the exact
 position, that `Enter` adds one history entry, prefixes, fuzzy ranking, Find,
-marks, the sidebar case and `:print`. Interaction covers arrows, Space/Shift-Space,
+marks, the sidebar case and `:print`. Interaction holds back text requests to
+check that an early search waits for the match and Escape cancels a pending
+jump. It also covers arrows, Space/Shift-Space,
 PageUp/PageDown/Home/End, Cmd-Z/Cmd-Shift-Z, Cmd/Ctrl plus/minus/0 (page width changes
 while sidebar width stays fixed), dark pages, the brief counter, quote copying,
 accessible expiring toasts, and position/zoom/marks restored from daemon state after
@@ -90,15 +140,15 @@ the real-extension check below and cannot prove the owner's real Chrome, Raycast
 ## Vimium check
 
 `scripts/verify-vimium.sh` runs the viewer under the
-real Vimium extension. It copies the Vimium installed in the Chrome Default profile into a
-temp dir (read-only; nothing is committed) and loads it with a patched copy of `extension/`
-into headless Chromium for Testing, against a scratch reader daemon on the first free port in
-7470–7479 with a temp cache and state db. It generates a 14-page PDF with an outline, an
-internal link, an external link and URL/DOI text (reportlab through `uv`), opens it in the
-reader through `/read?path=`. Vimium gets the
-exclusion rule from `docs/keybindings.md` ("Vimium setup") through
-`chrome.storage.sync.exclusionRules`; the run confirms it is active, and that `?` reaches
-Vimium on an origin the rule does not match.
+real Vimium extension. It copies `PDFV_VIMIUM_DIR`, defaulting to `~/repos/vimium` and then
+the Chrome Default profile's Web Store installation. Headless Chromium runs both
+extensions in a scratch profile with a temporary daemon, cache and state database.
+With Anders Vimium, a generated document opens through the daemon, at
+its file address and on a local web server. There are no PDF rules. A
+conflicting site rule passes `g` to an ordinary page with `#page=1`, while
+`gg` still jumps to the top of the reader. The checks also cover shared
+marks in both directions and the fork's focus probe. Stock Vimium uses the
+two [manual rules](keybindings.md#vimium-setup).
 
 Keys are trusted CDP key events, so they pass through Vimium's handlers as typed keys do.
 The checks cover `j k d u` steps at fit zoom and at zoom 2, `gg` / `G`, link hints for PDF
@@ -106,11 +156,7 @@ links, outline entries and overlay buttons (including both jumps), visual and ca
 with `y` (the headless clipboard is separate from the macOS pasteboard), the overlay keys
 and Esc chain, sidebar scroll scoping and page console errors. A string check, with no
 browser, shows that a rule containing `<c-f>` would pass plain `f` to the page, which is
-why the documented rule leaves `<c-f>` out. A full run takes about 40 s and opens no window (`PDFV_HEADED=1` shows it).
-
-One known limitation is a NOTE line and does not affect the exit status. Vimium's `ma` /
-`'a` marks store the window's scroll position, which is always 0 because the viewer scrolls
-`#page-container`; `:mark` / `:jump` is the supported path.
+why the documented rule leaves `<c-f>` out. The default run is headless.
 
 Exit status 0 means no regression: every check passed. A FAIL line is a regression. The
 script does not prove the owner's real Chrome and Vimium settings, held-key scrolling speed,
@@ -144,8 +190,61 @@ Use the smallest proof that exercises the changed behavior:
   cache and web origin (open PDF; sign-in-gated PDF on a new and on a known
   host, with the time from navigation start to the first raster; gated
   reopen; a slow transfer through the holding page; HTML instead of a PDF; an
-  HTML page on the gated host; expired session; `file://`; disabled entries;
-  daemon down and back). `PDFV_VERIFY_PORT=<port>` moves the scratch daemon
+  HTML page on the gated host; expired session; query-preserving quote links;
+  local high-zoom tiles, Command-S and exact download bytes; disabled entries;
+  daemon down and back). The default command runs both the compatibility
+  rules and the installed handler. On supporting Chrome versions it checks
+  single-use links, changed responses and exact original bytes. It also
+  tests cache-only hits and responses requiring validation, checking that
+  a 304 and a later replacement each contact the host once.
+  `scripts/verify-extension.sh --landing` runs just the held-open arXiv
+  fixtures on a scratch origin. It checks the version, date, range bounds,
+  reuse of a received image, a distant block, anonymous requests, visible
+  text and sharp pixels before transfer ends, selection and links after
+  completion, and exact bytes on disk. It also checks a wrong byte under
+  valid headers, a mixed-size document and an intentionally delayed figure.
+  A first-page fixture withholds everything after the first 32 KiB until
+  a sharp, selectable page is visible. It checks that the two ranges skip
+  the unused gap between the page dictionary and the cross-reference table.
+  During that delay the test verifies text pixels, selection and scrolling,
+  then checks the figure, text and scroll position after delivery.
+  Smaller test files exercise the 180 ms decision on both sides of the
+  first MiB. A direct jump must use the original response to reach an
+  image placed after 4 MiB of padding, without refetching that prefix.
+  A separate first-page check holds the original open during a large
+  cover image render. It permits only the final MiB in range requests
+  and verifies the 4 MiB prefix was read from the original.
+  Five more covers initially hold back all but the first 1.5 MiB. They
+  check a split read, refusal of its last section, changed bytes under
+  valid headers, cancellation when the original catches up, and a second
+  missing object. A changed byte requires a reload. The other four must
+  preserve selection. All five must store the complete original.
+  Another file has bookmarks in the middle of 9 MiB of padding.
+  Only the tail may be requested before the cover appears. Quick open
+  stays focused with a typed query while the original finishes, then
+  Enter must follow the newly available section and update the sidebar.
+  The daemon tests separately withhold a page resource to verify that
+  deferring bookmarks cannot turn a missing page object into a success.
+  Two checks finish a download during rendering. With storage blocked,
+  the pending render must appear in under a second. With the render
+  blocked, the complete original must open independently.
+  A delayed supplementary request must be cancelled when the original
+  reaches the same bytes. A large cover has to show its full illustration
+  before the end of the transfer without disturbing a selection or scroll.
+  Refusing the figure must still open the full file. Changing a byte in a
+  section after the illustration appears must cause a clean reload. The
+  daemon tests also check exact image equality, missing reads, duplicate
+  chunks and the image size boundary with a short PDF prefix.
+  Use `node scripts/tests/test_arxiv.cjs` for the range and revision checks.
+  For live measurements use the [first visit benchmark](../bench/perf/ux/README.md#first-visits-to-arxiv).
+  For repeatable comparisons use [local replay](../bench/perf/ux/README.md#replaying-the-same-papers-offline)
+  with one shared bandwidth limit for the download and every range.
+  Set
+  `PDFV_VERIFY_BIG_MB=24` to include a 24 MB authenticated transfer.
+  Local checks leave immediately after a page jump and verify the daemon's
+  saved position independently of the browser. A link to a different
+  page must override that position and survive reload. The local viewer
+  must leave ordinary HTML intact. `PDFV_VERIFY_PORT=<port>` moves the scratch daemon
   (the origin goes to that port + 1000) when another checkout runs it too;
   `PDFV_VERIFY_RTT_MS` and `PDFV_VERIFY_MBPS` shape the origin's network
   (default 60 ms, 100 Mbit/s). Then verify in Chrome with the unpacked
@@ -157,18 +256,22 @@ Use the smallest proof that exercises the changed behavior:
   `python3 bench/reader/compare.py <json>` against a scratch daemon on a spare
   port. A change may not lower find
   recall, copy similarity or highlight IoU, or add a failure class.
+- **Page image quality**: `node scripts/tests/test_reader_rasters.cjs` checks
+  scheduling and rejection of an undersized response. Run
+  `scripts/verify-overlay.sh --only quality,paint` to check Retina first paint,
+  zoom, high-zoom tiles, panning, pixel-ratio changes and page jumps in Chromium.
+  It compares screenshot pixels at fractional zoom with the lossless PDFium
+  image. The daemon tests compare tile pixels with the equivalent full image.
 - **Memory/performance work**: define the measurement first, run it before and
   after on the same document, and report the numbers.
 - **Docs-only work**: verify links, command accuracy, and `git diff --check`.
 
-### Scorecard isolation caveat
+### Scorecard isolation
 
-The current `bench/reader/run.py` hardcodes both `CACHE` (the owner's cache)
-and `SCRATCH` (`/tmp/pdfv-bench`). A custom `--base` does not change those
-paths: cache-skip/cleanup counts are unreliable for a scratch daemon, and
-concurrent scorecard runs can delete each other's work files. Serialize runs
-and use separate scratch directories when investigating failures. Do not
-interpret a `bench-error` from a missing work file as a viewer regression.
+Give `bench/reader/run.py` the scratch daemon's `PDF_VIEWER_CACHE_DIR` and
+a private `PDFV_BENCH_SCRATCH` directory. The `--base` flag only selects the
+server. Without these environment variables, the scorecard checks the
+owner's cache and shares `/tmp/pdfv-bench` with other runs.
 
 Known scorecard finding (2026-11-10): on documents `8567362c2276` and
 `8abe6308619d`, the unmodified driver can report loaded/decoded rasters with

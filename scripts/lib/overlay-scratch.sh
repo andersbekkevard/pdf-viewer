@@ -1,9 +1,23 @@
 #!/usr/bin/env bash
 # Sourced by regression/smoke wrappers. All writes and processes are scratch-owned.
+stop_overlay_scratch() {
+    if [[ -n "$OVERLAY_PID" ]]; then
+        # The launcher can exit before its PDFium children. Stop only our group.
+        kill -TERM -- "-$OVERLAY_PID" 2>/dev/null || kill "$OVERLAY_PID" 2>/dev/null || true
+        for _ in {1..20}; do
+            kill -0 -- "-$OVERLAY_PID" 2>/dev/null || break
+            sleep .05
+        done
+        kill -KILL -- "-$OVERLAY_PID" 2>/dev/null || true
+        wait "$OVERLAY_PID" 2>/dev/null || true
+    fi
+    rm -rf "$OVERLAY_TMP"
+}
+
 start_overlay_scratch() {
     OVERLAY_TMP=$(mktemp -d "${TMPDIR:-/tmp}/pdfv-overlay.XXXXXX")
     OVERLAY_PID=''
-    trap '[[ -z "$OVERLAY_PID" ]] || { kill "$OVERLAY_PID" 2>/dev/null || true; wait "$OVERLAY_PID" 2>/dev/null || true; }; rm -rf "$OVERLAY_TMP"' EXIT
+    trap stop_overlay_scratch EXIT
     local port
     port=$(python3 - "${PDFV_PORT:-0}" <<'PY'
 import socket,sys
@@ -13,7 +27,9 @@ PY
     export PDFV_BASE="http://127.0.0.1:$port"
     export PDF_VIEWER_CACHE_DIR="$OVERLAY_TMP/cache" PDFV_STATE_DB="$OVERLAY_TMP/state.db"
     mkdir -p "$PDF_VIEWER_CACHE_DIR"
-    uv run --directory "$REPO_DIR/daemon" uvicorn main:app --host 127.0.0.1 --port "$port" >"$OVERLAY_TMP/daemon.log" 2>&1 &
+    # macOS lacks the setsid command. Keep $! as the process group ID across exec.
+    python3 -c 'import os, sys; os.setpgid(0, 0); os.execvp(sys.argv[1], sys.argv[1:])' \
+        uv run --directory "$REPO_DIR/daemon" uvicorn main:app --host 127.0.0.1 --port "$port" >"$OVERLAY_TMP/daemon.log" 2>&1 &
     OVERLAY_PID=$!
     local ready=0
     for _ in {1..150}; do

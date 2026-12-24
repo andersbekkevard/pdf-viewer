@@ -213,6 +213,9 @@ def inherit_local(previous: str, current: str, pages: int) -> None:
                             mark["page"] = max(1, min(pages, mark["page"]))
                     if key == "position":
                         clamp(value)
+                        # Fractions describe the old revision's layout.
+                        if isinstance(value, dict):
+                            value.pop("anchor", None)
                     elif key in ("marks", "pins"):
                         for mark in (value.values() if isinstance(value, dict) else value):
                             clamp(mark)

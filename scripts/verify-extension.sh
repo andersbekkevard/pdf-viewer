@@ -11,4 +11,7 @@ HARNESS="$REPO_DIR/scripts/verify-extension.cjs"
 source "$(cd "$(dirname "$0")" && pwd)/lib/playwright.sh"
 resolve_playwright || exit 2
 
+if [[ $# == 0 ]]; then
+    env NODE_PATH="$PW_NODE_PATH" node "$HARNESS" --legacy
+fi
 exec env NODE_PATH="$PW_NODE_PATH" node "$HARNESS" "$@"

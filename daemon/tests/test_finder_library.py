@@ -161,6 +161,14 @@ class FinderEntriesTest(unittest.TestCase):
         rows = self.catalog.finder_entries({A: (12, (self.now - 30) * 1000)}, current=C)
         self.assertEqual([row["hash"] for row in rows if row["previous"]], [A])
 
+    def test_two_documents_in_one_second_use_the_later_position(self):
+        # A ranks above B by use count. The last read is B by just 1 ms.
+        base = self.now * 1000
+        positions = {A: (12, base + 500), B: (31, base + 501)}
+        rows = self.catalog.finder_entries(positions, current=C)
+        self.assertEqual([row["hash"] for row in rows if row["previous"]], [B])
+        self.assertEqual(next(r for r in rows if r["hash"] == B)["last_read"], self.now + .501)
+
     def test_route_serves_the_finder_view(self):
         original = main.catalog
         main.catalog = self.catalog

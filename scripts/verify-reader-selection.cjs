@@ -42,7 +42,9 @@ module.exports = async function(page, base, record) {
     await page.mouse.click(b.x+8,b.y+b.height/2,{clickCount:2});
     record('reader double-click selects a word', (await page.evaluate(()=>getSelection().toString())).trim()==='C1R4');
     await page.mouse.click(b.x+8,b.y+b.height/2,{clickCount:3});
-    record('reader triple-click selects a line', (await page.evaluate(()=>getSelection().toString())).includes('C1R4 ordinary text'));
+    const intended = await page.locator('#pf1 .t').filter({hasText:'C1R4'}).textContent();
+    record('reader triple-click selects exactly one line',
+      (await page.evaluate(()=>getSelection().toString())).trim() === intended.trim());
     const spanning = await page.evaluate(()=>{
       const a=[...document.querySelectorAll('#pf1 .t')].at(-1);
       const b=document.querySelector('#pf2 .t');
@@ -54,7 +56,7 @@ module.exports = async function(page, base, record) {
     record('reader page-spanning selection has each boundary line once and a line break',
       spanning.text.split(spanning.a).length===2 && spanning.text.split(spanning.b).length===2 &&
       spanning.text.includes('\n'), JSON.stringify(spanning.text));
-    await page.keyboard.press('Meta+c');
+    await page.keyboard.press('ControlOrMeta+c');
     const copied=await page.evaluate(()=>navigator.clipboard.readText());
     record('reader page-spanning native copy equals the selected text',copied===spanning.text);
     const hyphen=await page.evaluate(()=>{
@@ -65,7 +67,7 @@ module.exports = async function(page, base, record) {
       return getSelection().toString();
     });
     record('reader preserves PDFium line-end hyphen on selection/copy', /hyphen-\n+ated unchanged/.test(hyphen),JSON.stringify(hyphen));
-    await page.keyboard.press('Meta+c');
+    await page.keyboard.press('ControlOrMeta+c');
     record('reader native copy preserves the line-end hyphen',
       (await page.evaluate(()=>navigator.clipboard.readText()))===hyphen);
     const rtl=await page.evaluate(()=>{
@@ -76,7 +78,7 @@ module.exports = async function(page, base, record) {
     });
     record('reader RTL selection preserves extracted line order',rtl.rtl===2 &&
       rtl.text.replace(/\s+/g,' ').trim()===rtl.lines.replace(/\s+/g,' ').trim());
-    await page.keyboard.press('Meta+c');
+    await page.keyboard.press('ControlOrMeta+c');
     record('reader native RTL copy preserves selected text',
       (await page.evaluate(()=>navigator.clipboard.readText()))===rtl.text);
     await page.evaluate(()=>{getSelection().removeAllRanges();window.find('C1R2');});

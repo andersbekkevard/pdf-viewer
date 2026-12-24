@@ -15,6 +15,7 @@ find highlights land on the rastered glyphs without any embedded font.
 """
 from __future__ import annotations
 
+import concurrent.futures
 import ctypes
 import functools
 import io
@@ -22,12 +23,16 @@ import math
 import re
 import os
 import statistics
+import struct
 import unicodedata
+from typing import NamedTuple
 
 import cython
+from zlib_ng import zlib_ng as zlib
 if cython.compiled:
     from cython.cimports.libc.stdint import uintptr_t
     from cython.cimports.pdfium_text_bindings import ScanAPI, ScanRect, build_source_sha, scan_api
+    from cython.cimports.pdfium_text_bindings import TitleAPI, TitleMatrix, title_api
 
 import pypdfium2 as pdfium
 import pypdfium2.raw as raw
@@ -87,6 +92,22 @@ def _doc_key(path: str) -> tuple[str, int, int]:
 
 def open_document(path: str) -> pdfium.PdfDocument:
     return _open(*_doc_key(path))
+
+
+def warm_standard_fonts():
+    """Initialize PDFium's process-local system font lookup on macOS.
+
+    Even a page with embedded fonts can use a standard font for the
+    publisher's margin stamp. Load a stock face on an empty document
+    during worker startup. Never open a library document for warmup.
+    """
+    try:
+        with pdfium.PdfDocument.new() as pdf:
+            font = raw.FPDFText_LoadStandardFont(pdf, b"Times-Roman")
+            if font:
+                raw.FPDFFont_Close(font)
+    except Exception:
+        pass  # Optional. A failed warmup must not break the process pool.
 
 
 @functools.lru_cache(maxsize=6)
@@ -152,6 +173,7 @@ _SMALL_WORDS = {"a", "an", "and", "as", "at", "but", "by", "for", "from", "in", 
                 "or", "the", "to", "via", "vs", "with"}
 
 
+@cython.locals(i=cython.int, count=cython.int, code=cython.uint, scale=cython.double)
 def _sized_lines(page: pdfium.PdfPage) -> list[tuple[float, float, str]]:
     """Upright text lines of a page as (font size, top in page px, text).
     The size is the font size times the text matrix's scale, so a title set
@@ -160,8 +182,24 @@ def _sized_lines(page: pdfium.PdfPage) -> list[tuple[float, float, str]]:
     textpage = page.get_textpage()
     try:
         handle = textpage.raw
-        matrix = raw.FS_MATRIX()
-        left, right, bottom, top = (ctypes.c_double() for _ in range(4))
+        if cython.compiled:
+            # Use the same PDFium calls without crossing ctypes four times
+            # per character on the critical path to the first page.
+            api = cython.declare(TitleAPI, title_api(
+                ctypes.cast(raw.FPDFText_GetUnicode, ctypes.c_void_p).value,
+                ctypes.cast(raw.FPDFText_GetMatrix, ctypes.c_void_p).value,
+                ctypes.cast(raw.FPDFText_GetFontSize, ctypes.c_void_p).value,
+                ctypes.cast(raw.FPDFText_GetCharBox, ctypes.c_void_p).value))
+            address = cython.declare(uintptr_t, ctypes.cast(handle, ctypes.c_void_p).value)
+            ptr = cython.declare(cython.p_void, cython.cast(cython.p_void, address))
+            transform = cython.declare(TitleMatrix)
+            x0 = cython.declare(cython.double)
+            x1 = cython.declare(cython.double)
+            y0 = cython.declare(cython.double)
+            y1 = cython.declare(cython.double)
+        else:
+            matrix = raw.FS_MATRIX()
+            left, right, bottom, top = (ctypes.c_double() for _ in range(4))
         out: list[tuple[float, float, str]] = []
         chars: list[str] = []
         sizes: list[float] = []
@@ -173,8 +211,9 @@ def _sized_lines(page: pdfium.PdfPage) -> list[tuple[float, float, str]]:
                 out.append((statistics.median(sizes), min(tops) if tops else 0.0, text))
             chars.clear(), sizes.clear(), tops.clear()
 
-        for i in range(raw.FPDFText_CountChars(handle)):
-            code = raw.FPDFText_GetUnicode(handle, i)
+        count = raw.FPDFText_CountChars(handle)
+        for i in range(count):
+            code = api.unicode_at(ptr, i) if cython.compiled else raw.FPDFText_GetUnicode(handle, i)
             if code in (0x0A, 0x0D):
                 flush()
                 continue
@@ -187,6 +226,15 @@ def _sized_lines(page: pdfium.PdfPage) -> list[tuple[float, float, str]]:
             if ch.isspace():
                 continue
             scale = 1.0
+            if cython.compiled:
+                if api.matrix(ptr, i, cython.address(transform)):
+                    if abs(transform.b) > 1e-3 or abs(transform.c) > 1e-3:
+                        continue
+                    scale = math.sqrt(abs(cython.cast(cython.double, transform.a) * transform.d))
+                sizes.append(round(api.size(ptr, i) * scale, 1))
+                if api.box(ptr, i, cython.address(x0), cython.address(x1), cython.address(y0), cython.address(y1)):
+                    tops.append(height - y1)
+                continue
             if raw.FPDFText_GetMatrix(handle, i, matrix):
                 if abs(matrix.b) > 1e-3 or abs(matrix.c) > 1e-3:
                     continue  # rotated: arXiv's margin stamp, axis labels
@@ -211,7 +259,10 @@ def heading(path: str) -> str | None:
     """The title printed on the first page: the largest text in its top 60 %,
     clearly larger than the body, possibly over several lines. None when the
     page has no such heading (a homework sheet set in one size)."""
-    pdf = open_document(path)
+    return _heading(open_document(path))
+
+
+def _heading(pdf: pdfium.PdfDocument) -> str | None:
     if len(pdf) == 0:
         return None
     page = pdf[0]
@@ -361,7 +412,10 @@ def outline(path: str) -> list[dict]:
     x and y are page px from the top-left corner, or None when the
     destination names no position.
     """
-    pdf = open_document(path)
+    return _outline(open_document(path))
+
+
+def _outline(pdf: pdfium.PdfDocument) -> list[dict]:
     sizes: dict[int, tuple[float, float]] = {}
     out = []
     try:
@@ -649,7 +703,58 @@ def page_text(path: str, index: int) -> list[dict]:
         page.close()
 
 
+if cython.compiled:
+    @cython.cfunc
+    @cython.locals(api=ScanAPI, handle=cython.p_void, start=cython.int, count=cython.int,
+                   i=cython.int, code=cython.uint, n=cython.int, box=ScanRect, lines=list,
+                   ox=cython.double, oy=cython.double, gap=cython.double,
+                   first=cython.double, x=cython.double, end=cython.double,
+                   left=cython.double, right=cython.double, y=cython.double, bottom=cython.double,
+                   top=cython.double, base=cython.double, height=cython.double)
+    @cython.returns(cython.int)
+    def _scan_straight(api, handle, start, count, ox, oy, gap, lines):
+        """Fuse the character loop and _straight_ascii_line for ordinary
+        horizontal text. Any unsupported character, missing box, alignment
+        change or long run restarts that whole line through the general path.
+        No Python tuple or intermediate list per character on a hit.
+        """
+        text = cython.declare(cython.char[1024])
+        indices = cython.declare(cython.int[1024])
+        n = 0
+        i = start
+        first = x = end = top = base = height = 0.0
+        while i < count:
+            code = api.unicode_at(handle, i)
+            if code == 10 or code == 13:
+                break
+            if code < 32 or code > 126 or i - start >= 1024:
+                return start
+            text[i - start] = cython.cast(cython.char, code)
+            if code != 32:
+                if not api.loose_box(handle, i, cython.address(box)):
+                    return start
+                if not (box.left < box.right and box.bottom < box.top):
+                    return start
+                left, right = box.left + ox, box.right + ox
+                y, bottom = oy - box.top, oy - box.bottom
+                if n == 0:
+                    first, top, base = left, y, bottom
+                    height = max(0.5, base - top)
+                elif y != top or bottom != base or left < x or right < end or left - end > gap * height:
+                    return start
+                indices[n] = i
+                n += 1
+                x, end = left, right
+            i += 1
+        if n:
+            value = text[:i - start].decode("ascii")
+            lines.append({"x": first, "y": top, "h": height, "dir": 0, "i": indices[n // 2],
+                          "segs": [{"t": " ".join(value.split()), "w": end - first, "gap": 0.0, "sp": False}]})
+        return i + 1 if i < count else count
+
+
 @cython.locals(i=cython.int, count=cython.int, code=cython.uint, low=cython.uint,
+               next_line=cython.int, upright=cython.bint, gap=cython.double,
                a=cython.double, b=cython.double, c=cython.double,
                d=cython.double, e=cython.double, f=cython.double,
                left=cython.double, top=cython.double, right=cython.double, bottom=cython.double,
@@ -666,17 +771,31 @@ def _page_lines(page: pdfium.PdfPage, affine: tuple) -> list[dict]:
             # Bind the existing wheel's function pointers once per page.
             # PDFium and the grouping logic are the same as on the Python path.
             native_rect = cython.declare(ScanRect)
-            api = cython.declare(ScanAPI, scan_api(ctypes.cast(get_unicode, ctypes.c_void_p).value,
-                                                  ctypes.cast(get_box, ctypes.c_void_p).value))
+            api = cython.declare(ScanAPI, scan_api(
+                ctypes.cast(get_unicode, ctypes.c_void_p).value,
+                ctypes.cast(get_box, ctypes.c_void_p).value,
+                ctypes.cast(raw.FPDFText_GetFontInfo, ctypes.c_void_p).value,
+                ctypes.cast(raw.FPDFText_GetFontWeight, ctypes.c_void_p).value))
             address = cython.declare(uintptr_t, ctypes.cast(handle, ctypes.c_void_p).value)
             native_handle = cython.declare(cython.p_void, cython.cast(cython.p_void, address))
         else:
             rect = raw.FS_RECTF()
         lines: list[dict] = []
         chars: list[tuple] = []
+        next_line = 0
+        upright = a == 1 and b == 0 and c == 0 and d == -1
+        gap = SEGMENT_GAP_EM
         for i in range(count):
+            if cython.compiled and upright:
+                if i < next_line:
+                    continue
+                if i == next_line:
+                    next_line = _scan_straight(api, native_handle, i, count, e, f, gap, lines)
+                    if i < next_line:
+                        continue
             code = api.unicode_at(native_handle, i) if cython.compiled else get_unicode(handle, i)
             if code == 0x0A or code == 0x0D:
+                next_line = i + 1
                 if chars:
                     lines.extend(_build_line(chars))
                     chars = []
@@ -730,17 +849,29 @@ def _page_lines(page: pdfium.PdfPage, affine: tuple) -> list[dict]:
         if chars:
             lines.extend(_build_line(chars))
         # One font lookup per line.
-        name = ctypes.create_string_buffer(256)
-        flags = ctypes.c_int()
+        if cython.compiled:
+            # A guard byte also terminates a malformed, full buffer.
+            font = cython.declare(cython.char[257])
+            font[256] = 0
+            bits = cython.declare(cython.int)
+        else:
+            name = ctypes.create_string_buffer(256)
+            flags = ctypes.c_int()
         styles: dict[tuple, str] = {}
         for line in lines:
             index = line.pop("i", -1)
             if index < 0:
                 continue
-            flags.value = 0
-            name.value = b""
-            raw.FPDFText_GetFontInfo(handle, index, name, 256, flags)
-            key = (name.value, flags.value, raw.FPDFText_GetFontWeight(handle, index))
+            if cython.compiled:
+                font[0] = 0
+                bits = 0
+                api.font_info(native_handle, index, font, 256, cython.address(bits))
+                key = (cython.cast(bytes, font), bits, api.font_weight(native_handle, index))
+            else:
+                flags.value = 0
+                name.value = b""
+                raw.FPDFText_GetFontInfo(handle, index, name, 256, flags)
+                key = (name.value, flags.value, raw.FPDFText_GetFontWeight(handle, index))
             if key not in styles:
                 styles[key] = font_style(key[0].decode("utf-8", "replace"), key[1], key[2])
             if styles[key]:
@@ -1018,40 +1149,146 @@ def render_for_ocr(path: str, index: int, scale: float, rotation: int, out_path:
 # Rasters
 # ----------------------------------------------------------------------------
 
-# JPEG for page rasters: 4:4:4 (no chroma subsampling, so coloured text keeps
-# its edges) at quality 90. Against the lossless PNG of the same render, on
-# text, figure and slide pages, PSNR is 42-53 dB and under 0.1 % of pixels
-# differ by more than 16 levels, none by more than 45; encoding is 5x faster
-# (13 ms against 60-70 ms for a 2720 px page) and the file 20-30 % smaller.
+# Keep 4:4:4 JPEG available to older clients.
 JPEG_QUALITY = 90
 RASTER_FORMATS = ("png", "jpg")
+RASTER_TILE_SIZE = 1024
 
 
-def render_raster(path: str, index: int, width_px: int, fmt: str = "png") -> bytes:
-    """One page, annotations and forms drawn as Chrome's viewer draws them,
-    as PNG (lossless) or JPEG (`fmt="jpg"`, the overlay's page rasters)."""
+def _png_bitmap(width, height, format, rev_byteorder):
+    # Each full RGB scanline is followed by the next line's PNG filter
+    # byte. Let PDFium write the pixels in place without repacking rows.
+    stride = width * 3 + 1 if format == raw.FPDFBitmap_BGR else None
+    return pdfium.PdfBitmap.new_native(width, height, format, rev_byteorder, stride=stride)
+
+
+@functools.lru_cache(maxsize=1)
+def _compressors():
+    # Process-local. Only zlib reads the finished pixels on these threads.
+    return concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="png")
+
+
+def _deflate_block(data, last):
+    encoder = zlib.compressobj(1, zlib.DEFLATED, -15)
+    return encoder.compress(data) + encoder.flush(zlib.Z_FINISH if last else zlib.Z_SYNC_FLUSH)
+
+
+def _png_strips(data, stride, height):
+    """Encode three independent strips as one standard zlib stream.
+
+    A sync flush ends a non-final block on a byte boundary. The next
+    encoder starts with an empty dictionary, so no pixel copying or
+    dictionary sharing is needed. Only the first strip gets a zlib
+    header, and the checksum covers every scanline including filter 0.
+    """
+    a = stride * (height // 3)
+    b = stride * (2 * height // 3)
+    workers = _compressors()
+    jobs = []
+    try:
+        jobs.append(workers.submit(_deflate_block, data[a:b], False))
+        jobs.append(workers.submit(_deflate_block, data[b:], True))
+        encoder = zlib.compressobj(1)
+        first = encoder.compress(b"\x00") + encoder.compress(data[:a]) + encoder.flush(zlib.Z_SYNC_FLUSH)
+        check = struct.pack(">I", zlib.adler32(data, zlib.adler32(b"\x00")))
+        return first, jobs[0].result(), jobs[1].result(), check
+    finally:
+        # The PDFium bitmap owns this memory, even when an encoder fails.
+        concurrent.futures.wait(jobs)
+
+
+def _png(bitmap, box) -> bytes:
+    """Stream RGB scanlines in bounded batches, using PNG filter 0.
+
+    Document pages compress well without adaptive row filters. Reading
+    PDFium's RGB buffer directly also avoids a second full-size bitmap.
+    """
+    return _png_rows(bitmap.buffer, bitmap.width, bitmap.height, bitmap.stride, box)
+
+
+def _png_rows(buffer, width, height, stride, box=None) -> bytes:
+    # Avoid importing Pillow's image decoders on the first bitmap in every
+    # worker. PNG chunks carry the length and a CRC of the type and content.
+    def putchunk(stream, kind, chunk=b""):
+        stream.write(struct.pack(">I", len(chunk)))
+        stream.write(kind)
+        stream.write(chunk)
+        stream.write(struct.pack(">I", zlib.crc32(chunk, zlib.crc32(kind))))
+
+    left, top, right, bottom = box or (0, 0, width, height)
+    out = io.BytesIO()
+    out.write(b"\x89PNG\r\n\x1a\n")
+    putchunk(out, b"IHDR", struct.pack(">IIBBBBB", right - left, bottom - top, 8, 2, 0, 0, 0))
+    data = memoryview(buffer).cast("B")
+    if box is None and stride == width * 3 + 1:
+        # Padding is unspecified after rendering. Fill it explicitly. The
+        # last byte is outside the PNG, and row zero needs its own prefix.
+        data[stride - 1::stride] = bytes(height)
+        if len(data) >= 6_000_000 and height >= 3 and (os.cpu_count() or 1) >= 8:
+            for chunk in _png_strips(data[:-1].toreadonly(), stride, height):
+                putchunk(out, b"IDAT", chunk)
+        else:
+            encoder = zlib.compressobj(1)
+            putchunk(out, b"IDAT", encoder.compress(b"\x00") + encoder.compress(data[:-1]))
+            putchunk(out, b"IDAT", encoder.flush())
+    else:
+        encoder = zlib.compressobj(1)
+        for start in range(top, bottom, 64):
+            rows = (data[y * stride + left * 3:y * stride + right * 3]
+                    for y in range(start, min(start + 64, bottom)))
+            chunk = encoder.compress(b"\x00" + b"\x00".join(rows))
+            if chunk:
+                putchunk(out, b"IDAT", chunk)
+        putchunk(out, b"IDAT", encoder.flush())
+    putchunk(out, b"IEND")
+    return out.getvalue()
+
+
+def render_raster(path: str, index: int, width_px: int, fmt: str = "png",
+                  tile: tuple[int, int] | None = None) -> bytes:
+    """Render a full page or a lossless tile, at the same PDFium scale."""
     if fmt not in RASTER_FORMATS:
         raise ValueError(fmt)
-    pdf = open_document(path)
+    return _render(open_document(path), index, width_px, fmt, tile)
+
+
+def _render(pdf, index, width_px, fmt, tile):
     page = pdf[index]
     try:
-        page_width, _ = page.get_size()
+        page_width, page_height = page.get_size()
         scale = width_px / page_width
+        crop = (0, 0, 0, 0)
+        tile_box = None
+        if tile is not None:
+            x, y = (coord * RASTER_TILE_SIZE for coord in tile)
+            # PDFium helper rounds each crop up to a device pixel. Put each
+            # nonzero cut halfway inside that pixel to avoid floating point
+            # roundoff crossing the boundary between adjoining tiles.
+            full_height = math.ceil(page_height * scale)
+            end_x = min(width_px, x + RASTER_TILE_SIZE)
+            end_y = min(full_height, y + RASTER_TILE_SIZE)
+            # Leave a guard band for PDFium's antialiasing at the bitmap
+            # edges, then crop it away before encoding the displayed tile.
+            bleed = 32
+            start_x = max(0, x - bleed)
+            start_y = max(0, y - bleed)
+            cuts = (start_x, max(0, full_height - end_y - bleed),
+                    max(0, math.ceil(page_width * scale) - end_x - bleed), start_y)
+            tile_box = (x - start_x, y - start_y, end_x - start_x, end_y - start_y)
+            crop = tuple((cut - 0.5) / scale if cut else 0 for cut in cuts)
         try:
             pdf.init_forms()
         except Exception:
             pass
-        # RGBX can be handed directly to Pillow's JPEG encoder. The default
-        # BGR bitmap needs a complete color-order and packing copy first.
-        rgbx = fmt == "jpg"
-        bitmap = page.render(scale=scale, may_draw_forms=True, prefer_bgrx=rgbx, rev_byteorder=rgbx)
+        # The PNG encoder reads RGB rows, Pillow's JPEG encoder reads RGBX.
+        maker = _png_bitmap if fmt == "png" and tile_box is None else pdfium.PdfBitmap.new_native
+        bitmap = page.render(scale=scale, crop=crop, may_draw_forms=True, bitmap_maker=maker,
+                             prefer_bgrx=fmt == "jpg", rev_byteorder=True)
         try:
-            image = bitmap.to_pil()
+            if fmt == "png":
+                return _png(bitmap, tile_box)
             buffer = io.BytesIO()
-            if fmt == "jpg":
-                image.save(buffer, format="JPEG", quality=JPEG_QUALITY, subsampling=0)
-            else:
-                image.save(buffer, format="PNG", compress_level=1)
+            bitmap.to_pil().save(buffer, format="JPEG", quality=JPEG_QUALITY, subsampling=0)
             return buffer.getvalue()
         finally:
             bitmap.close()
@@ -1061,6 +1298,260 @@ def render_raster(path: str, index: int, width_px: int, fmt: str = "png") -> byt
 
 def render_png(path: str, index: int, width_px: int) -> bytes:
     return render_raster(path, index, width_px, "png")
+
+
+class LandingPage(NamedTuple):
+    sizes: list[tuple[float, float]]
+    outline: list[dict] | None  # None means the complete response will supply it.
+    title: str
+    heading: str | None
+    width: int
+    lines: list[dict]
+    image: bytes | tuple[int, ...]
+    figures_pending: bool
+
+
+class _Sections(io.RawIOBase):
+    """Seekable, disjoint intervals. A hole is never zero-filled.
+
+    PDFium can recover from a failed read by dropping a font or an image.
+    Reject any unexpected read. A caller that can show a separate text
+    preview may explicitly defer a large, independently delimited figure.
+    """
+
+    def __init__(self, sections: list[tuple[int, bytes]], size: int, *, preview=False):
+        self.sections = sorted(sections)
+        self.size, self.offset = size, 0
+        self.missing = None
+        self.directory = True
+        self.outline = False
+        self.preview = preview
+        self.figures_pending = False
+
+    def _image_payload(self, start, length):
+        # Never guess from an offset or file size. Only a read for the
+        # entire payload of a direct, simple image XObject can be deferred.
+        # Refuse indirect lengths, comments, strings and nested dictionaries.
+        for base, data in self.sections:
+            i = start - base
+            if 0 < i <= len(data):
+                if i + length <= len(data):
+                    return False
+                header = data[max(0, i - 2048):i]
+                break
+        else:
+            return False
+        match = re.search(rb"(?:^|\s)\d{1,10}\s+\d{1,5}\s+obj\s*<<([\w\s/.-]+)>>\s*stream\r?\n\Z", header)
+        if not match:
+            return False
+        fields = match[1]
+        if (re.findall(rb"/Type\s*/(\w+)", fields) != [b"XObject"]
+                or re.findall(rb"/Subtype\s*/(\w+)", fields) != [b"Image"]
+                or fields.count(b"/Length") != 1
+                or not re.search(rb"/Length\s+" + str(length).encode() + rb"\s*(?:/|\Z)", fields)):
+            return False
+        for base, data in self.sections:
+            i = start + length - base
+            if 0 <= i < len(data):
+                return bool(re.match(rb"\s*endstream\s+endobj\b", data[i:i + 64]))
+        return False
+
+    def tell(self):
+        return self.offset
+
+    def seek(self, offset, whence=0):
+        self.offset = (0, self.offset, self.size)[whence] + offset
+        return self.offset
+
+    def readinto(self, buffer):
+        if self.missing:
+            return 0
+        start = self.offset
+        stop = start + len(buffer)
+        if (self.preview and not self.directory and not self.outline and len(buffer) >= 4 * 1024 * 1024
+                and self._image_payload(start, len(buffer))):
+            # Signal an unavailable image to PDFium. Never synthesize any
+            # bytes and never promote this bitmap to a finished page.
+            self.figures_pending = True
+            return 0
+        for base, data in self.sections:
+            if base > self.offset:
+                break
+            if self.offset < base + len(data):
+                end = min(stop, base + len(data))
+                # The ctypes array from PDFium converts a slice byte by byte.
+                # A byte view copies each contiguous part of a read in bulk.
+                dest = memoryview(buffer).cast("B")
+                dest[self.offset - start:end - start] = memoryview(data)[self.offset - base:end - base]
+                self.offset = end
+                if end == stop:
+                    return len(buffer)
+        self.missing = {"need": self.offset, "directory": self.directory}
+        if self.outline:
+            self.missing["outline"] = True
+        return 0
+
+
+def _image_rows(page, width, height):
+    affine = _device_affine(page, width, height)
+    for image in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE]):
+        rect = image.get_bounds()
+        parent = image.container
+        while parent:
+            rect = parent.get_matrix().on_rect(*rect)
+            parent = parent.container
+        _, y, _, h = _box(affine, *rect)
+        yield math.floor(y), math.ceil(y + h), image
+
+
+def _image_bands(page, width):
+    """Find empty scanlines between rows of expensive, colour-managed images."""
+    w, h = page.get_size()
+    height = math.ceil(h * (width / w))
+    if width * height > 6_000_000 or math.ceil(w * (width / w)) != width:
+        return None
+    images = list(_image_rows(page, width, height))
+    if len(images) < 24 or sum(obj.get_metadata().colorspace == raw.FPDF_COLORSPACE_ICCBASED
+                              for _, _, obj in images) < 12:
+        return None
+    # Never cut an image, even a subpixel one. Keep a common row for
+    # neighbouring workers to compare. Bound the number of extra renders.
+    end = 0
+    cuts = []
+    for start, stop, _ in sorted(images, key=lambda item: item[0]):
+        if 0 < end < start < height:
+            cuts.append((end + start - 1) // 2)
+        end = max(end, stop)
+    if not cuts:
+        return None
+    if len(cuts) > 2:
+        cuts = [cuts[len(cuts) // 3], cuts[len(cuts) * 2 // 3]]
+    return (0, *cuts, height)
+
+
+def landing_band(sections, size, index, width, height, top, bottom):
+    """Render a band at the original full-page transform in a private document.
+
+    Cropping the PDFium viewport can move antialiased text by a pixel. Instead,
+    skip only images wholly outside this band. Never edit a cached document.
+    """
+    stream = _Sections(sections, size)
+    with pdfium.PdfDocument(stream) as pdf:
+        pdf.init_forms()
+        page = pdf[index]
+        try:
+            for start, stop, obj in _image_rows(page, width, height):
+                if stop <= top or start > bottom:
+                    if not raw.FPDFPageObj_SetIsActive(obj, False):
+                        return None
+            bitmap = page.render(scale=width / page.get_width(), rev_byteorder=True,
+                                 bitmap_maker=_png_bitmap, may_draw_forms=True)
+            try:
+                stride = width * 3 + 1
+                if (stream.missing or bitmap.height != height or bitmap.width != width
+                        or bitmap.stride != stride):
+                    return None
+                data = memoryview(bitmap.buffer).cast("B")
+                return bytes(data[top * stride:(bottom + 1) * stride])
+            finally:
+                bitmap.close()
+        finally:
+            page.close()
+
+
+def join_bands(bands, width, height):
+    """Join raw RGB rows, refusing any mismatch along a shared boundary."""
+    stride = width * 3 + 1
+    out = bytearray()
+    for data in bands:
+        if not data or (out and out[-stride:-1] != data[:stride - 1]):
+            return None
+        out.extend(memoryview(data)[stride if out else 0:])
+    if len(out) != height * stride:
+        return None
+    return _png_rows(out, width, height, stride)
+
+
+def finish_figure(path: str, sections, size: int, width: int) -> bytes | None:
+    """Draw the cover from an extended prefix and the original verified sections."""
+    import mmap
+
+    with open(path, "rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as prefix:
+        # Use a fresh document. This time *every* missing read disqualifies
+        # the image, including the one the reading preview could omit.
+        stream = _Sections([(0, prefix), *sections], size)
+        with pdfium.PdfDocument(stream) as pdf:
+            if stream.missing or not len(pdf):
+                return None
+            image = _render(pdf, 0, width, "png", None)
+        if not stream.missing and len(image) <= 4 * 1024 * 1024:
+            return image
+    return None
+
+
+def landing_page(sections: list[tuple[int, bytes]], size: int, index: int, width_for, parallel=False,
+                 defer_sizes=False, preview=False, defer_outline=False):
+    """Use a fresh document for each attempt. Never cache a partial read."""
+    args = sections, size, index, width_for, parallel, defer_sizes, preview
+    result = _landing_page(*args, with_outline=True)
+    if not (defer_outline and isinstance(result, dict) and result.get("outline")):
+        return result
+    # Destination lookup can touch every page of an otherwise readable
+    # paper. A failed read taints the document, so reopen it once with
+    # just the page dependencies. Never reuse an incomplete outline.
+    page = _landing_page(*args, with_outline=False)
+    if isinstance(page, dict):
+        page["outlineNeed"] = result["need"]
+    return page
+
+
+def _landing_page(sections, size, index, width_for, parallel, defer_sizes, preview, *, with_outline):
+    stream = _Sections(sections, size, preview=preview)
+    try:
+        with pdfium.PdfDocument(stream) as pdf:
+            if stream.missing or not 0 <= index < len(pdf) <= 1000:
+                return stream.missing
+            # A page tree may point into every megabyte of a large article.
+            # Only the first page (auto-fit) and the requested page affect
+            # this render. Other frames are empty until the full response.
+            if defer_sizes:
+                sizes = [pdf.get_page_size(0)] * len(pdf)
+                if index:
+                    sizes[index] = pdf.get_page_size(index)
+            else:
+                sizes = [pdf.get_page_size(i) for i in range(len(pdf))]
+            if stream.missing:
+                return stream.missing
+            stream.directory = False
+            width = width_for(sizes)
+            entries = None
+            if with_outline:
+                stream.outline = True
+                entries = _outline(pdf)
+                if stream.missing:
+                    return stream.missing
+                stream.outline = False
+            title = pdf.get_metadata_dict(skip_empty=True).get("Title", "").strip()
+            # Do not load the entire cover to name a jump to a later page.
+            # The normal shell refines the tab title after publication.
+            heading_text = _heading(pdf) if index == 0 else None
+            if stream.missing:
+                return stream.missing
+            page = pdf[index]
+            try:
+                lines = _page_lines(page, _device_affine(page, *page.get_size()))
+                bands = _image_bands(page, width) if parallel and not stream.missing and not stream.figures_pending else None
+            finally:
+                page.close()
+            if stream.missing or not lines:
+                return stream.missing
+            image = bands or _render(pdf, index, width, "png", None)
+        if not stream.missing:
+            return LandingPage(sizes, entries, title, heading_text, width, lines, image, stream.figures_pending)
+    except Exception:
+        if not stream.missing:
+            raise
+    return stream.missing
 
 
 # Only the hot text loop uses the optional compiled form of this module.
@@ -1074,6 +1565,7 @@ elif os.environ.get("PDF_VIEWER_PYTHON_TEXT") != "1":
 
     try:
         from _pdfv_pdfium_native import SOURCE_SHA, _page_lines as _native_page_lines
+        from _pdfv_pdfium_native import _sized_lines as _native_sized_lines
 
         definition = Path(__file__)
         bindings = definition.with_name("pdfium_text_bindings.pxd")
@@ -1083,4 +1575,5 @@ elif os.environ.get("PDF_VIEWER_PYTHON_TEXT") != "1":
     else:
         if SOURCE_SHA == stamp:
             _page_lines = _native_page_lines
+            _sized_lines = _native_sized_lines
             NATIVE_TEXT = True

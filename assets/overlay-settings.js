@@ -51,8 +51,8 @@ export function createSettings(core) {
         syncScrollOff();
 
         body.appendChild(group('Behavior', [
-            row('Page counter visible', 'Top pill; toggles with ⌘⇧. or :counter', prefSwitch('pageCounterVisible')),
-            row('Page counter on page change', ':counter brief · shows it for a moment while hidden', prefSwitch('pageCounterBrief')),
+            row('Always show page counter', 'Toggle with ⌘⇧. or :counter', prefSwitch('pageCounterVisible')),
+            row('Show counter on page changes', 'Fades after the last page change', prefSwitch('pageCounterBrief')),
             row('Scrolloff', 'Auto-scroll when cursor enters ±N% band (:so N)', scrollOffSlider.wrap),
             row('Pin cursor to center', ':cursorpin · locks scrolloff to 50%', prefSwitch('pinned', syncScrollOff)),
             row('Case-sensitive search', ':case · / matches exact casing', prefSwitch('searchCaseSensitive')),

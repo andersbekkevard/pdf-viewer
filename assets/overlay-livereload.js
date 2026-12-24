@@ -53,7 +53,9 @@ export function createLiveReload(core) {
     prefs.onChange('liveReload', start);
     window.addEventListener('pagehide', stop);
     window.addEventListener('pageshow', start);
-    if (!path && core.entryHash()) {
+    // At a PDF's own web address there is no local file to poll.
+    var web = daemon?.embedded && /^https?:/.test(daemon.location.href);
+    if (!web && !path && core.entryHash()) {
         core.fetch('/local-file/current?hash=' + core.entryHash(), { cache: 'no-store' })
             .then(function (r) { return r.ok ? r.json() : {}; })
             .then(function (info) { path = info.path; stamp = info.stamp; if (!stopped) start(); })

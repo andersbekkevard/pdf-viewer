@@ -12,6 +12,7 @@
 // between documents: they use this object.
 //
 //   embedded          true at a PDF's own address
+//   readerState       optional daemon snapshot for the initial position, zoom and marks
 //   fetch(url, init)  a daemon path → Response
 //   storage           getItem/setItem/removeItem (preferences, local state)
 //   query             the reader address's own query (`local`, `stamp`)
@@ -100,7 +101,7 @@ function lazyImages(transport) {
     };
 }
 
-// Called once by the extension's page script, before overlay.js is imported.
+// Called once by the extension's page script, before the overlay mounts.
 export function connect(transport) {
     Object.assign(daemon, transport, { embedded: true });
     if (!transport.setImage) daemon.setImage = lazyImages(daemon);

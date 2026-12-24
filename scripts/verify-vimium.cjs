@@ -11,10 +11,7 @@
  * keys do. Nothing touches ~/.cache/pdf_viewer, ports 7435–7437 or a real
  * browser profile.
  *
- * Vimium is configured as docs/keybindings.md "Vimium setup" says: one
- * exclusion rule for the daemon origin passing through
- * `? s / n N h l e q E c C 0 1 2 3 4 5 6 7 8 9` (no `<c-f>`), written to
- * chrome.storage.sync `exclusionRules` through Vimium's service worker.
+ * The fork runs without PDF rules. Stock Vimium uses docs/keybindings.md.
  * A rule that does contain `<c-f>` is checked as a string only: Vimium
  * would then pass plain `f` to the page.
  *
@@ -24,8 +21,8 @@
  *
  * Usage: scripts/verify-vimium.sh
  *   PDFV_CHROMIUM=<binary>  Chromium for Testing to use
- *   PDFV_VIMIUM_DIR=<dir>   unpacked Vimium to copy (default: newest version
- *                           in the Chrome Default profile)
+ *   PDFV_VIMIUM_DIR=<dir>   unpacked Vimium to copy (default: ~/repos/vimium,
+ *                           then the Chrome Default profile)
  *   PDFV_HEADED=1           show the browser window
  */
 'use strict';
@@ -38,9 +35,9 @@ const os = require('os');
 const path = require('path');
 
 const REPO = path.resolve(__dirname, '..');
-const VIMIUM_ID = 'dbepggeogbaibhgnhhndojpepiihcmeb';
+const WEB_STORE_ID = 'dbepggeogbaibhgnhhndojpepiihcmeb';
 // docs/keybindings.md, "Vimium setup", verbatim.
-const DOC_PASS_KEYS = '? s / n N h l e q E c C 0 1 2 3 4 5 6 7 8 9';
+const DOC_PASS_KEYS = ': ? s / n N h l e q E c C 0 1 2 3 4 5 6 7 8 9';
 const VIEWPORT = { width: 1280, height: 900 };
 const PAGE_LEAD = 8;
 const STEP = 60; // Vimium's default scrollStepSize
@@ -96,7 +93,9 @@ function findChromium() {
 
 function findVimium() {
   if (process.env.PDFV_VIMIUM_DIR) return process.env.PDFV_VIMIUM_DIR;
-  const base = path.join(os.homedir(), 'Library/Application Support/Google/Chrome/Default/Extensions', VIMIUM_ID);
+  const fork = path.join(os.homedir(), 'repos/vimium');
+  if (fs.existsSync(path.join(fork, 'manifest.json'))) return fork;
+  const base = path.join(os.homedir(), 'Library/Application Support/Google/Chrome/Default/Extensions', WEB_STORE_ID);
   if (!fs.existsSync(base)) throw new Error(`Vimium not installed in the Chrome Default profile (${base}); set PDFV_VIMIUM_DIR`);
   const versions = fs.readdirSync(base).filter((d) => fs.existsSync(path.join(base, d, 'manifest.json')))
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
@@ -107,8 +106,8 @@ function findVimium() {
 // Chromium refuses unpacked extensions with reserved `_` entries such as the
 // Web Store's _metadata; the copy leaves the profile's directory untouched.
 function copyVimium(src, dst) {
-  fs.cpSync(src, dst, { recursive: true, filter: (p) => !p.split(path.sep).includes('_metadata') });
-  return JSON.parse(fs.readFileSync(path.join(dst, 'manifest.json'), 'utf8')).version;
+  fs.cpSync(src, dst, { recursive: true, filter: (p) => !['_metadata', '.git'].includes(path.basename(p)) });
+  return JSON.parse(fs.readFileSync(path.join(dst, 'manifest.json'), 'utf8'));
 }
 
 function copyExtension(dir, port) {
@@ -442,13 +441,17 @@ async function runEngine(ctx, spec) {
       if (!/ERR_ABORTED|interrupted/i.test(error.message)) throw error;
     });
     if (spec.url) {
-      check('the reader keeps the original file address', page.url().split('#')[0] === spec.url, page.url());
+      check('the reader keeps the original address', page.url().split('#')[0] === spec.url, page.url());
     }
     await page.waitForSelector('#pdf2html-pageno-current', { state: 'attached', timeout: 30000 });
     await page.waitForFunction(() => document.getElementById('page-container')
       && document.getElementById('page-container').style.getPropertyValue('--pdf2html-zoom'),
     null, { timeout: 30000, polling: 100 });
     await page.evaluate(installProbe);
+    if (ctx.fork && spec.url) {
+      check('fork acknowledges reader support without a focus change', await probe(() =>
+        !document.dispatchEvent(new Event('pdf2html-vimium-probe', { cancelable: true }))));
+    }
     await page.bringToFront();
     await settle(100, 300);
     await page.waitForTimeout(300);
@@ -499,9 +502,7 @@ async function runEngine(ctx, spec) {
   }));
   note(`${spec.path}: ${meta.pages} pages, representation ${meta.reader}, fit zoom ${fmt(meta.zoom)}`);
 
-  // ---------------------------------------------------------- rule is active
-  // `?` is not a Vimium pass key by default; with the rule active it reaches
-  // the overlay (cheatsheet) and Vimium's help dialog stays closed.
+  // Reader shortcuts reach the viewer while Vimium's help stays closed.
   {
     await blur();
     await press('?');
@@ -510,7 +511,7 @@ async function runEngine(ctx, spec) {
       cheatsheet: !!document.getElementById('pdf2html-cheatsheet'),
       vimiumHelp: window.__vp.vimiumFrames().filter((f) => /help_dialog/.test(f.src) && f.shown).length,
     }));
-    check('exclusion rule active on the viewer: `?` opens the overlay cheatsheet, not Vimium help',
+    check('reader keys active: `?` opens the overlay cheatsheet, not Vimium help',
       r.cheatsheet && r.vimiumHelp === 0, JSON.stringify(r));
     if (r.cheatsheet) await press('Escape');
     if (r.vimiumHelp) await press('Escape');
@@ -991,13 +992,21 @@ async function runEngine(ctx, spec) {
     await activateHint('[data-tab="outline"]','Outline tab');
     await activateHint('.pdf2html-disclosure','outline disclosure');
     await activateHint('.pdf2html-sidebar-close','sidebar close');
-    await palette('counter'); await blur();
+    if (await probe(() => document.body.classList.contains('pageno-hidden'))) await palette('counter');
+    await blur();
     await activateHint('#pdf2html-pageno','page counter');
     await activateHint('.pdf2html-sidebar-footer-btn.icon-only','Help footer');
     await activateHint('#pdf2html-cheatsheet .close','cheatsheet close');
     await activateHint('.pdf2html-sidebar-footer-btn:not(.icon-only)','Settings footer');
     const controls = await probe(() => Array.from(document.querySelectorAll('#pdf2html-settings .pdf2html-switch, #pdf2html-settings input:not(:disabled)')).map((e,i)=>{ e.dataset.auditControl=i; return i; }));
-    for (const i of controls) await activateHint('[data-audit-control="'+i+'"]','settings control '+i);
+    for (const i of controls) {
+      const selector = '[data-audit-control="' + i + '"]';
+      const control = page.locator(selector);
+      const before = await control.getAttribute('aria-checked');
+      await activateHint(selector, 'settings control ' + i);
+      // File and web readers share extension preferences, including Escape.
+      if (before !== null && await control.getAttribute('aria-checked') !== before) await control.click();
+    }
     await activateHint('#pdf2html-settings .close','settings close');
     if ((await state()).sidebar) await press('Meta+b');
     await activateHint('#pdf2html-toggle','sidebar toggle');
@@ -1060,16 +1069,28 @@ async function runEngine(ctx, spec) {
     const m0 = await state();
     await press('m'); await press('a');
     await page.waitForTimeout(250);
-    const stored = await probe(() => Object.keys(localStorage).filter((k) => /vimium|mark/i.test(k))
-      .map((k) => `${k}=${localStorage.getItem(k)}`));
     await probe(() => window.__vp.scrollToPage(10, 0.2));
     await settle(50, 250);
     const moved = await state();
     await press("'"); await press('a');
     await settle(300, 400);
     const back = await state();
-    note("7 Vimium ma, scroll, 'a returns to the marked position: known Vimium limitation — marks store window scroll, which is always 0 here; :mark / :jump is the supported path. "
-      + `marked scrollTop ${fmt(m0.top)} (page ${m0.page}), moved to ${fmt(moved.top)} (page ${moved.page}), after 'a ${fmt(back.top)} (page ${back.page}); stored ${JSON.stringify(stored)}`);
+    if (ctx.fork) {
+      check("7 ma then 'a returns to the bookmarked page", m0.page !== moved.page && back.page === m0.page,
+        `${m0.page} → ${moved.page} → ${back.page}`);
+      await palette('mark b');
+      await palette('10');
+      await palette('jump a');
+      check('7 :jump reads a Vimium mark', (await state()).page === m0.page);
+      await palette('10');
+      await press('`'); await press('b');
+      await settle(300, 400);
+      check("7 backtick-b reads a :mark bookmark", (await state()).page === m0.page);
+      check('7 no duplicate Vimium mark in page storage',
+        await probe(() => !Object.keys(localStorage).some(k => k.startsWith('vimiumMark|'))));
+    } else {
+      note(`7 stock Vimium uses window scroll. After 'a: page ${back.page}. Use :mark and :jump.`);
+    }
   }
 
   // ------------------------------------------------------- 8. console errors
@@ -1093,11 +1114,11 @@ async function main() {
     const executablePath = findChromium();
     const vimiumSrc = findVimium();
     const vimiumDir = path.join(tmp, 'vimium');
-    const vimiumVersion = copyVimium(vimiumSrc, vimiumDir);
+    const vimium = copyVimium(vimiumSrc, vimiumDir);
     const extensionDir = path.join(tmp, 'extension');
     copyExtension(extensionDir, port);
     console.log(`chromium: ${executablePath}`);
-    console.log(`vimium: ${vimiumVersion} (copied from ${vimiumSrc})`);
+    console.log(`vimium: ${vimium.version} (copied from ${vimiumSrc})`);
     console.log(`scratch: ${tmp}, daemon ${viewer}`);
 
     const readerPdf = generatePdf(tmp, 'harness.pdf', 'Vimium harness document');
@@ -1108,6 +1129,7 @@ async function main() {
       try { process.kill(-daemon.child.pid, 'SIGKILL'); } catch (_) {}
     });
 
+    const fork = vimium.name === 'Anders Vimium';
     const engines = [];
     {
       const resp = await fetch(`${daemonUrl}/read?path=${encodeURIComponent(readerPdf)}`, { redirect: 'manual' });
@@ -1124,8 +1146,7 @@ async function main() {
         externalLink: '#pf1 a.l[href^="https://example.com"]',
       });
       if (!process.env.PDFV_NO_INPLACE) {
-        // The same document read in place, at its file address
-        // (docs/in-place.md), where the `#page=` rule is what Vimium matches.
+        // Same file at its original address (docs/in-place.md).
         engines.push({
           label: 'in place',
           path: require('url').pathToFileURL(readerPdf).href,
@@ -1134,6 +1155,18 @@ async function main() {
           internalLink: '#pf1 a.l[data-reader-dest]',
           externalLink: '#pf1 a.l[href^="https://example.com"]',
         });
+        if (fork) {
+          const bytes = fs.readFileSync(readerPdf);
+          const server = require('http').createServer((request, response) => {
+            if (request.url !== '/paper.pdf?id=42') return response.writeHead(204).end();
+            response.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': bytes.length });
+            response.end(bytes);
+          });
+          await new Promise((resolve, reject) => server.once('error', reject).listen(0, '::1', resolve));
+          cleanup.push(async () => server.close());
+          const url = `http://[::1]:${server.address().port}/paper.pdf?id=42`;
+          engines.push({ ...engines[1], label: 'web', url, path: url, hash: null });
+        }
       }
     }
     const profile = path.join(tmp, 'profile');
@@ -1148,9 +1181,12 @@ async function main() {
       ],
     });
     cleanup.push(() => context.close());
-    const vimiumWorker = context.serviceWorkers().find((w) => w.url().includes(VIMIUM_ID))
-      || await context.waitForEvent('serviceworker', { predicate: (w) => w.url().includes(VIMIUM_ID), timeout: 15000 });
-    const extWorker = await waitFor(() => context.serviceWorkers().find((w) => !w.url().includes(VIMIUM_ID)), 10000);
+    // The fork and Web Store build have different IDs. Match the worker
+    // declared by the copy we actually loaded in this two-extension profile.
+    const isVimium = (worker) => new URL(worker.url()).pathname === '/' + vimium.background.service_worker;
+    const vimiumWorker = context.serviceWorkers().find(isVimium)
+      || await context.waitForEvent('serviceworker', { predicate: isVimium, timeout: 15000 });
+    const extWorker = await waitFor(() => context.serviceWorkers().find((w) => !isVimium(w)), 10000);
     console.log(`extensions: vimium ${vimiumWorker.url().split('/')[2]}, pdf_viewer ${extWorker ? extWorker.url().split('/')[2] : 'not loaded'}`);
 
     // ------------------------------------------------------ Vimium setup
@@ -1161,26 +1197,23 @@ async function main() {
         !!(await allowed(vimiumWorker)) && !!(await allowed(extWorker)));
     }
     const pattern = `https?://localhost:${port}/*`;
-    // docs/keybindings.md, "Vimium setup": the second rule, for documents read
-    // at their own address, which carries a `#page=<n>` fragment.
+    // A partial site rule would normally steal the first g of gg. The
+    // reader takes precedence only while mounted, without any PDF rules.
     const inPlacePattern = '*#page=*';
-    const rules = [{ pattern, passKeys: DOC_PASS_KEYS }, { pattern: inPlacePattern, passKeys: DOC_PASS_KEYS }];
+    const rules = fork ? [{ pattern, passKeys: 'g 1 2 3 4' }] :
+      [{ pattern, passKeys: DOC_PASS_KEYS }, { pattern: inPlacePattern, passKeys: DOC_PASS_KEYS }];
     const stored = await vimiumWorker.evaluate(async (r) => {
       await chrome.storage.sync.set({ settingsVersion: chrome.runtime.getManifest().version, exclusionRules: r });
       return (await chrome.storage.sync.get('exclusionRules')).exclusionRules;
     }, rules);
-    check('Vimium exclusion rules stored in chrome.storage.sync',
-      Array.isArray(stored) && stored.length === 2 && stored[0].pattern === pattern && stored[0].passKeys === DOC_PASS_KEYS
-        && stored[1].pattern === inPlacePattern,
-      JSON.stringify(stored));
-    check('the in-place rule matches a PDF address with a page fragment and not one without',
+    check(fork ? 'fork uses only a conflicting site rule and no PDF rules' : 'stock PDF rules stored',
+      require('util').isDeepStrictEqual(stored, rules), JSON.stringify(stored));
+    if (!fork) check('the in-place rule matches only page fragments',
       vimiumPatternMatches(inPlacePattern, 'https://arxiv.org/pdf/2401.00001#page=3')
         && vimiumPatternMatches(inPlacePattern, 'file:///Users/a/Notes%20x.pdf#page=1')
         && !vimiumPatternMatches(inPlacePattern, 'https://arxiv.org/pdf/2401.00001'));
     const effective = vimiumPassKeyString(DOC_PASS_KEYS);
     note(`Vimium's effective pass keys for "${DOC_PASS_KEYS}": "${effective}" (whitespace removed, distinct characters, sorted)`);
-    const docPattern = 'localhost:7435';
-    note(`the docs' literal pattern "${docPattern}" ${vimiumPatternMatches(docPattern, 'http://localhost:7435/r/0123456789abcdef/') ? 'matches' : 'does not match'} a viewer URL under Vimium's ^pattern$ rule; this run uses "${pattern}"`);
     for (const key of ['f', '<c-f>']) {
       note(`key ${key} is ${effective.includes(key) ? '' : 'not '}a pass key`);
     }
@@ -1209,28 +1242,38 @@ async function main() {
     });
     for (const p of context.pages()) if (p !== page && p.url() === 'about:blank') await p.close().catch(() => {});
 
-    // Control: a URL the rule does not match (the 127.0.0.1 spelling of the
-    // same daemon). There Vimium takes `?` itself, which shows the rule is
-    // what lets the overlay see it.
+    // A non-reader page with a PDF-like fragment retains its site settings.
     if (engines.length) {
       section = 'control';
-      await page.goto(`${daemonUrl}${engines[0].path}`, { waitUntil: 'load' });
-      await page.waitForSelector('#pdf2html-pageno-current', { state: 'attached', timeout: 30000 });
+      const control = (fork ? viewer : daemonUrl) + '/ordinary.html';
+      await page.route('**/ordinary.html', route => route.fulfill({
+        contentType: 'text/html',
+        body: '<!doctype html><link rel="icon" href="data:,"><div id="page-container">Ordinary HTML</div>',
+      }));
+      await page.goto(control + (fork ? '#page=1' : ''), { waitUntil: 'load' });
       await page.evaluate(installProbe);
       await page.waitForTimeout(500);
+      if (fork) {
+        await page.evaluate(() => document.addEventListener('keydown', e => {
+          if (e.key === 'g') document.body.dataset.g = 'passed';
+        }));
+        await page.keyboard.press('g');
+        check('ordinary HTML with #page=1 retains site pass keys',
+          await page.evaluate(() => document.body.dataset.g === 'passed'));
+      }
       await page.keyboard.press('?');
       await page.waitForTimeout(800);
       const ctl = await page.evaluate(() => ({
         cheatsheet: !!document.getElementById('pdf2html-cheatsheet'),
         vimiumHelp: window.__vp.vimiumFrames().filter((f) => /help_dialog/.test(f.src) && f.shown).length,
       }));
-      check('without the rule (127.0.0.1 origin) Vimium takes `?` and the overlay does not see it',
+      check('Vimium takes `?` on ordinary HTML',
         !ctl.cheatsheet && ctl.vimiumHelp > 0, JSON.stringify(ctl));
       await page.keyboard.press('Escape');
       pageErrors.length = 0;
     }
 
-    const ctx = { page, viewer, daemon: daemonUrl, pageErrors, passKeys: DOC_PASS_KEYS };
+    const ctx = { page, viewer, fork, daemon: daemonUrl, pageErrors, passKeys: DOC_PASS_KEYS };
     for (const spec of engines) {
       try {
         await runEngine(ctx, spec);
@@ -1239,12 +1282,12 @@ async function main() {
       }
     }
 
-    // The main run uses the documented rule, which does not contain `<c-f>`.
+    // The stock rules deliberately omit `<c-f>`.
     // This only records the trap: a rule that does contain it makes Vimium
     // pass plain `f` (distinct characters of `<c-f>` include `f`).
     section = '';
     {
-      const ruleWithCtrlF = '? s / n N h l e q E c C <c-f> 0 1 2 3 4 5 6 7 8 9';
+      const ruleWithCtrlF = DOC_PASS_KEYS + ' <c-f>';
       const trapKeys = vimiumPassKeyString(ruleWithCtrlF);
       check('a rule containing <c-f> would pass plain f to the page (keep <c-f> out of the rule)',
         trapKeys.includes('f'), `effective pass keys "${trapKeys}"`);

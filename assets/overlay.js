@@ -19,7 +19,7 @@ import { createLiveReload } from './overlay-livereload.js';
 import { createPreferences } from './overlay-prefs.js';
 import { createDocumentState } from './overlay-state.js';
 import { createDocumentModel } from './overlay-document.js';
-import { createZoom } from './overlay-zoom.js';
+import { createZoom, registerZoomKeys } from './overlay-zoom.js';
 import { createNavigation } from './overlay-navigation.js';
 import { createScrollOff } from './overlay-scrolloff.js';
 import { createTextInteraction } from './overlay-text.js';
@@ -46,7 +46,8 @@ export let mountOverlay;
     // A module tag on the daemon's own page mounts the parsed document. The
     // old content script connected its transport before importing this module.
     // The current script loads the module in parallel and mounts it explicitly.
-    if (daemon.embedded || document.getElementById('pdf2html-overlay-js')) {
+    var extensionModule = import.meta.url.startsWith('chrome-extension:');
+    if (daemon.embedded || (!extensionModule && document.getElementById('pdf2html-overlay-js'))) {
         if (document.readyState === 'loading' && !daemon.embedded) document.addEventListener('DOMContentLoaded', init);
         else init();
     }
@@ -68,9 +69,10 @@ export let mountOverlay;
 
         var prefs = createPreferences(daemon.storage);
         var documentState = createDocumentState({ fetch: daemon.fetch, storage: daemon.storage,
-            entryHash: entryHash, window: window });
+            entryHash: entryHash, window: window, initial: daemon.readerState });
         var documentModel = createDocumentModel(base);
         var zoom = createZoom(withBase({ storage: daemon.storage, documentState: documentState, entryHash: entryHash,
+            notify: function (message, options) { toast.show(message, options); },
             documentModel: documentModel }));
         // daemon.location/history: at a PDF's own address the fragment is the
         // extension's (`#page=<n>`), and the page asked for comes from there.
@@ -120,13 +122,13 @@ export let mountOverlay;
             documentModel: documentModel, entryHash: entryHash, openSettings: settings.toggle,
             toggleCheatsheet: function () { commands.toggleCheatsheet(); },
         }));
-        var pageCounter = createPageCounter({ document: document, prefs: prefs, navigation: navigation,
-            documentModel: documentModel, isInputTarget: isInputTarget });
+        var pageCounter = createPageCounter(withBase({ prefs: prefs, navigation: navigation,
+            documentModel: documentModel, isInputTarget: isInputTarget }));
         commands = createCommandSurface({ document: document, window: window, location: location, daemon: daemon,
             prefs: prefs, zoom: zoom, navigation: navigation, text: text, library: library,
             pins: pins, showPins: function () { sidebar.showPins(); },
             finger: finger, settings: settings, isInputTarget: isInputTarget, notify: toast.show,
-            documentModel: documentModel, search: search, entryHash: entryHash,
+            documentModel: documentModel, search: search, readerText: readerText, entryHash: entryHash,
             jumpBack: function () { jump(navigation.back, 'Back', 'Nothing to go back to'); },
             jumpForward: function () { jump(navigation.forward, 'Forward', 'Nothing to go forward to'); } });
         function jump(travel, word, empty) {
@@ -139,31 +141,45 @@ export let mountOverlay;
         // Order matters where one mount measures what another builds: zoom
         // before anything measures pages, and the sidebar before focus
         // routing hooks into it.
+        // Set both inherited preferences before measuring the first page.
+        // A late scroll-padding change otherwise restyles every text layer.
+        scrollOff.mount();
         zoom.mount();
+        navigation.init();
         rememberViewport(documentModel);
         var textFit = createTextFit(withBase({ documentModel: documentModel }));
         textFit.mount();
         createLinks(withBase({ documentModel: documentModel, navigation: navigation })).mount();
-        documentModel.mountRasterLifecycle();
+        var resolvePageSizes = documentModel.mountRasterLifecycle();
         readerText.mount();
         createOcr(withBase({ fetch: daemon.fetch, documentModel: documentModel, textFit: textFit,
             entryHash: entryHash })).mount();
-        scrollOff.mount();
         search.mount();
         pins.mount();
         sidebar.mount();
         pageCounter.mount();
-        navigation.init();
         createLiveReload({ window: window, daemon: daemon, prefs: prefs, fetch: daemon.fetch,
             documentState: documentState, entryHash: entryHash });
         focus.mount();
         commands.init();
         registerEscapeHandler(commands, finger, settings, sidebar, prefs);
         registerDocumentTabGuard();
-        registerZoomKeys(zoom);
+        registerZoomKeys(document, zoom);
         registerCountedMotions(navigation, text);
         registerArrowKeys(navigation, text, documentModel, sidebar, focus, finger);
-        library.load();
+        // In place, :path and quotes already know the source. Keep a
+        // potentially large library response out of the first frame.
+        // Opening the finder still requests it immediately.
+        if (daemon.embedded && daemon.sourceRef) {
+            var timer = setTimeout(loadLibrary, 300);
+            document.addEventListener('pdf2html-raster-ready', loadLibrary);
+            function loadLibrary() {
+                clearTimeout(timer);
+                document.removeEventListener('pdf2html-raster-ready', loadLibrary);
+                requestAnimationFrame(library.load);
+            }
+        } else library.load();
+        return { resolvePageSizes: resolvePageSizes };
     }
 
     // ------------------------------------------------------------------------
@@ -215,24 +231,6 @@ export let mountOverlay;
             if (!root || !root.clientWidth) return;
             daemon.viewport(root.clientWidth, window.devicePixelRatio || 1);
         } catch (e) {}
-    }
-
-    // ⌘/Ctrl with + − 0 zooms the pages, never the browser: browser zoom
-    // scales the sidebar and controls and leaves fit-width pages as they
-    // were. Taken in the capture phase, before the browser's own zoom.
-    function registerZoomKeys(zoom) {
-        var STEP = 0.9;
-        document.addEventListener('keydown', function (e) {
-            if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
-            var c = e.code, k = e.key;
-            var zoomIn = k === '+' || k === '=' || c === 'Equal' || c === 'NumpadAdd';
-            var zoomOut = k === '-' || k === '_' || c === 'Minus' || c === 'NumpadSubtract';
-            var reset = k === '0' || c === 'Digit0' || c === 'Numpad0';
-            if (!zoomIn && !zoomOut && !reset) return;
-            e.preventDefault(); e.stopPropagation();
-            if (reset) zoom.set('auto');
-            else zoom.scaleBy(zoomIn ? 1 / STEP : STEP);
-        }, true);
     }
 
     // ⌘Z undoes the last jump and ⌘⇧Z redoes it: an outline click, a link, a

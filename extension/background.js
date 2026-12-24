@@ -1,17 +1,15 @@
 // pdf_viewer extension — service worker.
 //
-// A PDF is read at its own address (docs/in-place.md). Nothing is redirected:
-// header rules make Chrome build an ordinary page where it would have started
-// its PDF viewer, and the page script (page.js) puts the reader there.
+// The reader lives at the PDF's own address (docs/in-place.md).
 //
-//   rules.json   any response typed application/pdf (or a `.pdf` URL typed
-//                octet-stream), unless it is a download: Content-Type becomes
-//                text/plain and a `Server-Timing: pdfv` entry marks it.
-//   this worker  one dynamic rule per cached URL entry, from /cache-urls: the
-//                same rewrite whatever the response's type, so a cached
-//                document opens even when its host now answers with a sign-in
-//                page; or an allow rule for an entry the user disabled.
-//   local files  no rule: page.js sees Chrome's PDF document directly.
+//   rules.json   mark inline responses. Chrome's PDF handler supplies the
+//                original stream. Older browsers use rules-text.json to
+//                turn a PDF into a plain document. Generic binary and
+//                application/x-pdf responses also use the plain route.
+//   this worker  confirm main-frame responses and start local opens early.
+//                Dynamic rules from /cache-urls retain the cached copy
+//                when a host shows a sign-in page or returns a non-PDF.
+//   local files  page.js sees Chrome's PDF document or its HTML wrapper.
 //
 // Ordering: a disabled entry's allow rule has priority 4, an entry's rewrite
 // 1, the passthrough allow 2, the static rewrites 1. An allow rule that wins
@@ -36,9 +34,19 @@
 // open on VIEWER, the origin the static rule, the open script and the
 // Vimium exclusion use, so the viewer's localStorage is not split in two.
 const DAEMON = 'http://127.0.0.1:7435';
+importScripts('source-transfer.js', 'arxiv.js');
 const VIEWER = 'http://localhost:7435';
 const DYNAMIC_RULE_ID_BASE = 1000;
 const SYNC_ALARM = 'pdfviewer-sync';
+
+// Chrome 151+ supplies the response to mime.html. Preserve its type and
+// filename on that route. Older browsers still need the plain-text rule.
+const streamPdfs = Boolean(chrome.mimeHandler && chrome.runtime.getManifest().mime_types_handler);
+if (chrome.runtime.getManifest().declarative_net_request?.rule_resources?.some(r => r.id === 'pdf_text')) {
+    chrome.declarativeNetRequest.updateEnabledRulesets({
+        [streamPdfs ? 'disableRulesetIds' : 'enableRulesetIds']: ['pdf_text'],
+    }).catch(e => console.warn('pdf_viewer: could not select PDF handler', e.message));
+}
 
 // What a rewrite rule does to a PDF response (rules.json repeats it): a plain
 // text page that page.js recognizes, free of the response's own restrictions
@@ -153,6 +161,12 @@ async function _runSync() {
                 regexFilter,
                 resourceTypes: ['main_frame'],
                 requestMethods: ['get'],
+                // Use the fresh response for PDFs. Retain cached fallback
+                // for e.g. a host now serving a sign-in page instead.
+                ...(!entry.disabled && streamPdfs ? { excludedResponseHeaders: [
+                    { header: 'content-type', values: ['application/pdf*'] },
+                    { header: 'content-disposition', values: ['attachment*'] },
+                ] } : {}),
                 excludedRequestDomains: ['localhost', '127.0.0.1']
             }
         });
@@ -428,7 +442,9 @@ async function startNavPollLoop() {
 // knows: no when it has the source or downloaded it itself, yes for a host
 // that needs the session. Then this worker fetches exactly that URL, the one
 // its own tab is navigating to, with the browser's cookies, and uploads the
-// bytes; the daemon's held response sends the tab to the reader. A sign-in
+// bytes; the daemon's held response sends the tab to the reader. In-place
+// tabs ask for the same claim and fetch in their own origin (page.js).
+// A sign-in
 // page or other non-PDF answer is reported as an error and the daemon sends
 // the tab to the original URL instead. The cookies never leave the browser:
 // the daemon sees only the PDF bytes, over 127.0.0.1.
@@ -436,11 +452,6 @@ async function startNavPollLoop() {
 
 const PASSTHROUGH = '_pdfvw=passthrough';
 const OPEN_ROUTES = new Set(['/view-raw', '/read-raw']);
-const MAX_SOURCE_BYTES = 512 * 1024 * 1024;
-// The bytes go to the daemon in pieces of about this size as they arrive, so
-// the worker never holds a whole large PDF: a service worker buffering a few
-// hundred MB was killed mid-upload in Chromium.
-const UPLOAD_PIECE_BYTES = 4 * 1024 * 1024;
 // Extension API calls reset the service worker's idle timer; a download
 // longer than its ~30 s budget would otherwise be cut off.
 const KEEPALIVE_MS = 20000;
@@ -503,82 +514,7 @@ function transferEnded() {
     }
 }
 
-// Resolves true when the daemon still wants more of this open.
-async function putOpen(id, body, headers, { offset = 0, done = true } = {}) {
-    const resp = await fetch(`${DAEMON}/extension/open/${id}?offset=${offset}&done=${done ? 1 : 0}`, {
-        method: 'PUT', headers, body,
-    });
-    if (!resp.ok) return false;
-    const answer = await resp.json().catch(() => ({}));
-    return answer.accepted !== false;
-}
-
-function concatBytes(parts, total) {
-    const out = new Uint8Array(total);
-    let at = 0;
-    for (const part of parts) {
-        out.set(part, at);
-        at += part.byteLength;
-    }
-    return out;
-}
-
-const isPdfMagic = (b) => b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46;
-
-// Stream a fetch response to the daemon in pieces. Throws on a non-PDF.
-async function uploadResponse(id, resp) {
-    const headers = {
-        'X-Source-ETag': resp.headers.get('etag') || '',
-        'X-Source-Last-Modified': resp.headers.get('last-modified') || '',
-        'X-Source-Content-Type': resp.headers.get('content-type') || '',
-        'X-Source-Content-Disposition': resp.headers.get('content-disposition') || '',
-    };
-    const reader = resp.body.getReader();
-    let parts = [];
-    let pending = 0;
-    let offset = 0;
-    let checked = false;
-    // One piece uploads while the next is read: at most two in memory.
-    let inflight = Promise.resolve(true);
-    try {
-        while (true) {
-            const { done, value } = await reader.read();
-            if (value && value.byteLength) {
-                parts.push(value);
-                pending += value.byteLength;
-            }
-            if (!checked && (pending >= 4 || done)) {
-                const head = concatBytes(parts, pending);
-                if (head.byteLength < 4 || !isPdfMagic(head)) {
-                    throw new Error(`got ${headers['X-Source-Content-Type'] || 'unknown content'}, not a PDF (signed out?)`);
-                }
-                checked = true;
-            }
-            if (offset + pending > MAX_SOURCE_BYTES) throw new Error('source larger than 512 MB');
-            if (pending >= UPLOAD_PIECE_BYTES || done) {
-                const piece = concatBytes(parts, pending);
-                parts = [];
-                if (!(await inflight)) throw new Error('the daemon gave up on this open');
-                inflight = putOpen(id, piece, headers, { offset, done });
-                offset += pending;
-                pending = 0;
-            }
-            if (done) {
-                if (!(await inflight)) throw new Error('the daemon gave up on this open');
-                return offset;
-            }
-        }
-    } finally {
-        reader.cancel().catch(() => {});
-    }
-}
-
-// `address` is the URL a tab is opening: as page.js reports it (an in-place
-// open), or inside a `/view-raw?<url>` navigation to the daemon.
-async function openThroughBrowser(address) {
-    const target = isDaemonPage(address) ? originalUrl(address) : address;
-    if (!target || !/^https?:\/\//.test(target)) return;
-    const url = stripPassthrough(target.split('#')[0]);
+async function claimBrowserOpen(url) {
     let claim;
     try {
         const resp = await fetch(`${DAEMON}/extension/open`, {
@@ -593,29 +529,26 @@ async function openThroughBrowser(address) {
         // Daemon down: the tab's own request fails too; see onErrorOccurred.
         return;
     }
-    if (!claim || !claim.fetch) return;
+    return claim && claim.fetch ? claim : null;
+}
+
+async function openThroughBrowser(address) {
+    const target = originalUrl(address);
+    if (!target || !/^https?:\/\//.test(target)) return;
+    const url = stripPassthrough(target.split('#')[0]);
+    const claim = await claimBrowserOpen(url);
+    if (!claim) return;
     console.log(`pdf_viewer: daemon wants the browser's bytes for ${url}`);
     transferStarted();
     try {
         const started = Date.now();
         const resp = await fetch(url, { credentials: 'include', cache: 'no-store', headers: claim.headers || {} });
-        if (resp.status === 304) {
-            if (!(await putOpen(claim.id, '', { 'X-Source-Not-Modified': '1' }))) {
-                throw new Error('cached source no longer matches the conditional request');
-            }
-            return;
-        }
-        const contentType = resp.headers.get('content-type') || '';
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const length = Number(resp.headers.get('content-length') || 0);
-        if (length > MAX_SOURCE_BYTES) throw new Error('source larger than 512 MB');
         const size = await uploadResponse(claim.id, resp);
         console.log(`pdf_viewer: opened ${size} bytes through the browser in ${Date.now() - started} ms`);
     } catch (e) {
         console.warn('pdf_viewer: browser open failed —', e.message);
         try {
-            const reason = String(e.message).replace(/[^\x20-\x7e]/g, '?');
-            await putOpen(claim.id, '', { 'X-Fetch-Error': reason || 'fetch failed' });
+            await reportSourceError(claim.id, e.message);
         } catch (_) {
             // Daemon gone; its held request is gone with it.
         }
@@ -797,9 +730,148 @@ chrome.webRequest.onCompleted.addListener((details) => {
     _moved.delete(details.tabId);
 }, WEB_PAGES);
 
+// Start the daemon work as soon as Chrome confirms an inline PDF. Waiting
+// for the renderer's document_start adds an entire process startup on a
+// cross-origin switch. Never start a download on a filename guess.
+const opening = new Map();
+// Start the pinned tail once the real top document confirms a fresh
+// navigation, overlapping Chrome's startup of the private MIME frame.
+const tails = new Map();
+function discardTail(tabId) {
+    const task = tails.get(tabId);
+    if (!task) return;
+    tails.delete(tabId);
+    clearTimeout(task.timer);
+    task.abort.abort();
+}
+
+function prepareTail(tabId, entry, firstPage) {
+    const { meta } = entry.paper;
+    const revision = arxivTail(entry.paper.revision, firstPage);
+    if (revision.delayed) return;
+    const { total, tailBytes } = revision;
+    const abort = new AbortController();
+    const section = readSection(revision, meta, abort.signal, total - tailBytes, tailBytes).catch(() => null);
+    const task = { ticket: crypto.randomUUID(), section, abort, revision };
+    task.timer = setTimeout(() => { if (tails.get(tabId) === task) discardTail(tabId); }, 5000);
+    tails.set(tabId, task);
+    return task.ticket;
+}
+
+const pdfNavigations = { urls: [...WEB_PAGES.urls, 'file:///*'], types: ['main_frame'] };
+chrome.webRequest.onBeforeRequest.addListener(({ tabId }) => {
+    // A reload to the same address must validate the source again.
+    opening.delete(tabId);
+    discardTail(tabId);
+}, pdfNavigations);
+let lastViewport = '';
+chrome.storage.local.get('pdfv-viewport').then(stored => {
+    if (!lastViewport) lastViewport = stored['pdfv-viewport'] || '';
+}).catch(() => {});
+// The first open after startup can be a streamed web PDF. Its viewport
+// arrives through storage without an intervening pdfv-locate message.
+chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes['pdfv-viewport']) {
+        lastViewport = changes['pdfv-viewport'].newValue || '';
+    }
+});
+
+async function locatePdf(url, page, viewport) {
+    const resp = await fetch(DAEMON + '/extension/locate', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url, page, viewport }),
+        cache: 'no-store',
+    });
+    if (!resp.ok) throw new Error('locate: HTTP ' + resp.status);
+    return resp.json();
+}
+
+chrome.webRequest.onResponseStarted.addListener((details) => {
+    const { tabId, responseHeaders } = details;
+    // File reloads can carry the reader's fragment in this event. Match
+    // the source address only, and use the page for the first render.
+    const [url, fragment = ''] = details.url.split('#');
+    if (tabId < 0 || details.method !== 'GET' || details.statusCode !== 200 || !responseHeaders ||
+            isDaemonPage(url) || url.includes(PASSTHROUGH)) return;
+    const type = responseHeaders.find(h => h.name.toLowerCase() === 'content-type')?.value || '';
+    const file = url.startsWith('file:');
+    const marked = responseHeaders.some(h => h.name.toLowerCase() === 'server-timing' && h.value === 'pdfv');
+    const pdf = /^application\/pdf\b/i.test(type);
+    const stream = !file && streamPdfs && marked && pdf;
+    if (file ? !pdf : !stream && !(marked && /^text\/plain\b/i.test(type))) return;
+    const entry = { url, documentId: details.documentId };
+    if (stream) {
+        // Chrome filters ETag out of getStreamInfo(). Keep only this
+        // response's validator until the matching document starts.
+        entry.stream = {
+            etag: responseHeaders.find(h => h.name.toLowerCase() === 'etag')?.value || '',
+            cached: details.fromCache === true,
+        };
+        if (!entry.stream.cached && url.startsWith(arxivRoot)) {
+            const get = name => responseHeaders.find(h => h.name.toLowerCase() === name)?.value;
+            const meta = { url, disposition: get('content-disposition'), modified: get('last-modified'),
+                etag: entry.stream.etag };
+            const revision = arxivRevision(meta, { get, has: name => get(name) != null });
+            if (revision) entry.paper = { revision, meta };
+        }
+    } else if (file && lastViewport) {
+        const page = Number(fragment.match(/(?:^|&)page=(\d+)/i)?.[1])
+            || parseInt(fragment.match(/^pf([0-9a-f]+)$/i)?.[1] || '', 16) || 0;
+        entry.result = locatePdf(url, page, lastViewport).catch(() => null);
+    }
+    opening.set(tabId, entry);
+    setTimeout(() => { if (opening.get(tabId) === entry) opening.delete(tabId); }, 5000);
+}, pdfNavigations, ['responseHeaders']);
+
 async function onPageMessage(message, sender) {
     if (!sender.tab || sender.id !== chrome.runtime.id) return undefined;
     const tabId = sender.tab.id;
+    if (message.type === 'pdfv-tail') {
+        const task = tails.get(tabId);
+        if (sender.url !== chrome.runtime.getURL('mime.html') || !task || task.ticket !== message.ticket) return false;
+        if (message.cancel) { discardTail(tabId); return false; }
+        const part = await task.section;
+        if (tails.get(tabId) !== task) return false;
+        discardTail(tabId);
+        return part && { ...task.revision, data: part.bytes.toBase64() };
+    }
+    if (message.type === 'pdfv-response') {
+        // A MIME document has an HTML wrapper. Verify the PDF against
+        // the actual main-frame response before preparing the reader.
+        const entry = opening.get(tabId);
+        if (sender.frameId !== 0 || !entry || !sameUrl((sender.url || '').split('#')[0], entry.url)
+            || (entry.documentId && entry.documentId !== sender.documentId)) return false;
+        if (entry.stream) {
+            opening.delete(tabId);
+            if (entry.paper && message.fresh) entry.stream.ticket = prepareTail(tabId, entry, message.firstPage);
+            return entry.stream;
+        }
+        return entry.url.startsWith('file:');
+    }
+    if (message.type === 'pdfv-locate') {
+        // Only the top-level content script, only the PDF in this document.
+        // Start while the authenticated frame and local modules are loading.
+        const url = (sender.url || '').split('#')[0];
+        if (sender.frameId !== 0 || !/^(https?|file):\/\//.test(url) || !sameUrl(url, message.url)) return false;
+        lastViewport = message.viewport;
+        const early = opening.get(tabId);
+        opening.delete(tabId);
+        if (early?.result && sameUrl(url, early.url) && (!early.documentId || early.documentId === sender.documentId)) {
+            return early.result;
+        }
+        return locatePdf(url, message.page, message.viewport);
+    }
+    if (message.type === 'pdfv-save') {
+        // A page can close before its last state write has even reached
+        // its child frame. Only accept the reader's fixed PUT routes.
+        if (sender.frameId !== 0 || typeof message.body !== 'string' || message.body.length > 65 * 1024
+            || typeof message.url !== 'string'
+            || !/^\/entry\/[a-f0-9]{6,32}\/state\/(position|zoom|marks|pins|outline)$/.test(message.url)) return false;
+        const result = await fetch(DAEMON + message.url, {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: message.body,
+        });
+        return { status: result.status, body: await result.text() };
+    }
     if (message.type === 'pdfv-bridge-token') {
         if (sender.frameId !== 0 || typeof message.token !== 'string' || message.token.length < 32) return false;
         await chrome.storage.session.set({ [bridgeKey(tabId)]: message.token });
@@ -809,12 +881,10 @@ async function onPageMessage(message, sender) {
         const stored = await chrome.storage.session.get(bridgeKey(tabId));
         return typeof message.token === 'string' && stored[bridgeKey(tabId)] === message.token;
     }
-    if (message.type === 'pdfv-browser-open') {
-        // Only for the URL the tab itself is on.
-        if (typeof message.url === 'string' && sameUrl((sender.tab.url || '').split('#')[0], message.url)) {
-            openThroughBrowser(message.url);
-        }
-        return true;
+    if (message.type === 'pdfv-browser-claim') {
+        const url = (sender.url || '').split('#')[0];
+        if (sender.frameId !== 0 || !/^https?:\/\//.test(url) || message.url !== url) return null;
+        return claimBrowserOpen(url);
     }
     if (message.type === 'pdfv-own-address') {
         if (sender.frameId !== 0 || !/^[a-f0-9]{6,32}$/.test(String(message.hash))) return false;
@@ -854,6 +924,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+    opening.delete(tabId);
+    discardTail(tabId);
     chrome.storage.session.remove(bridgeKey(tabId)).catch(() => {});
 });
 

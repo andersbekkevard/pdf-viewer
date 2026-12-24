@@ -149,7 +149,7 @@ export function createTextInteraction(core) {
     //   > the selected text, lines rejoined
     //
     //   Title, Chapter, p. 12
-    //   <source path or URL>
+    //   <source path or URL, if different from the link below>
     //   <link that reopens the document at that page>
     function yankQuote() {
         var sel = window.getSelection();
@@ -163,8 +163,12 @@ export function createTextInteraction(core) {
         var pages = span.start === span.end ? 'p. ' + span.start : 'pp. ' + span.start + '–' + span.end;
         var lines = ['> ' + quote.replace(/\n\n/g, '\n>\n> '), '', reference(span.start).replace(/p\. \d+$/, pages)];
         var source = sourceRef();
-        if (source) lines.push(source);
-        if (location) lines.push(location.origin + location.pathname + '#page=' + span.start);
+        // In place, the tab identifies the PDF even before the library
+        // responds. On the daemon, omit internal routing parameters.
+        var inPlace = core.daemon.embedded;
+        var address = location && (inPlace ? location.href.split('#')[0] : location.origin + location.pathname);
+        if (source && (!inPlace || source.startsWith('/'))) lines.push(source);
+        if (address) lines.push(address + '#page=' + span.start);
         copy(lines.join('\n'), 'quote with reference (' + pages + ')');
     }
     function dispatchYank(kind) {

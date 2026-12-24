@@ -131,7 +131,7 @@ const READER_CRISP = (region) => {
 async function readerVisiblePage(page) {
     return page.evaluate(() => {
         // The page covering the viewport's vertical centre (or the nearest one).
-        const pfs = document.querySelectorAll('#page-container > .pf');
+        const pfs = document.querySelectorAll('#page-container .pf');
         const mid = innerHeight / 2;
         let lo = 0, hi = pfs.length - 1;
         while (lo < hi) {
@@ -452,7 +452,7 @@ async function main() {
     if (spec.daemonPid) out.memory.daemonAfter = measureTree(spec.daemonPid);
     if (spec.engine === 'reader') {
         out.readerDom = await page.evaluate(() => {
-            const pfs = [...document.querySelectorAll('#page-container > .pf')];
+            const pfs = [...document.querySelectorAll('#page-container .pf')];
             let decoded = 0, withSrc = 0;
             for (const img of document.querySelectorAll('img.bi[src]:not([src^="data:"])')) {   // not the placeholder
                 withSrc += 1;

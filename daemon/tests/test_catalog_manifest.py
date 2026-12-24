@@ -5,6 +5,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
@@ -185,6 +186,19 @@ class CatalogManifestTest(unittest.TestCase):
         self.catalog.register(LOCAL_HASH, "/some/Source File.pdf", "Pretty Name")
         self.assertEqual(self.catalog.entry_name(LOCAL_HASH), "Pretty Name")
 
+    def test_single_entry_lookup_preserves_legacy_precedence_and_does_not_build_the_library(self):
+        self.catalog.register(LOCAL_HASH, "/x.pdf", "Manifest Name")
+        self.catalog.register(REMOTE_HASH, "https://example.com/article.pdf", "Article")
+        self.add_converted(LOCAL_HASH, "Renamed", "/legacy.pdf")
+        expected = self.catalog.mappings()
+        with patch.object(self.catalog, "mappings", side_effect=AssertionError("full library lookup")):
+            for hash_, row in expected.items():
+                self.assertEqual(self.catalog.entry_name(hash_), row.name)
+                self.assertEqual(self.catalog.source_ref(hash_), row.source_ref)
+            self.assertEqual(self.catalog.entry_name(LOCAL_HASH), "Renamed")
+            self.assertEqual(self.catalog.source_ref(LOCAL_HASH), "/legacy.pdf")
+            self.assertIsNone(self.catalog.source_ref(THIRD_HASH))
+
     def test_entry_name_falls_back_to_source_file_stem(self):
         cached = self.root / REMOTE_HASH / "_source" / "Remote Doc.pdf"
         cached.parent.mkdir(parents=True)
@@ -307,6 +321,25 @@ class CatalogManifestTest(unittest.TestCase):
         self.catalog.register(LOCAL_HASH, str(through_link), "Doc")
         self.assertEqual(self.catalog.hash_for_browser_url(f"http://localhost:7435/read?path={through_link}"),
                          LOCAL_HASH)
+
+    def test_single_lookup_prefers_literal_alias_over_legacy_symlink_target(self):
+        pdf = self.write_pdf()
+        alias = self.base / "linked.pdf"
+        alias.symlink_to(pdf)
+        other = self.base / "second.pdf"
+        other.symlink_to(pdf)
+        self.add_converted(LOCAL_HASH, "Original name", str(pdf))
+        self.catalog.register(THIRD_HASH, str(self.base / "alternate.pdf"), "New name")
+        self.catalog.register(THIRD_HASH, str(alias), "New name")
+        self.catalog.register(REMOTE_HASH, "https://example.com/elsewhere.pdf", "Unrelated")
+        # Looking up a single source must not rebuild the whole library.
+        with patch.object(self.catalog, "mappings", side_effect=AssertionError("full listing")), \
+                patch.object(self.catalog, "manifests", wraps=self.catalog.manifests) as snapshot:
+            self.assertEqual(self.catalog._mapped_hash_for_path(alias), THIRD_HASH)
+            snapshot.assert_called_once()
+            self.assertEqual(self.catalog._mapped_hash_for_path(other), LOCAL_HASH)
+            self.assertEqual(self.catalog.entry_name(LOCAL_HASH), "Original name")
+            self.assertEqual(self.catalog.source_ref(REMOTE_HASH), "https://example.com/elsewhere.pdf")
 
 
 if __name__ == "__main__":

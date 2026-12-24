@@ -25,8 +25,9 @@ export function createReaderText(core) {
     var documentModel = core.documentModel;
     var navigation = core.navigation;
 
-    // Regular requests in flight. Each spreads over several daemon workers;
-    // enough of them keep every worker busy.
+    // Leave room for a newly visible range and a page image. With five
+    // regular requests the first jump can occupy the last connection to
+    // the daemon, leaving a second jump waiting behind offscreen text.
     var SLOTS = 4;
     var RETRIES = 3;
 
@@ -37,6 +38,19 @@ export function createReaderText(core) {
     var waiters = [];
     var finished = false;
     var started = false;
+    var onScreen = null;
+
+    // The positioned text never moves the page frames. Keep just their
+    // identities until the view changes, so the next network response
+    // needn't flush layout for the preceding batch of offscreen lines.
+    function visibleFrames() {
+        if (!onScreen) onScreen = documentModel.visiblePages();
+        return onScreen;
+    }
+    function viewChanged() {
+        onScreen = null;
+        pump();
+    }
 
     function root() { return document.documentElement; }
     function rangeOf(pageNum) { return Math.floor((pageNum - 1) / size); }
@@ -77,9 +91,9 @@ export function createReaderText(core) {
     }
 
     function idle(k) { var range = ranges.get(k); return !!range && range.state === 'pending'; }
-    function visibleRanges() {
+    function visibleRanges(pages) {
         var out = [];
-        documentModel.visiblePages().forEach(function (pf) {
+        pages.forEach(function (pf) {
             if (!documentModel.isTextPending(pf)) return;
             var k = rangeOf(documentModel.pageNumber(pf));
             if (out.indexOf(k) < 0) out.push(k);
@@ -103,9 +117,9 @@ export function createReaderText(core) {
         return best;
     }
 
-    function pump() {
+    function pump(visiblePages) {
         if (!started || finished) return;
-        var visible = visibleRanges();
+        var visible = visibleRanges(visiblePages || visibleFrames());
         var k;
         while (inFlight < SLOTS && (k = nextRange(visible)) != null) load(k);
         // One extra slot for what is on screen now.
@@ -117,13 +131,20 @@ export function createReaderText(core) {
 
     function load(k) {
         var range = ranges.get(k);
+        var released = false;
         range.state = 'loading';
         inFlight++;
         fetch(src + k + '.json', { cache: 'no-store' }).then(function (response) {
             if (!response.ok) throw new Error('HTTP ' + response.status);
             return response.json();
         }).then(function (data) {
-            insert(range, data);
+            // Text is absolutely positioned. Read the visible frames once
+            // before inserting it and fill the vacated slot immediately.
+            var visible = visibleFrames();
+            inFlight--;
+            released = true;
+            pump(visible);
+            insert(range, data, visible);
             range.state = 'done';
         }).catch(function (error) {
             range.tries++;
@@ -136,17 +157,19 @@ export function createReaderText(core) {
                     + range.pages[range.pages.length - 1] + ': ' + error);
             }
         }).then(function () {
-            inFlight--;
+            if (!released) { inFlight--; pump(); }
             settleWaiters();
             checkFinished();
-            pump();
         });
     }
 
-    function insert(range, data) {
+    function insert(range, data, visible) {
         var first = data && data.first;
         var markup = data && data.pages;
         if (!(first > 0) || !Array.isArray(markup)) throw new Error('malformed text range');
+        if (!range.pages.every(function (n) { return typeof markup[n - first] === 'string'; })) {
+            throw new Error('incomplete text range');
+        }
         var done = [];
         for (var i = 0; i < markup.length; i++) {
             var n = first + i;
@@ -160,7 +183,7 @@ export function createReaderText(core) {
             done.push(n);
         }
         if (done.length) {
-            document.dispatchEvent(new CustomEvent('pdf2html-text-ready', { detail: { pages: done } }));
+            document.dispatchEvent(new CustomEvent('pdf2html-text-ready', { detail: { pages: done, visible: visible } }));
         }
     }
 
@@ -170,7 +193,13 @@ export function createReaderText(core) {
         ranges.forEach(function (range) { if (range.state !== 'done' && range.state !== 'failed') open = true; });
         if (open) return;
         finished = true;
+        onScreen = null;
+        documentModel.container().removeEventListener('scroll', viewChanged);
+        document.removeEventListener('pdf2html-page-change', viewChanged);
+        document.removeEventListener('pdf2html-viewport-change', viewChanged);
+        window.removeEventListener('resize', viewChanged);
         root().setAttribute('data-reader-text', 'complete');
+        document.dispatchEvent(new CustomEvent('pdf2html-text-complete'));
         settleWaiters();
     }
 
@@ -194,15 +223,18 @@ export function createReaderText(core) {
         }
         var timer = window.setTimeout(finish, 250);
         document.addEventListener('load', imageLoaded, true);
+        document.addEventListener('pdf2html-raster-ready', imageLoaded, true);
         function finish() {
             window.clearTimeout(timer);
             document.removeEventListener('load', imageLoaded, true);
+            document.removeEventListener('pdf2html-raster-ready', imageLoaded, true);
             start();
         }
         function imageLoaded(event) {
             var img = event.target;
             if (img.matches?.('.pf img.bi') && sharpOnScreen(img)) {
                 document.removeEventListener('load', imageLoaded, true);
+                document.removeEventListener('pdf2html-raster-ready', imageLoaded, true);
                 window.requestAnimationFrame(finish);
             }
         }
@@ -231,8 +263,15 @@ export function createReaderText(core) {
             ranges.get(k).pages.push(n);
         });
         if (!ranges.size) { checkFinished(); return; }
-        document.addEventListener('pdf2html-page-change', pump);
-        if (ranges.size > SLOTS && !document.hidden) startAfterRaster();
+        documentModel.container().addEventListener('scroll', viewChanged, { passive: true });
+        document.addEventListener('pdf2html-page-change', viewChanged);
+        document.addEventListener('pdf2html-viewport-change', viewChanged);
+        window.addEventListener('resize', viewChanged);
+        var large = ranges.size > SLOTS && (!core.daemon?.embedded || core.daemon.warm);
+        // A stream arrives late in navigation. Give the landing image
+        // priority if the server has already supplied its visible text.
+        var streamed = core.daemon?.streamed && !documentModel.visiblePages().some(documentModel.isTextPending);
+        if (!document.hidden && (large || streamed)) startAfterRaster();
         else start();
     }
 
