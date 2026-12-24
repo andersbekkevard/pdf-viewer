@@ -1,0 +1,170 @@
+// Where a drag ends when it is not on text.
+//
+// While the pointer is on a line, Chromium marks what the reader sees. Beside
+// the text it takes the nearest line in a straight distance, and that is
+// often not the one meant:
+//   - to the right of a paragraph's short last line, the line above is
+//     nearer, and the last line falls out of the selection;
+//   - in the gap under a page, the next page is nearer, and a whole column of
+//     it comes along;
+//   - beside slanted text (class `turned`, daemon/reader.py: an axis label, a
+//     table printed sideways) it measures as if every line were level.
+// In those places the end of the selection is moved to the line meant.
+export function createDragEnd(core) {
+    var document = core.document;
+    var window = core.window;
+    var documentModel = core.documentModel;
+
+    var press = null;   // {page, transform, x, y, moved} while the button is down
+    var frame = 0;
+
+    function closest(node, selector) {
+        var el = node && node.nodeType === 1 ? node : node && node.parentElement;
+        return el && el.closest ? el.closest(selector) : null;
+    }
+
+    // A page on the screen, seen along baselines at `angle` radians.
+    function place(page, angle) {
+        var box = page.getBoundingClientRect();
+        return { x: box.x, y: box.y, zoom: box.width / page.offsetWidth || 1, cos: Math.cos(angle), sin: Math.sin(angle) };
+    }
+    // A screen point in a line's own frame: `along` its baseline and `across`
+    // it, from its top-left corner, in page px.
+    function local(line, at, x, y) {
+        var dx = (x - at.x) / at.zoom - parseFloat(line.style.left);
+        var dy = (y - at.y) / at.zoom - parseFloat(line.style.top);
+        return { along: dx * at.cos + dy * at.sin, across: dy * at.cos - dx * at.sin };
+    }
+    // Every candidate line with the pointer's distance along and across it.
+    function measure(page, at, x, y, transform) {
+        var out = [];
+        page.querySelectorAll(transform ? '.turned' : '.t:not(.turned)').forEach(function (line) {
+            if (transform && line.style.transform !== transform) return;
+            var p = local(line, at, x, y), width = line.offsetWidth, height = parseFloat(line.style.fontSize);
+            out.push({
+                line: line, width: width, height: height, left: parseFloat(line.style.left),
+                beside: Math.max(0, -p.along, p.along - width), off: Math.max(0, -p.across, p.across - height),
+            });
+        });
+        return out;
+    }
+    function nearest(lines) {
+        var best = null, least = Infinity;
+        lines.forEach(function (l) {
+            var distance = Math.hypot(l.beside, l.off);
+            if (distance < least) { least = distance; best = l; }
+        });
+        return best;
+    }
+    // The line on the pointer's own row, when it belongs to the column of the
+    // nearest line above or below: it starts within that line and is no
+    // further away than the next row would be.
+    function shortLine(lines, near) {
+        var best = null;
+        lines.forEach(function (l) {
+            if (l === near || !l.beside || l.off > near.off || l.off > l.height / 2) return;
+            if (near.beside || l.left < near.left - 2 * l.height || l.left > near.left + near.width) return;
+            if (Math.abs(parseFloat(l.line.style.top) - parseFloat(near.line.style.top)) > 2.5 * l.height) return;
+            if (!best || l.beside < best.beside) best = l;
+        });
+        return best;
+    }
+
+    // The gap between two characters nearest to the pointer along the line.
+    function caretIn(line, at, x, y) {
+        var target = local(line, at, x, y).along;
+        var walker = document.createTreeWalker(line, window.NodeFilter.SHOW_TEXT);
+        var range = document.createRange();
+        var node, last = null;
+        while ((node = walker.nextNode())) {
+            if (!node.length) continue;
+            var lo = 0, hi = node.length;
+            while (lo < hi) {
+                var mid = (lo + hi) >> 1;
+                range.setStart(node, mid);
+                range.setEnd(node, mid + 1);
+                var r = range.getBoundingClientRect();
+                if (local(line, at, r.x + r.width / 2, r.y + r.height / 2).along < target) lo = mid + 1;
+                else hi = mid;
+            }
+            last = { node: node, offset: lo };
+            if (lo < node.length) break;
+        }
+        return last;
+    }
+
+    // Between two pages the drag has left the one it came from.
+    function pageAt(target, y) {
+        var page = documentModel.pageFromNode(target);
+        if (page) return { page: page, y: y, gap: false };
+        var above = null, below = null;
+        documentModel.visiblePages().forEach(function (pf) {
+            var box = pf.getBoundingClientRect();
+            if (box.bottom <= y) above = { page: pf, y: box.bottom - 1, gap: true };
+            else if (box.top > y && !below) below = { page: pf, y: box.top + 1, gap: true };
+        });
+        if (!above || !below) return null;
+        return documentModel.pageNumber(press.page) >= documentModel.pageNumber(below.page) ? below : above;
+    }
+
+    function follow() {
+        frame = 0;
+        if (!press || !press.moved) return;
+        var selection = window.getSelection();
+        if (!selection || !selection.anchorNode || !documentModel.pageFromNode(selection.anchorNode)) return;
+        var target = document.elementFromPoint(press.x, press.y);
+        var caret = null, at, near;
+        if (press.transform) {
+            if (closest(target, '.turned')) return;
+            var angle = parseFloat((/rotate\((-?[\d.]+)deg\)/.exec(press.transform) || [])[1]) * Math.PI / 180;
+            if (isNaN(angle)) return;
+            at = place(press.page, angle);
+            near = nearest(measure(press.page, at, press.x, press.y, press.transform));
+            caret = near && caretIn(near.line, at, press.x, press.y);
+        } else {
+            if (closest(target, '.t')) return;
+            var spot = target && pageAt(target, press.y);
+            if (!spot) return;
+            at = place(spot.page, 0);
+            var lines = measure(spot.page, at, press.x, spot.y, '');
+            near = nearest(lines);
+            var own = near && shortLine(lines, near);
+            if (!near || !(own || spot.gap)) return;
+            var line = (own || near).line;
+            if (line.dir === 'rtl') return;
+            caret = caretIn(line, at, press.x, spot.y);
+        }
+        if (caret) selection.extend(caret.node, caret.offset);
+    }
+
+    function onMouseDown(event) {
+        press = null;
+        if (event.button !== 0 || event.detail !== 1) return;
+        var page = documentModel.pageFromNode(event.target);
+        var turned = closest(event.target, '.turned');
+        if (page) press = { page: page, transform: turned ? turned.style.transform : '', x: event.clientX, y: event.clientY, moved: false };
+    }
+    function onMouseMove(event) {
+        if (!press) return;
+        if (!(event.buttons & 1)) { press = null; return; }
+        press.x = event.clientX;
+        press.y = event.clientY;
+        press.moved = true;
+        // After Chromium's own step for this movement, before it is painted.
+        if (!frame) frame = window.requestAnimationFrame(follow);
+    }
+    function onMouseUp() {
+        if (frame) window.cancelAnimationFrame(frame);
+        follow();
+        press = null;
+    }
+
+    function mount() {
+        document.addEventListener('mousedown', onMouseDown, true);
+        window.addEventListener('mousemove', onMouseMove, true);
+        window.addEventListener('mouseup', onMouseUp, true);
+        window.addEventListener('blur', function () { press = null; });
+    }
+
+    return { mount: mount };
+}

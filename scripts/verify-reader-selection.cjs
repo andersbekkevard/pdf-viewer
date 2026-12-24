@@ -89,6 +89,8 @@ module.exports = async function(page, base, record) {
     await page.keyboard.press('ControlOrMeta+c');
     const copied=await page.evaluate(()=>navigator.clipboard.readText());
     record('reader page-spanning native copy equals the selected text',copied===spanning.text);
+    record('reader native copy carries the words only, not the see-through text layer',
+      (await page.evaluate(async ()=>(await navigator.clipboard.read()).flatMap(i=>i.types))).join()==='text/plain');
     const hyphen=await page.evaluate(()=>{
       const lines=[...document.querySelectorAll('#pf4 .t')];
       const a=lines.find(l=>l.textContent==='hyphen-'), b=lines.find(l=>l.textContent==='ated unchanged');
@@ -141,6 +143,21 @@ module.exports = async function(page, base, record) {
     record('reader drag from a caption into the chart takes no lines above it', up.length>0 && !/S\d\d/.test(up), JSON.stringify(up));
     const slope = await dragOn([184,536],[214,566]);
     record('reader drag along a slanted label marks that label', slope.length>5 && 'First method'.includes(slope), JSON.stringify(slope));
+    // S13 is short: beside its end the line above is nearer to the pointer.
+    const short = await dragOn([80,276],[180,296]);
+    record('reader drag released right of a short last line keeps that line', /S13 short line\.$/.test(short.trim()), JSON.stringify(short));
+    // A long page break: released in the gap under page 7, in its second column.
+    await page.evaluate(()=>{ const root=document.getElementById('page-container'); root.scrollTop += document.getElementById('pf7').getBoundingClientRect().bottom-root.getBoundingClientRect().top-500; });
+    await page.waitForTimeout(400);
+    const seven = await page.evaluate(() => { const r=document.getElementById('pf7').getBoundingClientRect(), n=document.getElementById('pf8').getBoundingClientRect(); return {x:r.x, y:r.y, z:r.width/600, gap:(r.bottom+n.top)/2}; });
+    await page.evaluate(()=>getSelection().removeAllRanges());
+    await page.mouse.move(seven.x+325*seven.z, seven.y+716*seven.z); await page.mouse.down();
+    await page.mouse.move(seven.x+360*seven.z, seven.y+716*seven.z, {steps:3}); await page.mouse.move(seven.x+400*seven.z, seven.gap, {steps:6});
+    await page.waitForTimeout(60); await page.mouse.up();
+    const under = await page.evaluate(()=>getSelection().toString());
+    record('reader drag released in the gap under a page stays on that page', under.length>0 && !under.includes('N8'), JSON.stringify(under));
+    await page.evaluate(()=>{ const pf=document.getElementById('pf6'), root=document.getElementById('page-container'); root.scrollTop += pf.getBoundingClientRect().top-root.getBoundingClientRect().top-8; });
+    await page.waitForTimeout(400);
     const beside = await dragOn([184,536],[235,560]);
     record('reader drag along a slanted label that ends beside it stays on it', beside.length>5 && 'First method'.includes(beside), JSON.stringify(beside));
     const axis = await dragOn([97,510],[125,440]);

@@ -39,6 +39,7 @@ c.showPage()
 c.setFont('Helvetica', 11)
 for row in range(12):
     c.drawString(50, 720 - row * 20, f'S{row+1:02d} a line of ordinary text that runs across the page')
+c.drawString(50, 480, 'S13 short line.')
 c.drawString(50, 180, 'Caption under the chart.')
 def slanted(x, y, angle, text, size=11):
     c.saveState(); c.translate(x, y); c.rotate(angle); c.setFont('Helvetica', size)
@@ -47,4 +48,11 @@ slanted(100, 260, 90, 'Accuracy in percent')
 for i, name in enumerate(('First method', 'Second method', 'Third method')):
     slanted(180 + i * 90, 250, -45, name)
 slanted(120, 480, 50, 'DRAFT', 90)
-c.showPage(); c.save()
+c.showPage()
+for page in (7, 8):   # two columns, for the gap between two pages
+    c.setFont('Helvetica', 11)
+    for x, col in ((50, 'a'), (320, 'b')):
+        for row in range(34):
+            c.drawString(x, 720 - row * 20, f'N{page}{col}{row+1:02d} words in a narrow column')
+    c.showPage()
+c.save()

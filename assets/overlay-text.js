@@ -181,6 +181,19 @@ export function createTextInteraction(core) {
     }
 
     // ---------------------------------------------------------------- clipboard
+    // The browser's own copy adds the markup of the text layer: see-through
+    // text in a fallback font at fixed places. An editor that keeps
+    // formatting pastes that as invisible or misplaced text, so only the
+    // words are copied.
+    function onCopy(event) {
+        var sel = window.getSelection();
+        if (event.defaultPrevented || !event.clipboardData || !selectionPageSpan(sel)) return;
+        if (core.isInputTarget && core.isInputTarget(event.target)) return;
+        event.clipboardData.setData('text/plain', sel.toString());
+        event.preventDefault();
+    }
+    document.addEventListener('copy', onCopy);
+
     function writeClip(text) {
         if (!text) return Promise.resolve(false);
         var value = String(text);
