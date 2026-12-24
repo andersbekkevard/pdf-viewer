@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import pathlib
+import re
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+import main  # noqa: E402
 import pdfium_doc  # noqa: E402
 import reader  # noqa: E402
 from catalog import CacheCatalog  # noqa: E402
@@ -110,6 +112,9 @@ class AddressTest(unittest.TestCase):
         self.assertEqual(reader.slug("Auditable Human–Agent Teams: X-Ray Café"), "auditable-human-agent-teams-x-ray-cafe")
         self.assertEqual(reader.slug("∑∏"), "")
         self.assertEqual(reader.slug("OCR"), "ocr-pdf")
+        for route in main.app.routes:  # a title must not land on a route of its own document
+            if name := re.fullmatch(r"/r/\{hash_\}/([a-z]+)", getattr(route, "path", "")):
+                self.assertNotEqual(reader.slug(name[1]), name[1])
 
     def test_a_long_title_is_cut_at_a_word(self):
         out = reader.slug("The Optimizer Is the Agent: Reasoning-Driven Search across Prompts, Programs, "

@@ -89,7 +89,7 @@ font-family:sans-serif;font-kerning:none;font-variant-ligatures:none;cursor:text
 """
 
 # Path segments after `/r/<hash>/` that are routes, never a document's slug.
-_RESERVED_SLUGS = {"ocr", "icon", "text", "p"}
+_RESERVED_SLUGS = {"ocr", "icon", "text", "p", "dest"}
 SLUG_MAX_LEN = 72
 # Tab icon: a figure cut from the document (pdfium_doc.figure_icon), else a
 # monogram. Bump when either changes, so cached icons are rebuilt.
