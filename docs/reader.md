@@ -460,7 +460,8 @@ every page for native find; only raster ownership changes.
   comes near again), `unloaded`.
 - **Workers.** Background work (text ranges, OCR preparation) never takes
   the last free worker, so a raster asked for while a book's text is being
-  extracted, on every first open, starts at once.
+  extracted, on every first open, starts at once. A worker ends when its daemon
+  does, also when that was killed.
 - **Idle workers.** macOS compresses or swaps out a worker that has been idle
   for a while, and the first page then waits for its memory to come back.
   After five minutes without work, a web request that looks like a PDF makes

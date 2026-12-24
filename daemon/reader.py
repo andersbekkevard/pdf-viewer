@@ -338,6 +338,15 @@ def ocr_workers() -> int:
         return 2
 
 
+def _start_worker() -> None:
+    """Set up a worker process. Its queue stays open when the daemon is
+    killed, so it would wait for work for ever: end with the daemon."""
+    parent = multiprocessing.parent_process()
+    threading.Thread(target=lambda: (parent.join(), os._exit(0)), daemon=True).start()
+    if sys.platform == "darwin":
+        pdfium_doc.warm_standard_fonts()
+
+
 def _worker_ready() -> bool:
     """Import the worker's native scanner before any document is opened."""
     return pdfium_doc.NATIVE_TEXT
@@ -394,7 +403,7 @@ class Reader:
             if self._pool is None:
                 self._pool = concurrent.futures.ProcessPoolExecutor(
                     max_workers=self.workers, mp_context=multiprocessing.get_context("spawn"),
-                    initializer=pdfium_doc.warm_standard_fonts if sys.platform == "darwin" else None)
+                    initializer=_start_worker)
             return self._pool
 
     def start_workers(self) -> None:
