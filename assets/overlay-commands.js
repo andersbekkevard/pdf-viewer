@@ -435,10 +435,11 @@ export function createCommandSurface(core) {
         document.body.appendChild(wrap);
 
         var input = document.getElementById('pdf2html-palette-input');
-        var state = { matches: [], idx: -1 };
+        var state = { matches: [], idx: -1, typed: false };
 
         function computeMatches() {
             var v = input.value;
+            state.typed = false;
             // Empty input → no suggestions: the palette opens clean and
             // starts suggesting on the first keystroke.
             if (v.length === 0) { state.matches = []; state.idx = -1; return; }
@@ -453,6 +454,7 @@ export function createCommandSurface(core) {
                 // alias of a command that needs an argument is not complete
                 // yet (`:p`).
                 if (exact && exact.requiresArg && exact.name !== commandNeedle) exact = null;
+                state.typed = !!exact;
                 state.matches = COMMANDS
                     .filter(function (c) {
                         if (c === exact) return false;
@@ -600,6 +602,7 @@ export function createCommandSurface(core) {
             }
             var n = state.matches.length;
             state.idx = ((state.idx + delta) % n + n) % n;
+            state.typed = false;
             // Fill input with the match; don't recompute (we want cycling to
             // stay in the current set of candidates).
             input.value = state.matches[state.idx].value;
@@ -642,7 +645,8 @@ export function createCommandSurface(core) {
                 var match = state.idx >= 0 ? state.matches[state.idx] : null;
                 acceptMatchOrRun(match);
             } else if (ev.key === 'Tab') {
-                ev.preventDefault(); cycleMatch(ev.shiftKey ? -1 : 1);
+                // The first Tab after a name typed in full completes that name.
+                ev.preventDefault(); cycleMatch(ev.shiftKey ? -1 : state.typed ? 0 : 1);
             } else if (ev.ctrlKey && !ev.metaKey && !ev.altKey
                        && (ev.key === 'j' || ev.key === 'J')) {
                 ev.preventDefault(); cycleMatch(1);

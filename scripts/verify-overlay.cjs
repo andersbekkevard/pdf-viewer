@@ -655,6 +655,16 @@ async function main() {
       await palette('pin 1');
       record(':pin N goes back to the pin', (await chapterOf()) === prev, String(await chapterOf()));
       await palette('unpin 1');
+      const tabbed = [];
+      for (const name of ['f', 'pin']) {
+        await blurToDocument();
+        await page.keyboard.press(':');
+        await page.locator('#pdf2html-palette-input').fill(name);
+        await page.keyboard.press('Tab');
+        tabbed.push(await page.locator('#pdf2html-palette-input').inputValue());
+        await page.keyboard.press('Escape');
+      }
+      record('Tab completes a name typed in full', tabbed.join() === 'finger,pin', tabbed.join());
       await page.unroute('**/entry/*/disabled');
     }
 

@@ -132,9 +132,9 @@ DEST_PDF = _pdf([
     b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /CropBox [82 97 513 747] >>",
     b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /CropBox [82 97 513 747] >>",
     b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Rotate 90 >>",
-    b"<< /Type /Outlines /First 8 0 R /Last 14 0 R /Count 7 >>",
+    b"<< /Type /Outlines /First 8 0 R /Last 15 0 R /Count 8 >>",
     *(b"<< /Title (%s) /Parent 7 0 R /Dest %s %s >>" % (
-        title, dest, b"/Next %d 0 R" % (number + 1) if number < 14 else b"")
+        title, dest, b"/Next %d 0 R" % (number + 1) if number < 15 else b"")
       for number, (title, dest) in enumerate((
           (b"point", b"[4 0 R /XYZ 100 500 0]"),
           (b"height", b"[5 0 R /FitH 500]"),
@@ -142,7 +142,8 @@ DEST_PDF = _pdf([
           (b"page", b"[4 0 R /Fit]"),
           (b"open point", b"[5 0 R /XYZ null null null]"),
           (b"open height", b"[5 0 R /FitH null]"),
-          (b"turned", b"[6 0 R /XYZ 100 500 0]")), start=8)),
+          (b"turned", b"[6 0 R /XYZ 100 500 0]"),
+          (b"turned box", b"[6 0 R /FitR 100 200 300 500]")), start=8)),
 ])
 
 
@@ -170,6 +171,7 @@ class DestinationTest(unittest.TestCase):
             "open point": (3, None, None),  # the page top, never its foot
             "open height": (3, None, None),
             "turned": (4, 500, 100),
+            "turned box": (4, 200, 100),   # the box's own top-left as shown
         })
 
     def test_links(self):
