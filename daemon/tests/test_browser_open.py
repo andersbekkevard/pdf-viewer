@@ -150,6 +150,17 @@ class BrowserOpenTests(unittest.IsolatedAsyncioTestCase):
                 response = await asyncio.wait_for(tab, 3)
                 self.assertEqual(response.headers["location"], target)
 
+    async def test_an_error_about_another_query_shows_the_sites_answer(self):
+        main._remember_gated_host(SOURCE)
+        sources.save(PDF, SOURCE, "", self.root / self.hash / "_source")
+        self.catalog.register(self.hash, SOURCE + "?d=1", "notes")
+        for query, target in (("?d=1", f"/r/{self.hash}/"), ("?d=2", SOURCE + "?d=2&_pdfvw=passthrough")):
+            tab = self.tab(SOURCE + query)
+            got = await asyncio.wait_for(self.claim(SOURCE + query), 3)
+            await self.answer(got, b"", {"X-Fetch-Error": "HTTP 404"})
+            response = await asyncio.wait_for(tab, 3)
+            self.assertEqual(response.headers["location"], target)
+
     async def test_non_pdf_upload_is_not_stored(self):
         main._remember_gated_host(SOURCE)
         tab = self.tab()

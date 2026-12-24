@@ -231,6 +231,7 @@
     // explicit page request and must win over that document's saved state.
     const resuming = !!location.hash && history.state?.pdfvFragment === location.hash;
     const requestedHash = resuming ? '' : location.hash;
+    const keptPlace = resuming ? history.state.pdfvPlace : null;
     const pageUrl = location.href.split('#')[0];
     const requestedPage = pageNumber(requestedHash);
     // Read the viewport before attaching the opening message. Otherwise
@@ -300,22 +301,23 @@
     }
 
     // The daemon keeps one position per document, the last one read in any
-    // tab. A tab that is loaded again goes back to its own place, which
-    // survives in its session storage (also through a restart of Chrome).
-    const PLACE = 'pdfv-place:';
+    // tab. A tab that is loaded again goes back to its own place, kept in its
+    // history entry: that survives a restart of Chrome, and the site's other
+    // pages cannot read it. At most one write in 600 ms, the first at once.
+    let place = null, placeTimer = 0, placedAt = 0;
 
     function rememberPlace(hash, body) {
-        try { sessionStorage.setItem(PLACE + hash, JSON.stringify(JSON.parse(body).value)); } catch (_) {}
+        try { place = { hash, position: JSON.parse(body).value }; } catch (_) { return; }
+        const wait = placedAt + 600 - Date.now();
+        if (wait <= 0 || document.visibilityState === 'hidden') writePlace();
+        else placeTimer ||= setTimeout(writePlace, wait);
     }
 
-    async function withOwnPlace({ hash, state, landing }, client) {
-        let value = null;
-        try { value = resuming && !landing && JSON.parse(sessionStorage.getItem(PLACE + hash)); } catch (_) {}
-        if (!value) return state;
-        // A large shell comes without the state; the overlay would ask next.
-        state ||= await client.fetch('/entry/' + hash + '/state', { cache: 'no-store' })
-            .then((r) => r.ok ? r.json() : null).catch(() => null);
-        return state && { ...state, position: { value, ts: Date.now() } };
+    function writePlace() {
+        clearTimeout(placeTimer);
+        placeTimer = 0;
+        placedAt = Date.now();
+        try { history.replaceState({ ...history.state, pdfvPlace: place }, ''); } catch (_) {}
     }
 
     // The fragment Vimium's exclusion rule matches, from the first moment.
@@ -579,7 +581,7 @@
         return initial;
     }
 
-    function createTransport(client, stored, readerPath, warm, initial, readerState) {
+    function createTransport(client, stored, readerPath, warm, initial, { state: readerState, landing }) {
         const query = new URLSearchParams(readerPath.includes('?') ? readerPath.slice(readerPath.indexOf('?') + 1) : '');
         // The bridge iframe goes away with the document. In particular
         // it cannot reliably deliver the pagehide write on a quick switch.
@@ -619,6 +621,7 @@
             streamed: !!stream,
             sourceRef: query.get('local') || (/^https?:/.test(pageUrl) ? pageUrl : ''),
             readerState,
+            ownPlace: !landing && keptPlace?.hash === entryHash ? keptPlace.position : null,
             storage: createStorage(stored),
             query,
             location: {
@@ -865,13 +868,12 @@
             return;
         }
         const body = prepareShell(found.shell, client);
-        const [[host, overlay], stored, readerState] = await Promise.all([modules, storage,
-            withOwnPlace(found, client), styles]);
+        const [[host, overlay], stored] = await Promise.all([modules, storage, styles]);
         // Mount with the saved theme and zoom before the browser can
         // present the unstyled or unscaled frames.
         if (found.landing) mountDuringStream(body, found, client, shell => mounted.resolvePageSizes(shell));
         else document.body.replaceWith(body);
-        host.connect(createTransport(client, stored, found.reader, found.warm, initial, readerState));
+        host.connect(createTransport(client, stored, found.reader, found.warm, initial, found));
         finishOpening();
         const mounted = overlay.mountOverlay();
         // A cached first page may already be visible before the handshake.

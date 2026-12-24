@@ -314,8 +314,9 @@ corrupt or mismatched records and sources cause an unconditional download.
 A server without validators also needs a full download. A 200 replaces the
 validator record, including clearing validators omitted in that response.
 
-Failed fetches leave the stored PDF intact. An address that answers with an
-error (an expired signed link, a document taken down) opens the stored copy.
+Failed fetches leave the stored PDF intact. When the very address it came from
+answers with an error (an expired signed link, a document taken down), the
+stored copy opens.
 A 401 or a page in place of the PDF follows the normal native/sign-in fallback,
 except for a document opened from the library
 ([in-place.md](in-place.md#between-the-two-addresses)).

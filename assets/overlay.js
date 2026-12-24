@@ -78,7 +78,7 @@ export let mountOverlay;
         // extension's (`#page=<n>`), and the page asked for comes from there.
         var navigation = createNavigation(withBase({
             location: daemon.location, history: daemon.history, documentState: documentState, entryHash: entryHash,
-            documentModel: documentModel,
+            documentModel: documentModel, ownPlace: documentState.validPosition(daemon.ownPlace),
         }));
         var scrollOff = createScrollOff(withBase({ performance: performance, prefs: prefs, documentModel: documentModel }));
         var toast = createToast(base);

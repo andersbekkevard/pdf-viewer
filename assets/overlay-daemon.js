@@ -13,6 +13,7 @@
 //
 //   embedded          true at a PDF's own address
 //   readerState       optional daemon snapshot for the initial position, zoom and marks
+//   ownPlace          optional position of this tab before it was loaded again
 //   fetch(url, init)  a daemon path → Response
 //   storage           getItem/setItem/removeItem (preferences, local state)
 //   query             the reader address's own query (`local`, `stamp`)

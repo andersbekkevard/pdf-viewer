@@ -217,7 +217,8 @@ returns.
 The daemon keeps one position per document, the last one read in any tab, and
 a newly opened tab starts there. A tab that is loaded again (reload, Back, a
 restart of Chrome) returns to its own place instead, which the page script
-keeps in the tab's `sessionStorage`.
+keeps in the history entry's state (`pdfvPlace`). Returning there does not
+change the shared position; reading on does.
 
 Anders Vimium checks the reader's representation and page counter at key
 time. Only normal mode passes reader keys. The fork acknowledges a
@@ -239,9 +240,9 @@ focus to the page, triggering a fresh address check.
 - When that address fails (offline, a redirect to a sign-in page or a page in
   place of the PDF), or a cached document's URL fails on a direct visit, the
   tab goes to the daemon's page with `_pdfvw=local`, which the page script
-  leaves alone. A cached document whose address answers with an error other
-  than 401 is read from the stored copy, at its own address when the error has
-  a body.
+  leaves alone. When the very address a document was stored from answers with
+  an error other than 401, the stored copy is read, at that address when the
+  error has a body. Another query on the same path shows the site's answer.
 - A local file that was moved or deleted has no address of its own any more:
   the daemon's page shows the stored snapshot.
 - A local file moves to its `file://` address only when the extension has

@@ -446,13 +446,20 @@ function dynamicRules(worker) {
 
 // Commits of the main frame, so a check can tell a direct reader open from a
 // detour through the native viewer. The page script's own `#page=<n>`
-// fragment (history.replaceState) is the same document, not another commit.
+// fragment and place (history.replaceState) are the same document, not another
+// commit, also for the document already open: it counts once it is requested again.
 function trackCommits(page) {
   const commits = [];
   commits.times = [];
+  let open = page.url().split('#')[0];
+  page.on('request', (request) => {
+    if (request.isNavigationRequest() && request.url().split('#')[0] === open) open = null;
+  });
   page.on('framenavigated', (frame) => {
     if (frame !== page.mainFrame()) return;
     const url = frame.url(), last = commits[commits.length - 1];
+    if (url.split('#')[0] === open) return;
+    open = null;
     if (last && last.split('#')[0] === url.split('#')[0]) return;
     commits.push(url); commits.times.push(Date.now());
   });
@@ -1200,10 +1207,19 @@ async function checkComingBack(context, worker, tmp, { cache, restart }) {
     const hash = await waitFor(() => readerHash(tab), 10000);
     return hash && await painted(tab) ? hash : null;
   };
+  // From the library: the tab tries the document's own address first, and
+  // comes to rest there or at the stored copy.
+  const fromDaemon = async (hash) => {
+    await gotoLoose(page, `${VIEWER}/r/${hash}/`);
+    await waitFor(() => !page.url().startsWith(VIEWER) || page.url().includes('_pdfvw=local'), 10000);
+    await sleep(1000);
+    return await waitFor(() => readerHash(page), 10000) === hash && await painted(page) ? hash : null;
+  };
   // An opened address gets its rule at the worker's next sync, every 30 s.
   const known = (count, pathname) => waitFor(async () => {
     await worker.evaluate(() => syncCachedRules());
-    return (await dynamicRules(worker)).filter((r) => (r.condition.regexFilter || '').includes('again/' + pathname)).length === count;
+    return (await dynamicRules(worker)).filter((r) => (r.condition.urlFilter || r.condition.regexFilter)
+      .includes('again/' + pathname)).length === count;
   }, 8000);
 
   // ------------------------------------------------ expired, removed, moved
@@ -1213,15 +1229,19 @@ async function checkComingBack(context, worker, tmp, { cache, restart }) {
     await known(1, 'signed');
     serve('signed', Buffer.from('<Error><Code>AccessDenied</Code></Error>'), 403, 'application/xml');
     const direct = await open(link('signed') + '?X-Amz-Signature=one');
-    const fromLibrary = await open(`${VIEWER}/r/${signed}/`);
+    const fromLibrary = await fromDaemon(signed);
     check('an expired link opens the stored copy, at its address and from the library',
       signed && direct === signed && fromLibrary === signed, JSON.stringify({ signed, direct, fromLibrary, url: page.url() }));
     serve('signed', Buffer.alloc(0), 410, 'text/plain');
+    await gotoLoose(page, link('signed') + '?d=another');
+    await sleep(3000);
+    check('an error about another query of the same path is the site\'s to show', !await readerHash(page), page.url());
+    await page.goto('about:blank');
     check('an address that answers with an empty error opens the stored copy',
       await open(link('signed') + '?X-Amz-Signature=one') === signed, page.url());
     serve('signed', Buffer.from('<!doctype html><title>Sign in</title>Sign in'), 200, 'text/html');
     check('a document from the library whose address shows a page opens the stored copy',
-      await open(`${VIEWER}/r/${signed}/`) === signed, page.url());
+      await fromDaemon(signed) === signed && page.url().includes('_pdfvw=local'), page.url());
   });
 
   // ------------------------------------------------------ one path, many documents
@@ -1240,6 +1260,15 @@ async function checkComingBack(context, worker, tmp, { cache, restart }) {
     check('documents told apart by ?id= stay two documents with their own places',
       paperA && paperB && paperA !== paperB && againA === paperA && freshB === 1 && Boolean(await onPage(page, 5)),
       JSON.stringify({ paperA, paperB, againA, freshB, at: await pageAt(page) }));
+    // Addresses past Chrome's limit on a regex must not cost the others their
+    // rules: the set goes in whole and is not installed again at every sync.
+    const deep = 'deep/' + 'a-rather-long-folder-name/'.repeat(12) + 'paper.pdf';
+    serve(deep, plainPdf('Deep', 2));
+    const far = await open(link(deep));
+    const named = await open(link('view') + '?id=' + 'Q7'.repeat(90) + '&context=faculty_scholarship');
+    const both = far && named && await known(1, 'deep') && await known(3, 'view');
+    check('long addresses get their rules without a reinstall at every sync',
+      Boolean(both) && await worker.evaluate(() => _appliedRulesKey !== null), JSON.stringify({ far, named, both }));
   });
 
   // ------------------------------------------------------------- odd files
@@ -1293,17 +1322,23 @@ async function checkComingBack(context, worker, tmp, { cache, restart }) {
     await open(link('long.pdf'), second);
     await scrollTo(second, 30);
     await settled(second, 30);
-    const third = await context.newPage();
-    await open(link('long.pdf'), third);
-    const shared = await onPage(third, 30);
-    await third.close();
     await page.bringToFront();
     await page.reload({ waitUntil: 'commit' }).catch(() => {});
     await painted(page);
     const own = await onPage(page, 5);
     await second.close();
+    await sleep(1000);
+    const untouched = await position(long) === 30;
+    const third = await context.newPage();
+    await open(link('long.pdf'), third);
+    const shared = await onPage(third, 30);
+    await third.close();
+    await page.bringToFront();
+    await scrollTo(page, 7);
+    const readOn = await waitFor(async () => await position(long) === 7, 4000);
     check('two tabs of one document each keep their place on reload; a new tab gets the last one read',
-      Boolean(own && shared), JSON.stringify({ own, shared, at: await pageAt(page) }));
+      Boolean(own && untouched && shared && readOn),
+      JSON.stringify({ own, untouched, shared, readOn, at: await pageAt(page), saved: await position(long) }));
   });
 
   // ---------------------------------------------------------- local files
@@ -1342,7 +1377,8 @@ async function checkComingBack(context, worker, tmp, { cache, restart }) {
       return image?.complete && image.naturalWidth > 1 && !!frame.querySelector('.t');
     }).catch(() => false), 12000);
     check('a page scrolled to while the daemon restarts still appears', Boolean(appeared));
-    check('a PDF opened while the daemon restarts is read in place', Boolean(opened), meanwhile.url());
+    const inPlace = meanwhile.url().startsWith(link('meanwhile.pdf')) || !await worker.evaluate(() => streamPdfs);
+    check('a PDF opened while the daemon restarts is read in place', Boolean(opened) && inPlace, meanwhile.url());
     await meanwhile.close();
   });
 
@@ -1431,6 +1467,7 @@ async function main() {
           await during();
           daemon = await startDaemon(tmp);
         } });
+        if (results.some(ok => !ok)) throw Error('coming-back checks failed');
         return;
       }
       const nativeStream = await worker.evaluate(() => !!(chrome.mimeHandler && chrome.runtime.getManifest().mime_types_handler));

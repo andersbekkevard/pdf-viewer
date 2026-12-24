@@ -913,9 +913,12 @@ async def extension_open_put(
     if error:
         print(f"browser open: extension could not fetch {op.source_ref}: {error[:300]}", flush=True)
         # A link that has expired or a document taken down since: read the
-        # stored copy. A sign-in page (not a PDF, or 401) is the site's to show.
+        # copy stored from this very address. Another query on the same path
+        # may mean another document. A sign-in page (not a PDF, or 401) is the
+        # site's to show.
         refused = re.match(r"HTTP (4|5)\d\d$", error) and error != "HTTP 401"
-        stored = refused and catalog.cached_source(op.hash) is not None
+        stored = (refused and catalog.source_ref(op.hash) == op.source_ref
+                  and catalog.cached_source(op.hash) is not None)
         with _opens_cond:
             _finish_open(op, _reader_target(op.hash) if stored else with_passthrough(op.url))
         return {"accepted": True}

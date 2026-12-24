@@ -248,5 +248,6 @@ export function createDocumentState(core) {
     }
     function onChange(key, fn) { (listeners[key] = listeners[key] || []).push(fn); }
 
-    return { get: get, set: set, onChange: onChange, ready: ready, hasHash: function () { return !!hash; } };
+    return { get: get, set: set, onChange: onChange, ready: ready, hasHash: function () { return !!hash; },
+        validPosition: position };
 }

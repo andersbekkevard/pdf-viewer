@@ -311,6 +311,9 @@ export function createNavigation(core) {
         if (!entryHash() || !root) return;
         var hashPage = documentModel.pageNumberFromHash(location.hash);
         if (!documentModel.page(hashPage)) hashPage = null;
+        // A tab that was loaded again returns to its own place. That is not
+        // reading: the shared position stays until the reader moves.
+        var own = !hashPage && core.ownPlace && documentModel.page(core.ownPlace.page) ? core.ownPlace : null;
         function stripHash() {
             try { history.replaceState(null, '', location.pathname + location.search); } catch (_) {}
         }
@@ -351,8 +354,8 @@ export function createNavigation(core) {
         if (hashPage) restore({ page: hashPage });
         else {
             if (location.hash) stripHash();
-            restore(documentState.get('position'));
-            documentState.onChange('position', function () { restore(documentState.get('position')); });
+            restore(own || documentState.get('position'));
+            if (!own) documentState.onChange('position', function () { restore(documentState.get('position')); });
         }
 
         var timer = null, dirty = false;
@@ -360,6 +363,7 @@ export function createNavigation(core) {
         function flush() {
             if (timer) { clearTimeout(timer); timer = null; }
             if (pending || (!dirty && root.scrollTop === savedTop && root.scrollLeft === savedLeft)) return;
+            if (own && !moved && !leftLanding()) return;
             var value = previewOrigin || readingPosition();
             if (!value) return;
             dirty = false;

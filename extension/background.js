@@ -78,6 +78,15 @@ function escapeRegex(s) {
     return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+const _regexFits = new Map();
+async function regexFits(regex) {
+    if (regex.length < 100) return true;
+    if (!_regexFits.has(regex)) {
+        _regexFits.set(regex, (await chrome.declarativeNetRequest.isRegexSupported({ regex })).isSupported);
+    }
+    return _regexFits.get(regex);
+}
+
 // Serialize syncs — multiple listeners (onInstalled, onStartup, top-level
 // call, alarm) can fire within milliseconds of each other on extension load.
 // Without this, two concurrent calls both read getDynamicRules() → [], both
@@ -147,10 +156,14 @@ async function _runSync() {
         // The exact navigation URL, whatever its query (signed URLs), except
         // for the items that say which document it is (`?id=…`).
         const hostPath = entry.host + entry.path;
-        const items = (entry.query || []).map((item) => `(?:[^#]*&)?${escapeRegex(item)}`).join('&');
-        const regexFilter = `^https?://${escapeRegex(hostPath)}${items ? `\\?${items}(?:[&#].*)?` : '(?:[?#].*)?'}$`;
-        if (!isAscii(regexFilter)) {
-            console.warn('pdf_viewer: non-ASCII in regex — skipping rule for', hostPath);
+        const regexFilter = `^https?://${escapeRegex(hostPath)}(?:[?#].*)?$`;
+        let filter = { regexFilter };
+        // Chrome limits the memory of a regex, which one with a long address
+        // or with query items exceeds. `^` is a separator or the end.
+        if (entry.query) filter = { urlFilter: `://${hostPath}?*${entry.query.join('^*')}^` };
+        else if (!await regexFits(regexFilter)) filter = { urlFilter: `://${hostPath}^` };
+        if (!isAscii(hostPath + (entry.query || ''))) {
+            console.warn('pdf_viewer: non-ASCII in filter — skipping rule for', hostPath);
             continue;
         }
         addRules.push({
@@ -160,7 +173,7 @@ async function _runSync() {
                 ? { type: 'allow' }
                 : { type: 'modifyHeaders', responseHeaders: REWRITE_HEADERS },
             condition: {
-                regexFilter,
+                ...filter,
                 resourceTypes: ['main_frame'],
                 requestMethods: ['get'],
                 // Use the fresh response for PDFs. Retain cached fallback
@@ -569,6 +582,9 @@ async function openThroughBrowser(address) {
 
 const DAEMON_DOWN_RULE_ID = 900;
 let _daemonDown = null;   // unknown after a service-worker start
+chrome.declarativeNetRequest.getSessionRules().then((rules) => {
+    if (_daemonDown === null && rules.some((rule) => rule.id === DAEMON_DOWN_RULE_ID)) _daemonDown = true;
+}).catch(() => {});
 let _daemonDownUpdate = Promise.resolve();
 // launchd starts the daemon again within seconds. A PDF opened meanwhile waits
 // for it (bridge.js, RESTART_MS), so only a longer silence counts as down.
@@ -678,6 +694,12 @@ function movedTo({ tabId, url }) {
     return moved && Date.now() - moved.at < MOVE_WATCH_MS && sameUrl(url.split('#')[0], moved.url) ? moved : null;
 }
 
+// Tab id → when it was sent to a stored copy. The page it is leaving may have
+// started to look for its reader, and would answer with an address of its own.
+const _leaving = new Map();
+const LEAVING_MS = 5000;
+const leaving = (tabId) => Date.now() - (_leaving.get(tabId) || 0) < LEAVING_MS;
+
 const localReader = (hash) => `${VIEWER}/r/${hash}/?${LOCAL}`;
 
 async function moveToOwnAddress(tabId, hash, page) {
@@ -721,14 +743,22 @@ async function cachedHashFor(url) {
     }
 }
 
-async function fallBackToDaemonPage(details, why) {
+// `exact`: only for the very address the copy came from. One path can serve
+// many documents, and an error may be about another one.
+async function fallBackToDaemonPage(details, why, exact = false) {
     if (details.tabId < 0 || isDaemonPage(details.url) || details.url.includes(PASSTHROUGH)) return;
     const moved = movedTo(details);
     _moved.delete(details.tabId);
     const hash = moved ? moved.hash : await cachedHashFor(details.url);
     if (!hash) return;
+    if (exact && !moved) {
+        const stored = await fetch(`${DAEMON}/extension/address/${hash}`, { cache: 'no-store' })
+            .then((r) => r.ok ? r.json() : null).catch(() => null);
+        if (!stored?.url || !sameUrl(details.url.split('#')[0], stored.url)) return;
+    }
     console.log(`pdf_viewer: ${details.url} ${why} — tab ${details.tabId} reads the stored copy`);
-    await chrome.tabs.update(details.tabId, { url: localReader(hash) }).catch(() => {});
+    _leaving.set(details.tabId, Date.now());
+    await chrome.tabs.update(details.tabId, { url: localReader(hash) }).catch(() => _leaving.delete(details.tabId));
 }
 
 const WEB_PAGES = { urls: ['http://*/*', 'https://*/*'], types: ['main_frame'] };
@@ -758,13 +788,15 @@ chrome.webRequest.onHeadersReceived.addListener((details) => {
     // extension_open_put), except an empty one, where Chrome shows its own page.
     if (details.statusCode === 200 && /^text\/html\b/i.test(header('content-type')) && movedTo(details)) {
         fallBackToDaemonPage(details, 'answers with a page');
-    } else if (details.statusCode >= 400 && details.statusCode !== 401 && header('content-length') === '0') {
-        fallBackToDaemonPage(details, `answers ${details.statusCode}`);
+    } else if (details.statusCode >= 400 && details.statusCode !== 401 && header('content-length') === '0'
+            && details.method === 'GET') {
+        fallBackToDaemonPage(details, `answers ${details.statusCode}`, true);
     }
 }, WEB_PAGES, ['responseHeaders']);
 
 chrome.webRequest.onCompleted.addListener((details) => {
     _moved.delete(details.tabId);
+    if (isDaemonPage(details.url)) _leaving.delete(details.tabId);
 }, WEB_PAGES);
 
 // Start the daemon work as soon as Chrome confirms an inline PDF. Waiting
@@ -896,6 +928,7 @@ async function onPageMessage(message, sender) {
         const url = (sender.url || '').split('#')[0];
         if (sender.frameId !== 0 || !/^(https?|file):\/\//.test(url) || !sameUrl(url, message.url)) return false;
         lastViewport = message.viewport;
+        if (leaving(tabId)) await new Promise((r) => setTimeout(r, LEAVING_MS));
         const early = opening.get(tabId);
         opening.delete(tabId);
         if (early?.result && sameUrl(url, early.url) && (!early.documentId || early.documentId === sender.documentId)) {
@@ -925,7 +958,7 @@ async function onPageMessage(message, sender) {
     }
     if (message.type === 'pdfv-browser-claim') {
         const url = (sender.url || '').split('#')[0];
-        if (sender.frameId !== 0 || !/^https?:\/\//.test(url) || message.url !== url) return null;
+        if (sender.frameId !== 0 || !/^https?:\/\//.test(url) || message.url !== url || leaving(tabId)) return null;
         return claimBrowserOpen(url);
     }
     if (message.type === 'pdfv-own-address') {
@@ -970,6 +1003,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
 
 chrome.tabs.onRemoved.addListener((tabId) => {
     opening.delete(tabId);
+    _moved.delete(tabId);
+    _leaving.delete(tabId);
     discardTail(tabId);
     chrome.storage.session.remove(bridgeKey(tabId)).catch(() => {});
 });
