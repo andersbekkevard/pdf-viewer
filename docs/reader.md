@@ -322,6 +322,9 @@ against them. Page ids are hexadecimal (`#pf1`, `#pfa`, …). The root carries
   (`overlay-scrolloff.js`): a watermark or an axis label sits far away in the
   document's order, and Chromium measures the distance to a turned line as if
   it were level.
+- **A row that goes on.** PDFium ends a line where the text drops back from a
+  footnote mark or an exponent. A line that goes on at the same height, right
+  where the last one ended, is joined to it (`_join_rows`).
 - **Right-to-left** lines carry `dir="rtl"` and are fitted as one segment.
 - **Destinations.** `data-reader-dest='[page,"XYZ",x,y,null]'` names a point
   in the target page's px. Outline entries and internal links both use it;

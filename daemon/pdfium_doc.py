@@ -835,6 +835,35 @@ def _build_line(chars: list[tuple], direction: int | None = None) -> list[dict]:
     return out
 
 
+# Two pieces of one row are one line when the gap between them is below
+# ROW_GAP_EM line heights, and separate words from WORD_GAP_EM on.
+ROW_GAP_EM = 0.6
+WORD_GAP_EM = 0.15
+
+
+def _join_rows(lines: list[dict]) -> list[dict]:
+    """PDFium ends a line where the text drops back from a footnote mark or an
+    exponent. When the next line goes on at the same height, right where the
+    last one ended, it is the same line."""
+    out: list[dict] = []
+    last = None
+    for line in lines:
+        if last is not None:
+            h = last["h"]
+            if (abs(line["y"] - last["y"]) < 0.15 * h and abs(line["h"] - h) < 0.15 * h
+                    and not (last["dir"] or line["dir"] or "turn" in last or "turn" in line
+                             or "rtl" in last or "rtl" in line)):
+                gap = line["x"] - last["x"] - sum(seg["gap"] + seg["w"] for seg in last["segs"])
+                if -0.1 * h < gap < ROW_GAP_EM * h:
+                    first = line["segs"][0]
+                    first["gap"], first["sp"] = max(0.0, gap), gap > WORD_GAP_EM * h
+                    last["segs"].extend(line["segs"])
+                    continue
+        out.append(line)
+        last = line
+    return out
+
+
 def reading_order(lines: list[dict]) -> list[dict]:
     """Conservative XY order, preserving each line and its character order.
 
@@ -1072,6 +1101,7 @@ def _page_lines(page: pdfium.PdfPage, affine: tuple) -> list[dict]:
             chars.append((ch, x0, y0, x1, y1, i))
         if chars:
             lines.extend(_turned_lines(handle, chars, turn, affine) if turn else _build_line(chars))
+        lines = _join_rows(lines)
         # One font lookup per line.
         if cython.compiled:
             # A guard byte also terminates a malformed, full buffer.

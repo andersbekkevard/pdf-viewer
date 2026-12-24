@@ -102,6 +102,28 @@ class SlantedTextTests(unittest.TestCase):
         self.assertEqual(self.texts([level, sideways]), ["Level when shown", "Sideways"])
         self.assertEqual((level["dir"], sideways["dir"]), (0, 1))
 
+    def test_a_row_goes_on_after_a_raised_mark(self):
+        def row(*pieces):
+            out, x = "", 50.0
+            for text, size, rise, gap in pieces:
+                x += gap
+                out += f"BT /F {size} Tf 1 0 0 1 {x:.2f} {700 + rise} Tm ({text}) Tj ET\n"
+                x += self.lines(f"BT /F {size} Tf 1 0 0 1 50 700 Tm ({text}) Tj ET\n")[0]["segs"][0]["w"]
+            return out
+        for gap, wanted in ((4, "Area is r2 times pi"), (0.4, "Area is r2times pi")):
+            with self.subTest(gap=gap):
+                lines = self.lines(row(("Area is r", 12, 0, 0), ("2", 7, 5, 0), ("times pi", 12, 0, gap)))
+                html = "".join(map(reader._line_html, lines))
+                self.assertEqual(html.count("<br>"), 1, html)
+                import re
+                self.assertEqual(re.sub("<[^>]*>", "", html), wanted)
+
+    def test_columns_and_rows_are_not_joined(self):
+        stream = show(50, 700, 0, "Left column") + show(150, 700, 0, "Right column") + show(50, 685, 0, "Next row")
+        html = "".join(map(reader._line_html, self.lines(stream)))
+        self.assertNotIn("columnRight", html.replace("</span>", ""))
+        self.assertIn("Next row", self.texts(self.lines(stream)))
+
     def test_slanted_lines_are_marked_for_the_overlay(self):
         lines = self.lines(show(100, 100, 52, "DRAFT COPY", size=90) + show(50, 700, 0, "Body text"))
         self.assertEqual(self.texts(lines), ["DRAFT COPY", "Body text"])
