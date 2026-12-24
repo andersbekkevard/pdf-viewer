@@ -153,7 +153,7 @@ export function createCommandSurface(core) {
 
     var COMMANDS = [
         { name: 'pin', aliases: [], usage: 'pin [1-9]', help: 'Drop a return pin, or jump to its number',
-          requiresArg: true, handler: function (a) { if (a) core.pins.jump(a.trim()); else core.pins.drop(); } },
+          handler: function (a) { if (a) core.pins.jump(a.trim()); else core.pins.drop(); } },
         { name: 'unpin', aliases: [], usage: 'unpin N', help: 'Remove a return pin',
           requiresArg: true, handler: function (a) { core.pins.remove(a); } },
         { name: 'pins', aliases: [], usage: 'pins', help: 'Open the Pins sidebar', handler: function () { core.showPins(); } },
@@ -260,16 +260,6 @@ export function createCommandSurface(core) {
         { name: 'case', aliases: [], usage: 'case', help: 'Toggle case-sensitive / search',
           desc: function () { return 'turn case-sensitive search ' + onOff(prefs.get('searchCaseSensitive')); },
           handler: function () { prefs.toggle('searchCaseSensitive'); } },
-        // `next`/`prev` are ordered AFTER `counter` so that `:n<Enter>` —
-        // which prefix-matches both `counter` (via alias `num`) and `next` —
-        // auto-selects `next` (state.idx = last match in COMMANDS order).
-        // Same logic puts `prev` after `pin` so `:p<Enter>` lands on prev.
-        { name: 'next', aliases: [], usage: 'next', help: 'Next chapter',
-          desc: 'next chapter',
-          handler: function () { navigation.gotoChapterBy(1); } },
-        { name: 'prev', aliases: [], usage: 'prev', help: 'Previous chapter (or chapter start if mid-chapter)',
-          desc: 'prev chapter (or chapter start)',
-          handler: function () { navigation.gotoChapterBy(-1); } },
         { name: 'zoom', aliases: [], usage: 'zoom N | auto', help: 'Set page zoom (auto = fit to width)',
           desc: 'set zoom N (or auto)',
           argCompleter: function (tail) { return numericChoices(['auto', '1.0', '1.2', '1.4', '1.6', '1.8', '2.0', '2.5'], tail); },
@@ -323,6 +313,15 @@ export function createCommandSurface(core) {
         { name: 'disable', aliases: ['native'], usage: 'disable', help: 'Open the native PDF and stop redirecting this file',
           desc: 'open native PDF and disable viewer for this file',
           handler: function () { library.disableCurrent(); } },
+        // `next`/`prev` come after every other command that starts with the
+        // same letter (`num`, `native`, `pins`, `print`), so that `:n<Enter>`
+        // and `:p<Enter>` turn the chapter: the last match is selected.
+        { name: 'next', aliases: [], usage: 'next', help: 'Next chapter',
+          desc: 'next chapter',
+          handler: function () { navigation.gotoChapterBy(1); } },
+        { name: 'prev', aliases: [], usage: 'prev', help: 'Previous chapter (or chapter start if mid-chapter)',
+          desc: 'prev chapter (or chapter start)',
+          handler: function () { navigation.gotoChapterBy(-1); } },
         { name: 'rename', aliases: ['rn'], usage: 'rename <name>', help: 'Rename this PDF (Tab fills the current name)',
           desc: function () {
               var current = library.currentName();
@@ -448,11 +447,19 @@ export function createCommandSurface(core) {
                 // Command-name completion — match canonical OR any alias.
                 // The wildmenu displays name + alias + desc, so carry all three.
                 var commandNeedle = v.toLowerCase();
+                var exact = findCommand(commandNeedle);
+                // A name typed in full is that command, whatever else it
+                // begins: `:pin` is not `:pins`, `:f` is not `:forward`. An
+                // alias of a command that needs an argument is not complete
+                // yet (`:p`).
+                if (exact && exact.requiresArg && exact.name !== commandNeedle) exact = null;
                 state.matches = COMMANDS
                     .filter(function (c) {
+                        if (c === exact) return false;
                         if (c.name.indexOf(commandNeedle) === 0) return true;
                         return c.aliases.some(function (a) { return a.indexOf(commandNeedle) === 0; });
                     })
+                    .concat(exact || [])
                     .map(function (c) {
                         return {
                             value: c.name,
@@ -655,15 +662,18 @@ export function createCommandSurface(core) {
                 // match, prefer one that takes an argument (since user just
                 // signaled they want to provide one) — this is what makes
                 // `:c<space>` land on `chapter` instead of `counter`.
-                var pick = null;
-                for (var i = 0; i < state.matches.length; i++) {
+                // A name or alias typed in full is taken as it is (`:p 42`,
+                // `:pin 2`).
+                var typed = findCommand(input.value);
+                var pick = typed && typed.name;
+                for (var i = 0; !pick && i < state.matches.length; i++) {
                     var c = findCommand(state.matches[i].value);
-                    if (c && c.argCompleter) { pick = state.matches[i]; break; }
+                    if (c && c.argCompleter) pick = c.name;
                 }
-                if (!pick && state.idx >= 0) pick = state.matches[state.idx];
+                if (!pick && state.idx >= 0) pick = state.matches[state.idx].value;
                 if (pick) {
                     ev.preventDefault();
-                    input.value = pick.value + ' ';
+                    input.value = pick + ' ';
                     computeMatches(); renderMatches();
                 }
             }

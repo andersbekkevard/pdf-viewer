@@ -597,6 +597,41 @@ async function main() {
       record(':link copies the recorded source', source.endsWith('/fixture.pdf'), JSON.stringify(source));
     }
 
+    // A short or complete name runs the command it names, not a longer one
+    // that begins the same.
+    await palette(String(pick(20)));
+    const from = await probe(() => Number(document.getElementById('pdf2html-pageno-current').textContent));
+    await palette('p ' + pick(12));
+    record(':p N goes to the page', (await probe(() => Number(document.getElementById('pdf2html-pageno-current').textContent))) === pick(12), `from ${from}`);
+    await palette('f');
+    const fingers = await probe(() => ({ toast: document.getElementById('pdf2html-toast')?.textContent || '',
+      page: Number(document.getElementById('pdf2html-pageno-current').textContent) }));
+    record(':f does not travel the jump history', fingers.page === pick(12) && !/forward/i.test(fingers.toast), JSON.stringify(fingers));
+    await page.keyboard.press('Escape');
+    if (process.env.PDFV_SYNTHETIC === '1') {
+      const left = [];
+      await page.route('**/entry/*/disabled', (route) => { left.push('disable'); return route.abort(); });
+      await page.evaluate(() => { window.__opened = []; window.open = (u) => { window.__opened.push(u); return null; }; });
+      const chapterOf = () => probe(() => Number(document.getElementById('pdf2html-pageno-current').textContent));
+      await palette('5');
+      const before = await chapterOf();
+      await palette('n');
+      const next = await chapterOf();
+      record(':n goes to the next chapter', next > before && !left.length, JSON.stringify({ before, next, left }));
+      await palette('p');
+      const prev = await chapterOf();
+      const opened = await page.evaluate(() => window.__opened);
+      record(':p goes to the previous chapter', prev < next && !opened.length, JSON.stringify({ next, prev, opened }));
+      await palette('pin');
+      record(':pin drops a pin and leaves the sidebar alone', await probe(() =>
+        document.querySelectorAll('.pdf2html-pin-row').length === 1 && !document.body.classList.contains('sidebar-shown')));
+      await palette(String(pick(40)));
+      await palette('pin 1');
+      record(':pin N goes back to the pin', (await chapterOf()) === prev, String(await chapterOf()));
+      await palette('unpin 1');
+      await page.unroute('**/entry/*/disabled');
+    }
+
     // Settings modal reflects and edits the same preferences.
     await blurToDocument();
     await page.keyboard.press('Meta+Comma');
