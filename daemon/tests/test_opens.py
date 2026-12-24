@@ -76,6 +76,9 @@ class OpensTests(unittest.TestCase):
             await middleware(dict(type='http',method='GET',path='/read',query_string=b'url=https://private.invalid/x.pdf'),receive,send)
             location=dict(messages[0]['headers'])[b'location'].decode()
             await middleware(dict(type='http',method='GET',path='/r/abcdef/',query_string=location.split('?')[1].encode()),receive,send)
+            # What the open reader then asks for is not another open.
+            for part in ('ocr','icon','dest'):
+                await middleware(dict(type='http',method='GET',path='/r/abcdef/'+part,query_string=b''),receive,send)
             s=opens.summary()['1']
             self.assertEqual(s['opens'],1)
             self.assertEqual(s['reader_share'],1)

@@ -213,6 +213,7 @@
             if (same || leaving) return;
             // The page this address asked for may not be saved yet. Leave it
             // to the reload as a request, not as this tab's own position.
+            reloading = true;
             if (requestedHash) history.replaceState({ ...history.state, pdfvFragment: null }, '');
             location.reload();
         }, () => {});
@@ -367,6 +368,8 @@
     // `#page=0` until the reader knows its page: the later change to a real
     // page also makes Vimium read the address again.
     function setPageFragment(page) {
+        // This script runs on until the reload has arrived (checkSource).
+        if (reloading) return;
         try {
             const pdfvFragment = '#page=' + page;
             history.replaceState({ ...history.state, pdfvFragment }, '', location.pathname + location.search + pdfvFragment);
