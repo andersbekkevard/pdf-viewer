@@ -17,7 +17,7 @@
 # in the background with its output in the log.
 
 mkdir -p "$HOME/.cache/pdf_viewer"
-nohup /Users/andersbekkevard/dev/misc/pdf_viewer/scripts/open-in-reader.sh "$@" \
+nohup "$(dirname "$0")/../scripts/open-in-reader.sh" "$@" \
     >>"$HOME/.cache/pdf_viewer/log" 2>&1 &
 disown
 echo "opening in the reader…"
