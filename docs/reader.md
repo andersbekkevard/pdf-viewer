@@ -311,8 +311,17 @@ against them. Page ids are hexadecimal (`#pf1`, `#pfa`, …). The root carries
   visible pages on load, as text arrives and as pages come into view.
   Inserting absolutely positioned text leaves the visible page identities
   valid until a scroll, jump, zoom or resize.
-- **Rotated text** has `transform: rotate(…)` about its top-left corner.
-  Right-to-left lines carry `dir="rtl"` and are fitted as one segment.
+- **Slanted text** has `transform: rotate(…)` about its top-left corner, at
+  the angle of its baseline on the page. PDFium looks for words and line ends
+  along the horizontal, so slanted characters are turned level first and the
+  gaps between them decide (`pdfium_doc._turned_lines`). A baseline within one
+  degree of level is read as level: scans lie a little askew. Lines more than
+  ten degrees off carry the class `turned`. They lie under the level text, and
+  a drag that starts on level text takes them out of the page until release
+  (`overlay-scrolloff.js`): a watermark or an axis label sits far away in the
+  document's order, and Chromium measures the distance to a turned line as if
+  it were level.
+- **Right-to-left** lines carry `dir="rtl"` and are fitted as one segment.
 - **Destinations.** `data-reader-dest='[page,"XYZ",x,y,null]'` names a point
   in the target page's px. Outline entries and internal links both use it;
   navigation lands that point 8 px below the viewport top. The point comes

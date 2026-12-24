@@ -80,13 +80,21 @@ export function createScrollOff(core) {
             return !!(sel && sel.rangeCount && sel.focusNode && documentModel.pageFromNode(sel.focusNode));
         }
 
-        function beginPointerSelection() {
+        // A drag over level text passes over slanted text (a watermark, the
+        // label on a chart's axis): that sits far away in the document's
+        // order, and Chromium, looking for the text nearest to the pointer,
+        // measures to where it would be without its rotation.
+        function beginPointerSelection(event) {
             dragging = true;
             document.body.classList.add('pdf2html-pointer-selecting');
+            var target = event.target;
+            if (event.button === 0 && !(target && target.closest && target.closest('.turned'))) {
+                document.body.classList.add('pdf2html-selecting-level');
+            }
         }
         function endPointerSelection() {
             dragging = false;
-            document.body.classList.remove('pdf2html-pointer-selecting');
+            document.body.classList.remove('pdf2html-pointer-selecting', 'pdf2html-selecting-level');
         }
         document.addEventListener('mousedown', beginPointerSelection);
         document.addEventListener('mouseup', endPointerSelection);

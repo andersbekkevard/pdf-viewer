@@ -303,6 +303,11 @@ body.pdf2html-pointer-selecting #page-container {
     scroll-padding-block: 0 !important;
 }
 
+/* The text is transparent, so hiding it only takes it out of the drag. */
+body.pdf2html-selecting-level .turned {
+    visibility: hidden;
+}
+
 /* Reader shells (daemon/reader.py): the raster holds every glyph and the
    `.t` text above it is transparent. Nothing may give that text a colour, or
    fallback-font glyphs would be drawn over the inked ones: selection and the

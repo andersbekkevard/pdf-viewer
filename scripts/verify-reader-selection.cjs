@@ -102,6 +102,36 @@ module.exports = async function(page, base, record) {
     await page.keyboard.press('ControlOrMeta+c');
     record('reader native RTL copy preserves selected text',
       (await page.evaluate(()=>navigator.clipboard.readText()))===rtl.text);
+    // Slanted text (page 6): the watermark is last in the document's order
+    // and lies over the lines; the chart's labels are at 90 and 45 degrees.
+    await page.evaluate(()=>{ const pf=document.getElementById('pf6'), root=document.getElementById('page-container'); root.scrollTop += pf.getBoundingClientRect().top-root.getBoundingClientRect().top-8; });
+    await page.waitForTimeout(400);
+    const at = await page.evaluate(() => { const r=document.getElementById('pf6').getBoundingClientRect(); return {x:r.x,y:r.y,z:r.width/600}; });
+    const dragOn = async (from, to) => {
+      const px = ([x,y]) => [at.x+x*at.z, at.y+y*at.z];
+      await page.evaluate(()=>getSelection().removeAllRanges());
+      await page.mouse.move(...px(from)); await page.mouse.down();
+      await page.mouse.move(...px([(from[0]*4+to[0])/5,(from[1]*4+to[1])/5]),{steps:3});
+      await page.mouse.move(...px(to),{steps:8}); await page.waitForTimeout(60); await page.mouse.up();
+      return page.evaluate(()=>getSelection().toString());
+    };
+    const texts = await page.evaluate(()=>[...document.querySelectorAll('#pf6 .t')].map(l=>l.textContent));
+    record('reader slanted labels are one line each', ['Accuracy in percent','First method','Second method','Third method','DRAFT'].every(t=>texts.includes(t)), JSON.stringify(texts.slice(-6)));
+    // Line n of the page has its middle at 56 + 20(n-1).
+    for (const [label, from, to, first, last] of [
+      ['over a watermark', [80,176], [230,216], 'S07', 'S09'],
+      ['over a watermark, from right to left', [230,216], [80,176], 'S07', 'S09'],
+      ['into the gap between lines over a watermark', [80,176], [230,206], 'S07', 'S08'],
+      ['into the margin beside a watermark', [80,176], [500,216], 'S07', 'S09'],
+    ]) {
+      const got = await dragOn(from, to), lines = got.split('\n').filter(Boolean);
+      const wanted = Number(last.slice(1))-Number(first.slice(1))+1;
+      record('reader drag '+label+' takes the lines passed', lines.length===wanted && lines.at(-1).startsWith(last) && !got.includes('DRAFT'), JSON.stringify(got));
+    }
+    const up = await dragOn([120,597],[250,540]);
+    record('reader drag from a caption into the chart takes no lines above it', up.length>0 && !/S\d\d/.test(up), JSON.stringify(up));
+    const slope = await dragOn([184,536],[214,566]);
+    record('reader drag along a slanted label marks that label', slope.length>5 && 'First method'.includes(slope), JSON.stringify(slope));
     await page.evaluate(()=>{getSelection().removeAllRanges();window.find('C1R2');});
     await page.waitForTimeout(300);
     await page.evaluate(()=>{document.getElementById('page-container').scrollTop+=800;});

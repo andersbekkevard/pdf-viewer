@@ -46,7 +46,7 @@ SEGMENT_GAP_EM = 1.0
 LINE_DRIFT_EM = 0.7
 GEOMETRIC_TEXT_ORDER = os.environ.get("PDF_VIEWER_GEOMETRIC_TEXT_ORDER") == "1"
 # Experimental and default extraction must never share a text/shell cache.
-TEXT_LAYER_VERSION = 7 if GEOMETRIC_TEXT_ORDER else 5
+TEXT_LAYER_VERSION = 8 if GEOMETRIC_TEXT_ORDER else 6
 
 # The text layer is laid out in a fallback font and fitted to each segment's
 # width. The closer the fallback's proportions are to the document's font, the
@@ -624,7 +624,106 @@ def _straight_ascii_line(boxed: list[tuple], text: str) -> dict | None:
             "segs": [{"t": " ".join(text.split()), "w": last_right - x, "gap": 0.0, "sp": False}]}
 
 
-def _build_line(chars: list[tuple]) -> list[dict]:
+# A baseline tilted less than this (degrees) is read as horizontal: the text
+# layer of a scan often follows a page that lay a little askew.
+MIN_TURN = 1.0
+_MIN_TURN_SIN2 = math.sin(math.radians(MIN_TURN)) ** 2
+
+
+def _turn(handle, index: int, affine: tuple) -> float:
+    """The angle of one character's baseline on the page, in degrees clockwise
+    from horizontal, 0 for ordinary text. Upside-down text also counts as 0:
+    mirrored fonts report it for upright letters, so positions decide there."""
+    m = raw.FS_MATRIX()
+    if not raw.FPDFText_GetMatrix(handle, index, m):
+        return 0.0
+    a, b, c, d = affine[:4]
+    x, y = a * m.a + c * m.b, b * m.a + d * m.b
+    if y * y <= _MIN_TURN_SIN2 * (x * x + y * y):
+        return 0.0
+    return round(math.degrees(math.atan2(y, x)) % 360, 1)
+
+
+def _turned_box(box: tuple, origin: tuple, cos: float, sin: float) -> tuple[float, float, float, float]:
+    """The box of a tilted character along its own baseline. PDFium gives the
+    upright rectangle around the tilted one, and the point on the baseline
+    where the character starts."""
+    x0, y0, x1, y1 = box
+    ox, oy = origin
+    above, below = (y0 - oy) / cos, (ox - x0) / sin
+    across, down = (x1 - ox + above * sin) / cos, (y1 - oy - below * cos) / sin
+    along, base = ox * cos + oy * sin, oy * cos - ox * sin
+    if below > above and across > 0 and abs(across - down) < 0.1 * (below - above):
+        return along, base + above, along + (across if cos > sin else down), base + below
+    # A font without metrics: the rectangle is around the ink, not the cell.
+    width, height, spread = x1 - x0, y1 - y0, cos * cos - sin * sin
+    w = h = width / (cos + sin)
+    if abs(spread) > 0.2:
+        w, h = (width * cos - height * sin) / spread, (height * cos - width * sin) / spread
+        if not (w > 0 and h > 0):
+            w = h = width / (cos + sin)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    along, base = cx * cos + cy * sin, cy * cos - cx * sin
+    return along - w / 2, base - h / 2, along + w / 2, base + h / 2
+
+
+def _turned_lines(handle, chars: list[tuple], turn: float, affine: tuple, flipped: bool = False) -> list[dict]:
+    """Consecutive characters that share one slanted baseline angle → lines.
+
+    PDFium looks for words and line ends along the horizontal, so in slanted
+    text its breaks and generated spaces fall anywhere. Turn the characters
+    until they are level, then let the gaps between them decide.
+    """
+    quarter = int(turn // 90)
+    tilt = turn - 90 * quarter
+    if tilt < 0.5 or tilt > 89.5:
+        quarter, tilt = quarter + (tilt > 45), 0.0
+    quarter %= 4
+    cos, sin = math.cos(math.radians(tilt)), math.sin(math.radians(tilt))
+    a, b, c, d, e, f = affine
+    px, py = ctypes.c_double(), ctypes.c_double()
+    placed: list[tuple] = []   # (character, level box, index, break before it, gap before it)
+    last = None
+    space = 0   # 1: PDFium generated a break here, 2: the document has a space
+    steps = 0
+    for ch in chars:
+        if ch[1] is None:
+            space = max(space, 1 if raw.FPDFText_IsGenerated(handle, ch[2]) == 1 else 2)
+            continue
+        box = _to_local(quarter, ch[1:5])
+        if tilt:
+            raw.FPDFText_GetCharOrigin(handle, ch[5], px, py)
+            x, y = a * px.value + c * py.value + e, b * px.value + d * py.value + f
+            x, y, _, _ = _to_local(quarter, (x, y, x, y))
+            box = _turned_box(box, (x, y), cos, sin)
+        gap = 0.0
+        if last is not None:
+            gap = box[0] - last[2]
+            if abs(box[1] - last[1]) < 0.5 * (box[3] - box[1]):
+                steps += 1 if box[0] >= last[0] else -1
+        placed.append((ch[0], box, ch[5], space, gap))
+        last, space = box, 0
+    if steps < 0 and not flipped:   # a font drawn backwards
+        return _turned_lines(handle, chars, (turn + 180) % 360, affine, True)
+    # Letters set apart leave a gap that is no word space.
+    inner = [gap for _, _, _, space, gap in placed[1:] if not space]
+    spread = max(0.0, statistics.median(inner)) if inner else 0.0
+    level: list[tuple] = []
+    for text, box, index, space, gap in placed:
+        if level and (space == 2 or gap > spread + (0.15 if space else 0.25) * (box[3] - box[1])):
+            level.append((" ", None))
+        level.append((text, *box, index))
+    lines = _build_line(level, 0)
+    for line in lines:
+        x, y = line["x"], line["y"]
+        line["x"], line["y"] = _from_local(quarter, x * cos - y * sin, x * sin + y * cos)
+        line["dir"] = int((turn + 45) // 90) % 4
+        if tilt:
+            line["turn"] = turn
+    return lines
+
+
+def _build_line(chars: list[tuple], direction: int | None = None) -> list[dict]:
     """One PDFium line → one or more positioned lines of segments."""
     boxed = [c for c in chars if c[1] is not None]
     if not boxed:
@@ -635,7 +734,8 @@ def _build_line(chars: list[tuple]) -> list[dict]:
         if straight is not None:
             return [straight]
     rtl = _is_rtl(text_all)
-    direction = 0 if rtl else _direction(boxed)
+    if direction is None:
+        direction = 0 if rtl else _direction(boxed)
 
     out: list[dict] = []
     segments: list[dict] = []
@@ -792,13 +892,14 @@ def page_text(path: str, index: int) -> list[dict]:
 if cython.compiled:
     @cython.cfunc
     @cython.locals(api=ScanAPI, handle=cython.p_void, start=cython.int, count=cython.int,
-                   i=cython.int, code=cython.uint, n=cython.int, box=ScanRect, lines=list,
+                   i=cython.int, code=cython.uint, n=cython.int, box=ScanRect, lines=list, m=TitleMatrix,
+                   level=cython.double,
                    ox=cython.double, oy=cython.double, gap=cython.double,
                    first=cython.double, x=cython.double, end=cython.double,
                    left=cython.double, right=cython.double, y=cython.double, bottom=cython.double,
                    top=cython.double, base=cython.double, height=cython.double)
     @cython.returns(cython.int)
-    def _scan_straight(api, handle, start, count, ox, oy, gap, lines):
+    def _scan_straight(api, handle, start, count, ox, oy, gap, level, lines):
         """Fuse the character loop and _straight_ascii_line for ordinary
         horizontal text. Any unsupported character, missing box, alignment
         change or long run restarts that whole line through the general path.
@@ -824,6 +925,9 @@ if cython.compiled:
                 left, right = box.left + ox, box.right + ox
                 y, bottom = oy - box.top, oy - box.bottom
                 if n == 0:
+                    # Slanted text goes through the general path (_turn).
+                    if api.matrix(handle, i, cython.address(m)) and m.b * m.b > level * (m.a * m.a + m.b * m.b):
+                        return start
                     first, top, base = left, y, bottom
                     height = max(0.5, base - top)
                 elif y != top or bottom != base or left < x or right < end or left - end > gap * height:
@@ -861,28 +965,43 @@ def _page_lines(page: pdfium.PdfPage, affine: tuple) -> list[dict]:
                 ctypes.cast(get_unicode, ctypes.c_void_p).value,
                 ctypes.cast(get_box, ctypes.c_void_p).value,
                 ctypes.cast(raw.FPDFText_GetFontInfo, ctypes.c_void_p).value,
-                ctypes.cast(raw.FPDFText_GetFontWeight, ctypes.c_void_p).value))
+                ctypes.cast(raw.FPDFText_GetFontWeight, ctypes.c_void_p).value,
+                ctypes.cast(raw.FPDFText_GetMatrix, ctypes.c_void_p).value))
             address = cython.declare(uintptr_t, ctypes.cast(handle, ctypes.c_void_p).value)
             native_handle = cython.declare(cython.p_void, cython.cast(cython.p_void, address))
         else:
             rect = raw.FS_RECTF()
         lines: list[dict] = []
         chars: list[tuple] = []
+        # The angle of the text in `chars` (_turn), and the vertical edges of
+        # the last box: they move whenever the angle changes, so an upright
+        # line asks PDFium for one matrix, not one per character.
+        turn = 0.0
+        edge_top = edge_bottom = None
         next_line = 0
         upright = a == 1 and b == 0 and c == 0 and d == -1
         gap = SEGMENT_GAP_EM
+        level = _MIN_TURN_SIN2
         for i in range(count):
             if cython.compiled and upright:
                 if i < next_line:
                     continue
                 if i == next_line:
-                    next_line = _scan_straight(api, native_handle, i, count, e, f, gap, lines)
+                    before = len(lines)
+                    next_line = _scan_straight(api, native_handle, i, count, e, f, gap, level, lines)
                     if i < next_line:
+                        if chars and len(lines) > before:
+                            lines[before:before] = _turned_lines(handle, chars, turn, affine)
+                            chars = []
+                            turn = 0.0
                         continue
             code = api.unicode_at(native_handle, i) if cython.compiled else get_unicode(handle, i)
             if code == 0x0A or code == 0x0D:
                 next_line = i + 1
-                if chars:
+                edge_top = None
+                if turn:   # a slanted line may go on after PDFium's break
+                    chars.append((" ", None, i))
+                elif chars:
                     lines.extend(_build_line(chars))
                     chars = []
                 continue
@@ -897,11 +1016,11 @@ def _page_lines(page: pdfium.PdfPage, affine: tuple) -> list[dict]:
                     code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
             if code < 0x20 or code == 0xFFFF or 0xD800 <= code <= 0xDFFF:
                 if code == 0x09:
-                    chars.append((" ", None))
+                    chars.append((" ", None, i))
                 continue
             ch = chr(code)
             if ch.isspace():
-                chars.append((" ", None))
+                chars.append((" ", None, i))
                 continue
             if cython.compiled:
                 if api.loose_box(native_handle, i, cython.address(native_rect)):
@@ -931,9 +1050,17 @@ def _page_lines(page: pdfium.PdfPage, affine: tuple) -> list[dict]:
                 y0, y1 = y1, y0
             elif not y1 > y0:
                 y1 = y0
+            if y0 != edge_top or y1 != edge_bottom:
+                edge_top, edge_bottom = y0, y1
+                angle = _turn(handle, i, affine)
+                if angle != turn:
+                    if chars:
+                        lines.extend(_turned_lines(handle, chars, turn, affine) if turn else _build_line(chars))
+                        chars = []
+                    turn = angle
             chars.append((ch, x0, y0, x1, y1, i))
         if chars:
-            lines.extend(_build_line(chars))
+            lines.extend(_turned_lines(handle, chars, turn, affine) if turn else _build_line(chars))
         # One font lookup per line.
         if cython.compiled:
             # A guard byte also terminates a malformed, full buffer.

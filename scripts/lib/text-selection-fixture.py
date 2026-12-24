@@ -34,4 +34,17 @@ pdfmetrics.registerFont(TTFont('SelectionRTL', font))
 c.setFont('SelectionRTL', 12)
 c.drawString(300, 620, 'שלום עולם')
 c.drawString(300, 700, 'טקסט לבחירה')
+c.showPage()
+# Slanted text: a watermark over the lines, drawn last, and a chart's labels.
+c.setFont('Helvetica', 11)
+for row in range(12):
+    c.drawString(50, 720 - row * 20, f'S{row+1:02d} a line of ordinary text that runs across the page')
+c.drawString(50, 180, 'Caption under the chart.')
+def slanted(x, y, angle, text, size=11):
+    c.saveState(); c.translate(x, y); c.rotate(angle); c.setFont('Helvetica', size)
+    c.drawString(0, 0, text); c.restoreState()
+slanted(100, 260, 90, 'Accuracy in percent')
+for i, name in enumerate(('First method', 'Second method', 'Third method')):
+    slanted(180 + i * 90, 250, -45, name)
+slanted(120, 480, 50, 'DRAFT', 90)
 c.showPage(); c.save()

@@ -45,7 +45,7 @@ import ocr
 import pdfium_doc
 
 # Bump when the shell markup changes, so cached shells are rebuilt.
-SHELL_VERSION = 15
+SHELL_VERSION = 16
 # Bump when the same page is drawn differently, so kept images are redrawn.
 RASTER_VERSION = 2
 REPRESENTATION = "raster-v1"
@@ -77,12 +77,13 @@ html,body{margin:0;padding:0;height:100%}
 #outline a{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:none}
 #page-container{position:absolute;top:0;left:0;bottom:0;right:0;margin:0;padding:0;border:0;overflow:auto}
 .pf{position:relative;background-color:#fff;overflow:hidden;margin:13px auto;border:0;box-shadow:1px 1px 3px 1px #333}
-.pc{position:absolute;top:0;left:0;width:100%;height:100%;overflow:hidden}
-.bi{position:absolute;top:0;left:0;width:100%;height:100%;border:0;margin:0;user-select:none}
+.pc{position:absolute;top:0;left:0;width:100%;height:100%;overflow:hidden;z-index:0}
+.bi{position:absolute;z-index:-2;top:0;left:0;width:100%;height:100%;border:0;margin:0;user-select:none}
 .t{position:absolute;white-space:pre;line-height:1;transform-origin:0 0;color:transparent;
 font-family:sans-serif;font-kerning:none;font-variant-ligatures:none;cursor:text}
 .t.fs{font-family:serif}.t.fm{font-family:monospace}.t.fb{font-weight:bold}.t.fi{font-style:italic}
 .t .g{font-size:0}
+.turned{z-index:-1}
 #page-container::selection{color:transparent;background:rgba(0,100,163,.4)}
 .pc>a.l{position:absolute;display:block;margin:0;padding:0;border:0;background:transparent;cursor:pointer;
 -webkit-user-drag:none;user-select:none}
@@ -135,8 +136,6 @@ def monogram_svg(title: str, key: str) -> str:
             f'font-size="20" font-weight="700" fill="#fff">{html.escape(letter)}</text></svg>')
 
 
-_ROTATIONS = {1: "rotate(90deg)", 2: "rotate(180deg)", 3: "rotate(-90deg)"}
-
 
 @functools.lru_cache(maxsize=8192)
 def _num(value: float) -> str:
@@ -146,14 +145,16 @@ def _num(value: float) -> str:
 
 def _line_html(line: dict) -> str:
     style = f"left:{_num(line['x'])}px;top:{_num(line['y'])}px;font-size:{_num(line['h'])}px"
-    rotation = _ROTATIONS.get(line.get("dir", 0))
-    if rotation:
-        style += f";transform:{rotation}"
+    turn = line.get("turn") or 90 * line.get("dir", 0)
+    if turn:
+        style += f";transform:rotate({_num(turn if turn <= 180 else turn - 360)}deg)"
     segments = line["segs"]
     # Fallback family and style (pdfium_doc.font_style): fs, fm, fb, fi.
     classes = "t" + "".join(f" f{letter}" for letter in line.get("f", ""))
     if line.get("ocr"):
         classes += " ocr"
+    if 10 < turn < 350:   # not the lines of a scan that lay a little askew
+        classes += " turned"
     attrs = ""
     if line.get("rtl"):
         attrs = ' dir="rtl"'

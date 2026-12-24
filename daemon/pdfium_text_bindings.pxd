@@ -5,20 +5,23 @@ cdef extern from *:
     """
     #include <stdint.h>
     typedef struct { float left, top, right, bottom; } ScanRect;
+    typedef struct { float a, b, c, d, e, f; } TitleMatrix;
     typedef struct {
       unsigned int (*unicode_at)(void *, int);
       int (*loose_box)(void *, int, ScanRect *);
       unsigned long (*font_info)(void *, int, void *, unsigned long, int *);
       int (*font_weight)(void *, int);
+      int (*matrix)(void *, int, TitleMatrix *);
     } ScanAPI;
-    static ScanAPI scan_api(uintptr_t code, uintptr_t box, uintptr_t font_info, uintptr_t font_weight) {
+    static ScanAPI scan_api(uintptr_t code, uintptr_t box, uintptr_t font_info, uintptr_t font_weight,
+                            uintptr_t matrix) {
       ScanAPI api = { (unsigned int (*)(void *, int)) code,
                       (int (*)(void *, int, ScanRect *)) box,
                       (unsigned long (*)(void *, int, void *, unsigned long, int *)) font_info,
-                      (int (*)(void *, int)) font_weight };
+                      (int (*)(void *, int)) font_weight,
+                      (int (*)(void *, int, TitleMatrix *)) matrix };
       return api;
     }
-    typedef struct { float a, b, c, d, e, f; } TitleMatrix;
     typedef struct {
       unsigned int (*unicode_at)(void *, int);
       int (*matrix)(void *, int, TitleMatrix *);
@@ -38,14 +41,15 @@ cdef extern from *:
         float top
         float right
         float bottom
+    ctypedef struct TitleMatrix:
+        float a, b, c, d, e, f
     ctypedef struct ScanAPI:
         unsigned int unicode_at(void *, int)
         int loose_box(void *, int, ScanRect *)
         unsigned long font_info(void *, int, void *, unsigned long, int *)
         int font_weight(void *, int)
-    ScanAPI scan_api(uintptr_t, uintptr_t, uintptr_t, uintptr_t)
-    ctypedef struct TitleMatrix:
-        float a, b, c, d, e, f
+        int matrix(void *, int, TitleMatrix *)
+    ScanAPI scan_api(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t)
     ctypedef struct TitleAPI:
         unsigned int unicode_at(void *, int)
         int matrix(void *, int, TitleMatrix *)
