@@ -753,8 +753,12 @@ def _build_line(chars: list[tuple], direction: int | None = None) -> list[dict]:
         if straight is not None:
             return [straight]
     rtl = _is_rtl(text_all)
+    # Upright letters over one another: a sum sign with its limit, or text
+    # written downwards. The letters themselves are not turned.
+    stacked = False
     if direction is None:
         direction = 0 if rtl else _direction(boxed)
+        stacked = direction != 0
 
     out: list[dict] = []
     segments: list[dict] = []
@@ -782,6 +786,8 @@ def _build_line(chars: list[tuple], direction: int | None = None) -> list[dict]:
                 "i": indices[len(indices) // 2],
                 "segs": [{"t": s["t"], "w": s["x1"] - s["x0"], "gap": s["gap"], "sp": s["sp"]} for s in segments],
             })
+            if stacked:
+                out[-1]["stacked"] = True
         segments, heights, tops, pending_space = [], [], [], False
         indices = []
 

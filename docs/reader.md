@@ -321,7 +321,8 @@ against them. Page ids are hexadecimal (`#pf1`, `#pfa`, …). The root carries
   a drag that starts on level text takes them out of the page until release
   (`overlay-scrolloff.js`): a watermark or an axis label sits far away in the
   document's order, and Chromium measures the distance to a turned line as if
-  it were level.
+  it were level. Upright letters over one another, such as a sum sign with its
+  limit, do not carry it.
 - **A row that goes on.** PDFium ends a line where the text drops back from a
   footnote mark or an exponent. A line that goes on at the same height, right
   where the last one ended, is joined to it (`_join_rows`).

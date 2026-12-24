@@ -43,6 +43,9 @@ export function createDragEnd(core) {
         var out = [];
         page.querySelectorAll(transform ? '.turned' : '.t:not(.turned)').forEach(function (line) {
             if (transform && line.style.transform !== transform) return;
+            // Upright letters over one another (a sum sign with its limit)
+            // are laid out sideways; the pointer must be on them.
+            if (!transform && /rotate\(-?(90|180)deg\)/.test(line.style.transform)) return;
             var p = local(line, at, x, y), width = line.offsetWidth, height = parseFloat(line.style.fontSize);
             out.push({
                 line: line, width: width, height: height, left: parseFloat(line.style.left),

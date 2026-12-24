@@ -87,6 +87,15 @@ class SlantedTextTests(unittest.TestCase):
         line = self.lines(show(300, 400, 90, "A") + show(50, 100, 0, "Body text"))[0]
         self.assertEqual(line["dir"], 3)
 
+    def test_a_sum_sign_with_its_limit_is_not_slanted(self):
+        # A drag that starts on it must go on over the level text around it.
+        sign = self.lines(show(300, 400, 0, "S", size=20) + show(303, 425, 0, "t", size=8))
+        self.assertEqual("".join(self.texts(sign)), "St")
+        for line in sign:
+            self.assertNotIn("turned", reader._line_html(line))
+        label = self.lines(show(300, 400, 90, "St"))[0]
+        self.assertIn("turned", reader._line_html(label))
+
     def test_a_scan_slightly_askew_stays_level(self):
         lines = self.lines(show(50, 700, 0.6, "A line of a page that lay askew"))
         self.assertEqual(self.texts(lines), ["A line of a page that lay askew"])
