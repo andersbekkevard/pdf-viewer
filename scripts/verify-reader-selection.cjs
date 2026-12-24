@@ -158,6 +158,29 @@ module.exports = async function(page, base, record) {
     record('reader drag released in the gap under a page stays on that page', under.length>0 && !under.includes('N8'), JSON.stringify(under));
     await page.evaluate(()=>{ const pf=document.getElementById('pf6'), root=document.getElementById('page-container'); root.scrollTop += pf.getBoundingClientRect().top-root.getBoundingClientRect().top-8; });
     await page.waitForTimeout(400);
+    // A click beside a short line, with a hand that moves a pixel, marks nothing.
+    const still = await dragOn([180,296],[181,296]);
+    record('reader click beside a short line marks nothing', still==='', JSON.stringify(still));
+    const back = await dragOn([180,296],[80,276]);
+    record('reader drag that starts beside a short line begins at its end', /S13 short line\.$/.test(back.trim()) && back.startsWith(' line of'), JSON.stringify(back));
+    // Dragging text that is already selected ends without a mouseup.
+    await dragOn([80,276],[230,276]);
+    const hold = await page.evaluate(() => { const r=document.getElementById('pf6').getBoundingClientRect(); return {x:r.x,y:r.y,z:r.width/600}; });
+    await page.mouse.move(hold.x+150*hold.z, hold.y+276*hold.z); await page.mouse.down();
+    await page.mouse.move(hold.x+200*hold.z, hold.y+320*hold.z, {steps:5}); await page.mouse.up();
+    await page.mouse.move(hold.x+210*hold.z, hold.y+330*hold.z);
+    record('reader drag of selected text leaves no selecting state', !(await page.evaluate(()=>/pointer-selecting|selecting-level/.test(document.body.className))));
+    // Page 9 is a table printed sideways: its rows run up the page.
+    await page.evaluate(()=>{ const root=document.getElementById('page-container'); getSelection().removeAllRanges(); root.scrollTop += document.getElementById('pf9').getBoundingClientRect().top-root.getBoundingClientRect().top-8; });
+    await page.waitForTimeout(400);
+    const nine = await page.evaluate(() => { const r=document.getElementById('pf9').getBoundingClientRect(); return {x:r.x,y:r.y,z:r.width/600}; });
+    await page.mouse.move(nine.x+110*nine.z, nine.y+740*nine.z); await page.mouse.down();
+    await page.mouse.move(nine.x+130*nine.z, nine.y+700*nine.z, {steps:4}); await page.mouse.move(nine.x+195*nine.z, nine.y+600*nine.z, {steps:8});
+    await page.waitForTimeout(60); await page.mouse.up();
+    const sideways = await page.evaluate(()=>getSelection().toString());
+    record('reader drag from the margin into a sideways table marks its rows', sideways.split('\n').filter(Boolean).length>=3 && sideways.includes('side row'), JSON.stringify(sideways));
+    await page.evaluate(()=>{ const pf=document.getElementById('pf6'), root=document.getElementById('page-container'); root.scrollTop += pf.getBoundingClientRect().top-root.getBoundingClientRect().top-8; });
+    await page.waitForTimeout(400);
     const beside = await dragOn([184,536],[235,560]);
     record('reader drag along a slanted label that ends beside it stays on it', beside.length>5 && 'First method'.includes(beside), JSON.stringify(beside));
     const axis = await dragOn([97,510],[125,440]);

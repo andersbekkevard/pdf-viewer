@@ -55,4 +55,6 @@ for page in (7, 8):   # two columns, for the gap between two pages
         for row in range(34):
             c.drawString(x, 720 - row * 20, f'N{page}{col}{row+1:02d} words in a narrow column')
     c.showPage()
-c.save()
+for row in range(14):
+    slanted(100 + row * 25, 100, 90, f'side row {row+1:02d} with words and 3.14')
+c.showPage(); c.save()

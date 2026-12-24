@@ -628,6 +628,9 @@ def _straight_ascii_line(boxed: list[tuple], text: str) -> dict | None:
 # layer of a scan often follows a page that lay a little askew.
 MIN_TURN = 1.0
 _SPACE = (" ", None)
+# Within one line the angle may vary this much from word to word: the text
+# layer of a scan places each word on its own.
+SAME_TURN = 2.0
 _MIN_TURN_SIN2 = math.sin(math.radians(MIN_TURN)) ** 2
 
 
@@ -643,6 +646,12 @@ def _turn(handle, index: int, affine: tuple) -> float:
     if y * y <= _MIN_TURN_SIN2 * (x * x + y * y):
         return 0.0
     return round(math.degrees(math.atan2(y, x)) % 360, 1)
+
+
+def _same_turn(turn: float, angle: float, line_start: bool) -> bool:
+    """Whether text at `angle` goes on in a run at `turn`."""
+    apart = abs((angle - turn + 180) % 360 - 180)
+    return apart <= (0.2 if line_start else SAME_TURN)
 
 
 def _turned_box(box: tuple, origin: tuple, cos: float, sin: float) -> tuple[float, float, float, float]:
@@ -704,17 +713,26 @@ def _turned_lines(handle, chars: list[tuple], turn: float, affine: tuple, flippe
                 steps += 1 if box[0] >= last[0] else -1
         placed.append((ch[0], box, ch[5], space, gap))
         last, space = box, 0
-    if steps < 0 and not flipped:   # a font drawn backwards
+    rtl = _is_rtl("".join(text for text, _, _, _, _ in placed))
+    if steps < 0 and not flipped and not rtl:   # a font drawn backwards
         return _turned_lines(handle, chars, (turn + 180) % 360, affine, True)
     # Letters set apart leave a gap that is no word space.
     inner = [gap for _, _, _, space, gap in placed[1:] if not space]
     spread = max(0.0, statistics.median(inner)) if inner else 0.0
-    level: list[tuple] = []
+    rows: list[list[tuple]] = [[]]
+    last = None
     for text, box, index, space, gap in placed:
-        if level and (space == 2 or gap > spread + (0.15 if space else 0.25) * (box[3] - box[1])):
-            level.append((" ", None))
-        level.append((text, *box, index))
-    lines = _build_line(level, 0)
+        height = box[3] - box[1]
+        if rtl:   # _build_line takes right-to-left text one row at a time
+            if last is not None and abs(box[1] - last[1]) > LINE_DRIFT_EM * height:
+                rows.append([])
+            elif rows[-1] and space:
+                rows[-1].append(_SPACE)
+        elif rows[-1] and (space == 2 or gap > spread + (0.15 if space else 0.25) * height):
+            rows[-1].append(_SPACE)
+        rows[-1].append((text, *box, index))
+        last = box
+    lines = [line for row in rows for line in _build_line(row, 0)]
     for line in lines:
         x, y = line["x"], line["y"]
         line["x"], line["y"] = _from_local(quarter, x * cos - y * sin, x * sin + y * cos)
@@ -1010,6 +1028,7 @@ def _page_lines(page: pdfium.PdfPage, affine: tuple) -> list[dict]:
         # the last box: they move whenever the angle changes, so an upright
         # line asks PDFium for one matrix, not one per character.
         turn = 0.0
+        line_start = True
         edge_top = edge_bottom = math.nan
         next_line = 0
         upright = a == 1 and b == 0 and c == 0 and d == -1
@@ -1031,6 +1050,7 @@ def _page_lines(page: pdfium.PdfPage, affine: tuple) -> list[dict]:
             code = api.unicode_at(native_handle, i) if cython.compiled else get_unicode(handle, i)
             if code == 0x0A or code == 0x0D:
                 next_line = i + 1
+                line_start = True
                 edge_top = math.nan
                 if turn:   # a slanted line may go on after PDFium's break
                     chars.append((" ", None, i))
@@ -1093,12 +1113,13 @@ def _page_lines(page: pdfium.PdfPage, affine: tuple) -> list[dict]:
                             angle = _turn(handle, i, affine)
                 else:
                     angle = _turn(handle, i, affine)
-                if angle != turn:
+                if angle != turn and not (chars and _same_turn(turn, angle, line_start)):
                     if chars:
                         lines.extend(_turned_lines(handle, chars, turn, affine) if turn else _build_line(chars))
                         chars = []
                     turn = angle
             chars.append((ch, x0, y0, x1, y1, i))
+            line_start = False
         if chars:
             lines.extend(_turned_lines(handle, chars, turn, affine) if turn else _build_line(chars))
         lines = _join_rows(lines)

@@ -87,10 +87,19 @@ export function createScrollOff(core) {
         function beginPointerSelection(event) {
             dragging = true;
             document.body.classList.add('pdf2html-pointer-selecting');
-            var target = event.target;
-            if (event.button === 0 && !(target && target.closest && target.closest('.turned'))) {
-                document.body.classList.add('pdf2html-selecting-level');
+            if (event.button === 0 && startsLevel(event)) document.body.classList.add('pdf2html-selecting-level');
+        }
+        // On a link or on nothing, look for the line under it, and then at
+        // the page: on a table printed sideways, slanted text is the text.
+        function startsLevel(event) {
+            var page = documentModel.pageFromNode(event.target);
+            if (!page) return false;
+            var under = document.elementsFromPoint(event.clientX, event.clientY);
+            for (var i = 0; i < under.length; i++) {
+                var line = under[i].closest('.t');
+                if (line) return !line.classList.contains('turned');
             }
+            return page.querySelectorAll('.turned').length * 2 < page.querySelectorAll('.t').length;
         }
         function endPointerSelection() {
             // Chromium reports the selection a moment later. After a quick
@@ -103,6 +112,11 @@ export function createScrollOff(core) {
         document.addEventListener('mousedown', beginPointerSelection);
         document.addEventListener('mouseup', endPointerSelection);
         window.addEventListener('blur', endPointerSelection);
+        // Dragging text that is already selected sends no mouseup.
+        document.addEventListener('dragend', endPointerSelection);
+        window.addEventListener('mousemove', function (event) {
+            if (dragging && !event.buttons) endPointerSelection();
+        });
 
         document.addEventListener('selectionchange', function () {
             var selection = document.getSelection();

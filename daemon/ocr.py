@@ -253,7 +253,7 @@ def drop_covered(ocr_lines: list[dict], pdf_lines: list[dict]) -> list[dict]:
     if not pdf_lines:
         return ocr_lines
     # The rectangle around a slanted watermark is mostly not the watermark.
-    known = [line_box(line) for line in pdf_lines if not line.get("turn")]
+    known = [line_box(line) for line in pdf_lines if abs((line.get("turn", 0) + 45) % 90 - 45) < 10]
     out = []
     for line in ocr_lines:
         x0, y0, x1, y1 = line_box(line)

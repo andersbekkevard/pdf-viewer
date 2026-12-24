@@ -5,6 +5,7 @@ own angle, not a flight of steps across the text around it.
 """
 import math
 import pathlib
+import re
 import sys
 import tempfile
 import unittest
@@ -96,6 +97,24 @@ class SlantedTextTests(unittest.TestCase):
         self.assertIn("transform:rotate(-3deg)", reader._line_html(lines[0]))
         self.assertNotIn("turned", reader._line_html(lines[0]))
 
+    def test_words_of_a_scan_at_angles_of_their_own_stay_one_line(self):
+        words = ["Every", "word", "has", "its", "own", "angle"]
+        for angles in ((1.1, 1.3, 1.2, 1.4, 1.1, 1.3), (0.8, 1.1, 0.9, 1.2, 0.95, 1.05), (89.8, 90, 90.2, 89.9, 90.1, 90)):
+            with self.subTest(angles=angles):
+                stream, x, y = "", 60.0, 100.0
+                for word, angle in zip(words, angles):
+                    stream += show(round(x, 2), round(y, 2), angle, word)
+                    x += 36 * math.cos(math.radians(angle))
+                    y += 36 * math.sin(math.radians(angle))
+                markup = "".join(map(reader._line_html, self.lines(stream)))
+                self.assertEqual(re.sub("<[^>]*>", "", markup), " ".join(words))
+                self.assertEqual(markup.count("<br>"), 1)
+
+    def test_text_that_recognition_repeats_is_dropped_on_a_tilted_scan(self):
+        import ocr
+        own = self.lines(show(100, 400, -2, "Recognized before"))
+        self.assertEqual(ocr.drop_covered([dict(own[0], ocr=True, turn=0)], own), [])
+
     def test_a_turned_page_measures_the_angle_as_it_is_shown(self):
         # /Rotate 90 turns text drawn upwards level, and level text sideways.
         level, sideways = self.lines(show(200, 200, 90, "Level when shown") + show(300, 300, 0, "Sideways"), rotate=90)
@@ -115,7 +134,6 @@ class SlantedTextTests(unittest.TestCase):
                 lines = self.lines(row(("Area is r", 12, 0, 0), ("2", 7, 5, 0), ("times pi", 12, 0, gap)))
                 html = "".join(map(reader._line_html, lines))
                 self.assertEqual(html.count("<br>"), 1, html)
-                import re
                 self.assertEqual(re.sub("<[^>]*>", "", html), wanted)
 
     def test_columns_and_rows_are_not_joined(self):

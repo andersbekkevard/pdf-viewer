@@ -15,7 +15,10 @@ export function createDragEnd(core) {
     var window = core.window;
     var documentModel = core.documentModel;
 
-    var press = null;   // {page, transform, x, y, moved} while the button is down
+    // Pointer travel (px) that makes a press a drag.
+    var DRAG_THRESHOLD = 4;
+
+    var press = null;   // {page, transform, from, x, y, moved} while the button is down
     var frame = 0;
 
     function closest(node, selector) {
@@ -93,18 +96,48 @@ export function createDragEnd(core) {
         return last;
     }
 
-    // Between two pages the drag has left the one it came from.
+    // The page level with the pointer. Between two pages, the drag has left
+    // the one it came from.
     function pageAt(target, y) {
         var page = documentModel.pageFromNode(target);
         if (page) return { page: page, y: y, gap: false };
-        var above = null, below = null;
+        var level = null, above = null, below = null;
         documentModel.visiblePages().forEach(function (pf) {
             var box = pf.getBoundingClientRect();
             if (box.bottom <= y) above = { page: pf, y: box.bottom - 1, gap: true };
-            else if (box.top > y && !below) below = { page: pf, y: box.top + 1, gap: true };
+            else if (box.top > y) below = below || { page: pf, y: box.top + 1, gap: true };
+            else level = { page: pf, y: y, gap: false };
         });
-        if (!above || !below) return null;
+        if (level || !above || !below) return level;
         return documentModel.pageNumber(press.page) >= documentModel.pageNumber(below.page) ? below : above;
+    }
+
+    // The place in the text meant by a screen point, or null where
+    // Chromium's own answer is right.
+    function meant(x, y) {
+        var target = document.elementFromPoint(x, y);
+        if (!target || closest(target, press.transform ? '.turned' : '.t')) return null;
+        var spot = pageAt(target, y), at, near;
+        if (press.transform) {
+            var angle = parseFloat((/rotate\((-?[\d.]+)deg\)/.exec(press.transform) || [])[1]) * Math.PI / 180;
+            if (isNaN(angle)) return null;
+            if (spot) {
+                at = place(spot.page, angle);
+                near = nearest(measure(spot.page, at, x, spot.y, press.transform));
+            }
+            if (near) return caretIn(near.line, at, x, spot.y);
+            at = place(press.page, angle);
+            near = nearest(measure(press.page, at, x, y, press.transform));
+            return near && caretIn(near.line, at, x, y);
+        }
+        if (!spot) return null;
+        at = place(spot.page, 0);
+        var lines = measure(spot.page, at, x, spot.y, '');
+        near = nearest(lines);
+        var own = near && shortLine(lines, near);
+        if (!near || !(own || spot.gap)) return null;
+        var line = (own || near).line;
+        return line.dir === 'rtl' ? null : caretIn(line, at, x, spot.y);
     }
 
     function follow() {
@@ -112,29 +145,12 @@ export function createDragEnd(core) {
         if (!press || !press.moved) return;
         var selection = window.getSelection();
         if (!selection || !selection.anchorNode || !documentModel.pageFromNode(selection.anchorNode)) return;
-        var target = document.elementFromPoint(press.x, press.y);
-        var caret = null, at, near;
-        if (press.transform) {
-            if (closest(target, '.turned')) return;
-            var angle = parseFloat((/rotate\((-?[\d.]+)deg\)/.exec(press.transform) || [])[1]) * Math.PI / 180;
-            if (isNaN(angle)) return;
-            at = place(press.page, angle);
-            near = nearest(measure(press.page, at, press.x, press.y, press.transform));
-            caret = near && caretIn(near.line, at, press.x, press.y);
-        } else {
-            if (closest(target, '.t')) return;
-            var spot = target && pageAt(target, press.y);
-            if (!spot) return;
-            at = place(spot.page, 0);
-            var lines = measure(spot.page, at, press.x, spot.y, '');
-            near = nearest(lines);
-            var own = near && shortLine(lines, near);
-            if (!near || !(own || spot.gap)) return;
-            var line = (own || near).line;
-            if (line.dir === 'rtl') return;
-            caret = caretIn(line, at, press.x, spot.y);
-        }
-        if (caret) selection.extend(caret.node, caret.offset);
+        // The drag may also have started beside a short line.
+        var start = press.from && meant(press.from.x, press.from.y);
+        press.from = null;
+        if (start) selection.setBaseAndExtent(start.node, start.offset, selection.focusNode, selection.focusOffset);
+        var end = meant(press.x, press.y);
+        if (end) selection.extend(end.node, end.offset);
     }
 
     function onMouseDown(event) {
@@ -142,11 +158,18 @@ export function createDragEnd(core) {
         if (event.button !== 0 || event.detail !== 1) return;
         var page = documentModel.pageFromNode(event.target);
         var turned = closest(event.target, '.turned');
-        if (page) press = { page: page, transform: turned ? turned.style.transform : '', x: event.clientX, y: event.clientY, moved: false };
+        if (!page) return;
+        press = {
+            page: page, transform: turned ? turned.style.transform : '',
+            // A Shift-click extends from where the selection started.
+            from: event.shiftKey ? null : { x: event.clientX, y: event.clientY },
+            x: event.clientX, y: event.clientY, moved: false,
+        };
     }
     function onMouseMove(event) {
         if (!press) return;
         if (!(event.buttons & 1)) { press = null; return; }
+        if (!press.moved && Math.abs(event.clientX - press.x) + Math.abs(event.clientY - press.y) < DRAG_THRESHOLD) return;
         press.x = event.clientX;
         press.y = event.clientY;
         press.moved = true;
@@ -164,6 +187,8 @@ export function createDragEnd(core) {
         window.addEventListener('mousemove', onMouseMove, true);
         window.addEventListener('mouseup', onMouseUp, true);
         window.addEventListener('blur', function () { press = null; });
+        // The browser's own drag of text that is already selected.
+        document.addEventListener('dragstart', function () { press = null; }, true);
     }
 
     return { mount: mount };
