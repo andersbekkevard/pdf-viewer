@@ -149,6 +149,8 @@ class CacheCatalog:
         self._content_hashes: dict[tuple[str, int, int], str] = {}
         self._manifests: Optional[dict[str, dict]] = None
         self._manifests_stamp: Optional[int] = None
+        # The file each cached manifest was read from or written to.
+        self._manifest_files: dict[str, tuple[int, int, int]] = {}
         # Request threads register entries while others list them; a scan that
         # started before a write must not replace the copy that has it.
         self._manifests_lock = threading.RLock()
@@ -218,7 +220,9 @@ class CacheCatalog:
     def manifests(self) -> dict[str, dict]:
         """`<hash>/entry.json` of every entry that has one. Entry directories
         coming and going change the root's mtime, which refreshes the scan;
-        this process's own writes update the cached copy directly."""
+        only manifests whose file changed are read again. Every first open
+        adds an entry, so that must not cost a read of the whole library.
+        This process's own writes update the cached copy directly."""
         with self._manifests_lock:
             return self._scan_manifests()
 
@@ -229,17 +233,28 @@ class CacheCatalog:
             return {}
         if self._manifests is None or stamp != self._manifests_stamp:
             found: dict[str, dict] = {}
-            for path in self.root.glob(f"*/{ENTRY_MANIFEST}"):
-                if not HASH_RE.fullmatch(path.parent.name):
+            files: dict[str, tuple[int, int, int]] = {}
+            known = self._manifests or {}
+            for name in os.listdir(self.root):
+                if not HASH_RE.fullmatch(name):
                     continue
+                path = self.root / name / ENTRY_MANIFEST
                 try:
-                    data = json.loads(path.read_text(encoding="utf-8"))
+                    file = self._file_stamp(path)
+                    data = known[name] if name in known and self._manifest_files.get(name) == file else json.loads(
+                        path.read_text(encoding="utf-8"))
                 except (OSError, ValueError):
                     continue
                 if isinstance(data, dict):
-                    found[path.parent.name] = data
+                    found[name], files[name] = data, file
+            self._manifest_files = files
             self._manifests, self._manifests_stamp = found, stamp
         return self._manifests
+
+    @staticmethod
+    def _file_stamp(path: pathlib.Path) -> tuple[int, int, int]:
+        stat = os.stat(path)
+        return stat.st_ino, stat.st_mtime_ns, stat.st_size
 
     def _write_manifest(self, hash_: str, manifest: dict) -> None:
         with self._manifests_lock:
@@ -251,8 +266,10 @@ class CacheCatalog:
         path = entry_dir / ENTRY_MANIFEST
         tmp = path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        file = self._file_stamp(tmp)  # the rename keeps all three
         tmp.replace(path)
         self.manifests()[hash_] = manifest
+        self._manifest_files[hash_] = file
         try:
             self._manifests_stamp = self.root.stat().st_mtime_ns
         except OSError:

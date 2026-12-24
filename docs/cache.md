@@ -55,7 +55,8 @@ under `/r/<hash>/`. Nothing else in the cache is reachable over HTTP.
 An entry's identity is `<hash>/entry.json`, `{"name": ..., "source_ref": ...}`
 (plus `source_refs`, `local_stamps` for local files), written by
 `CacheCatalog.register` when a PDF is first opened. The daemon is the only
-writer.
+writer. It keeps them in memory and, when an entry comes or goes, reads again
+only the files whose inode, time or size changed.
 
 ### Entries from the retired conversion engine
 

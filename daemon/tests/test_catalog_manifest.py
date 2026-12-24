@@ -137,6 +137,20 @@ class CatalogManifestTest(unittest.TestCase):
         self.assertEqual(self.catalog.manifests()[LOCAL_HASH],
                          {"name": "Elsewhere", "source_ref": "/x.pdf"})
 
+    def test_a_new_entry_does_not_reread_the_others(self):
+        for hash_ in (LOCAL_HASH, REMOTE_HASH):
+            self.write_raw_manifest(hash_, json.dumps({"name": hash_, "source_ref": "/x.pdf"}))
+        self.catalog.manifests()
+        with patch.object(pathlib.Path, "read_text", autospec=True, side_effect=pathlib.Path.read_text) as read:
+            self.catalog.register(THIRD_HASH, "/new.pdf", "New")
+            self.assertEqual(set(self.catalog.manifests()), {LOCAL_HASH, REMOTE_HASH, THIRD_HASH})
+            self.assertLessEqual({c.args[0].parent.name for c in read.call_args_list}, {THIRD_HASH})
+        # Another process rewrites one entry, then the root changes.
+        self.write_raw_manifest(REMOTE_HASH, json.dumps({"name": "Renamed", "source_ref": "/x.pdf"}))
+        (self.catalog.root / "0000000000000000").mkdir()
+        self.assertEqual(self.catalog.manifests()[REMOTE_HASH]["name"], "Renamed")
+        self.assertEqual(self.catalog.manifests()[LOCAL_HASH]["name"], LOCAL_HASH)
+
     def test_manifests_ignore_malformed_json_non_objects_and_non_hash_directories(self):
         self.write_raw_manifest(LOCAL_HASH, '{"name": "Good", "source_ref": "/g.pdf"}')
         self.write_raw_manifest(REMOTE_HASH, "{not json")
