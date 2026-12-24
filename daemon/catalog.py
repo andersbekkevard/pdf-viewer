@@ -228,7 +228,8 @@ class CacheCatalog:
         coming and going change the root's mtime, which refreshes the scan;
         only manifests whose file changed are read again. Every first open
         adds an entry, so that must not cost a read of the whole library.
-        This process's own writes update the cached copy directly."""
+        This process's own writes update the cached copy directly. They
+        replace the dict: other request threads may be reading the old one."""
         with self._manifests_lock:
             return self._scan_manifests()
 
@@ -274,7 +275,7 @@ class CacheCatalog:
         tmp.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         file = self._file_stamp(tmp)  # the rename keeps all three
         tmp.replace(path)
-        self.manifests()[hash_] = manifest
+        self._manifests = {**self.manifests(), hash_: manifest}
         self._manifest_files[hash_] = file
         try:
             self._manifests_stamp = self.root.stat().st_mtime_ns
@@ -789,7 +790,10 @@ class CacheCatalog:
                         kept.append(line if line.endswith("\n") else line + "\n")
             if dropped:
                 self._atomic_lines(self.mappings_path, kept)
-        manifest = self.manifests().pop(hash_, None)
+        with self._manifests_lock:
+            manifests = dict(self.manifests())
+            manifest = manifests.pop(hash_, None)
+            self._manifests = manifests
         if manifest is not None and source_ref is None:
             source_ref = manifest.get("source_ref") or None
         entry_dir = self.root / hash_

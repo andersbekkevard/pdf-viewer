@@ -151,6 +151,18 @@ class CatalogManifestTest(unittest.TestCase):
         self.assertEqual(self.catalog.manifests()[REMOTE_HASH]["name"], "Renamed")
         self.assertEqual(self.catalog.manifests()[LOCAL_HASH]["name"], LOCAL_HASH)
 
+    def test_a_listing_survives_entries_registered_and_deleted_meanwhile(self):
+        self.catalog.register(LOCAL_HASH, "/x.pdf", "Notes")
+        self.catalog.register(REMOTE_HASH, "https://example.com/p.pdf", "Paper")
+        self.catalog.manifests()
+        rows = iter(self.catalog.manifests().items())
+        seen = [next(rows)[0]]
+        self.catalog.delete(REMOTE_HASH)
+        self.catalog.register(THIRD_HASH, "/n.pdf", "New")
+        seen += [hash_ for hash_, _ in rows]
+        self.assertEqual(set(seen), {LOCAL_HASH, REMOTE_HASH})
+        self.assertEqual(set(self.catalog.manifests()), {LOCAL_HASH, THIRD_HASH})
+
     def test_manifests_ignore_malformed_json_non_objects_and_non_hash_directories(self):
         self.write_raw_manifest(LOCAL_HASH, '{"name": "Good", "source_ref": "/g.pdf"}')
         self.write_raw_manifest(REMOTE_HASH, "{not json")
