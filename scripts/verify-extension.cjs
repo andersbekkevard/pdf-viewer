@@ -20,6 +20,7 @@
  *   --cold-reader <dir>   measure unseen text PDFs, each through first page and full text
  *   --again                only the checks of documents opened again (expired links, two tabs, restarts)
  *   --startup              measure first paint instead of running regressions
+ *   --opener               only check what the page that opened a PDF can reach
  *   PDFV_STARTUP_LOAD      number of background CPU burners (default 0)
  *   PDFV_VERIFY_KEEP=1       keep the scratch directory
  */
@@ -697,6 +698,68 @@ async function measureColdReader(context, tmp, directory) {
   } finally {
     for (const burner of burners) burner.kill();
     await page.close();
+  }
+}
+
+// A page that opens its own PDF from a script shares its origin and keeps a
+// handle on the tab. It must not get at the library or at other documents.
+async function checkOpener(context, tmp) {
+  const secret = 'Private minutes';
+  const file = path.join(tmp, secret + '.pdf');
+  fs.writeFileSync(file, Buffer.concat([GATED_PDF, Buffer.from('\n% private\n')]));
+  const read = await fetch(`${DAEMON}/read?path=${encodeURIComponent(file)}`, { redirect: 'manual' });
+  const hash = (read.headers.get('location') || '').match(/\/r\/([a-f0-9]+)\//)?.[1];
+  if (!hash) throw Error('private document not registered: HTTP ' + read.status);
+  const opener = await context.newPage();
+  const foreign = [];
+  const onRequest = req => { if (req.url().startsWith(DAEMON) && decodeURIComponent(new URL(req.url()).pathname).includes(hash)) foreign.push(req.url()); };
+  // The page puts the other document's hash into the reader from the first
+  // moment, plainly and as the daemon would also read it.
+  const openTab = async spelled => {
+    const [tab] = await Promise.all([context.waitForEvent('page'), opener.evaluate(spelled => {
+      const tab = window.tab = window.open('/open/doc.pdf');
+      setInterval(() => { try {
+        const root = tab.document.documentElement, meta = root.querySelector('meta[name="pdf2html-hash"]');
+        if (meta) meta.content = spelled;
+        if (root.dataset.readerTextSrc) root.dataset.readerTextSrc = `/r/${spelled}/text/`;
+      } catch { /* closed or moving */ } }, 0);
+    }, spelled)]);
+    if (!await readerReady(tab)) throw Error('reader did not open: ' + tab.url());
+    return tab;
+  };
+  try {
+    await opener.goto(ORIGIN + '/gated/notes.html');
+    context.on('request', onRequest);
+    let tab = await openTab('%' + hash.charCodeAt(0).toString(16) + hash.slice(1));
+    const seen = await opener.evaluate(async name => {
+      const doc = window.tab.document;
+      const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const press = options => doc.dispatchEvent(new window.tab.KeyboardEvent('keydown',
+        { bubbles: true, cancelable: true, ...options }));
+      press({ key: 'p', code: 'KeyP', metaKey: true });
+      await wait(1500);
+      const listed = !!doc.getElementById('pdf2html-finder') || doc.body.textContent.includes(name);
+      doc.querySelector('[data-tab="thumbs"]').click();
+      doc.body.classList.add('sidebar-shown');
+      await wait(1500);
+      return { listed };
+    }, secret);
+    check('the page that opened a PDF cannot make quick open list the library', !seen.listed);
+    await tab.close();
+    tab = await openTab(hash);
+    await tab.bringToFront();
+    await tab.waitForTimeout(1500);
+    check('nor point its reader at another document', foreign.length === 0, foreign.join(' '));
+    await tab.keyboard.press('Meta+p');
+    // The list only draws the rows in view: ask for the document by name.
+    const field = '#pdf2html-finder input';
+    if (await waitFor(() => tab.evaluate(field => !!document.querySelector(field), field), 5000)) await tab.fill(field, secret);
+    check('the reader\'s own keys still open the library there', !!await waitFor(() =>
+      tab.evaluate(name => document.getElementById('pdf2html-finder')?.textContent.includes(name), secret), 5000));
+    await tab.close();
+  } finally {
+    context.off('request', onRequest);
+    await opener.close();
   }
 }
 
@@ -1536,6 +1599,11 @@ async function main() {
         if (results.some(ok => !ok)) throw Error('landing checks failed');
         return;
       }
+      if (process.argv.includes('--opener')) {
+        await checkOpener(context, tmp);
+        if (results.some(ok => !ok)) throw Error('opener checks failed');
+        return;
+      }
       const noRedirects = (await dynamicRules(worker)).every((r) => r.action.type !== 'redirect')
         && ['rules.json', 'rules-text.json'].every(file => JSON.parse(fs.readFileSync(path.join(extensionDir, file), 'utf8'))
           .every((r) => r.action.type !== 'redirect'));
@@ -2168,6 +2236,7 @@ async function main() {
       }
 
       if (nativeStream) await checkEarlyPaper(context, daemon.cache);
+      await checkOpener(context, tmp);
 
       // ----------------------------------------------------------- daemon down
       {

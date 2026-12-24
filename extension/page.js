@@ -373,6 +373,15 @@
         } catch (_) {}
     }
 
+    // A site that opens its own PDF from a script keeps a handle on this tab
+    // and can reach into its document. The keys it makes up must not work the
+    // reader: quick open would write the whole library into the page.
+    function ignoreMadeUpKeys() {
+        for (const type of ['keydown', 'keypress', 'keyup']) {
+            window.addEventListener(type, (event) => { if (!event.isTrusted) event.stopImmediatePropagation(); }, true);
+        }
+    }
+
     // ------------------------------------------------------------------
     // The bridge: a hidden extension frame that talks to the daemon.
     // ------------------------------------------------------------------
@@ -626,11 +635,25 @@
 
     function createTransport(client, stored, readerPath, warm, initial, { state: readerState, landing }) {
         const query = new URLSearchParams(readerPath.includes('?') ? readerPath.slice(readerPath.indexOf('?') + 1) : '');
+        const entryHash = readerPath.match(/^\/r\/([a-f0-9]{6,32})\//)?.[1];
+        // The overlay reads its hash and some addresses from the page, where
+        // the site that opened this tab can change them (ignoreMadeUpKeys).
+        // Whatever they say, only this document and the few addresses that
+        // name none come through, spelled as the overlay spells them: the
+        // daemon would also read `%35` as 5.
+        const own = new RegExp(`^/(?:r/|entry/|mapping/)?${entryHash}(?:/[\\w./-]*)?$`);
+        const shared = /^\/(?:library|openapi\.json|read|local-file\/(?:check|current))$/;
+        function foreign(url, picture) {
+            const { pathname, searchParams } = new URL(url, VIEWER);
+            return !own.test(pathname) && (picture || !shared.test(pathname)
+                || searchParams.getAll('hash').some((hash) => hash !== entryHash));
+        }
+        const refuse = () => Promise.reject(new TypeError('not an address of this document'));
         // The bridge iframe goes away with the document. In particular
         // it cannot reliably deliver the pagehide write on a quick switch.
         // Start the message synchronously, before awaiting any bridge work.
-        const entryHash = readerPath.match(/^\/r\/([a-f0-9]{6,32})\//)?.[1];
         function readerFetch(url, init) {
+            if (foreign(url)) return refuse();
             if (entryHash && init?.method === 'PUT' && url.startsWith('/entry/' + entryHash + '/state/')) {
                 if (url.endsWith('/position')) rememberPlace(entryHash, init.body);
                 if (!connected()) return Promise.reject(new Error('extension reloaded'));
@@ -685,7 +708,7 @@
                 initial = null;
                 return image;
             },
-            image: (url, signal) => client.call({ op: 'fetch', url: String(url), init: {} }, signal).then((r) => {
+            image: (url, signal) => foreign(url, true) ? refuse() : client.call({ op: 'fetch', url: String(url), init: {} }, signal).then((r) => {
                 if (r.status !== 200) throw new Error('HTTP ' + r.status);
                 return URL.createObjectURL(r.blob);
             }),
@@ -708,7 +731,7 @@
             },
             leave,
             url: (path) => VIEWER + path,
-            post: (url, body) => { client.fetch(url, { method: 'POST', body }).catch(() => {}); },
+            post: (url, body) => { readerFetch(url, { method: 'POST', body }).catch(() => {}); },
             viewport: (width, dpr) => {
                 const size = width + 'x' + dpr;
                 if (stored['pdfv-viewport'] !== size && connected()) {
@@ -846,6 +869,7 @@
     }
 
     async function open() {
+        ignoreMadeUpKeys();
         if (stream && !document.head) {
             await new Promise(done => document.addEventListener('DOMContentLoaded', done, { once: true }));
         }

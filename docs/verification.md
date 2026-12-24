@@ -200,6 +200,8 @@ Use the smallest proof that exercises the changed behavior:
   single-use links, changed responses and exact original bytes. It also
   tests cache-only hits and responses requiring validation, checking that
   a 304 and a later replacement each contact the host once.
+  `scripts/verify-extension.sh --opener` checks only that a page which opened
+  its own PDF can neither list the library nor reach another document there.
   `scripts/verify-extension.sh --landing` runs just the held-open arXiv
   fixtures on a scratch origin. It checks the version, date, range bounds,
   reuse of a received image, a distant block, anonymous requests, visible

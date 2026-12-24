@@ -302,6 +302,11 @@ another reader tab into the `storage` event the overlay follows.
   page script that registered a random token for its tab with the service
   worker over extension messaging, which a web page cannot send. It accepts
   daemon paths only, never a caller-chosen URL.
+- A site that opens its own PDF from a script shares the reader's origin and
+  keeps a handle on the tab, so it can read and change the document. The
+  reader ignores key events a script made up, and its transport refuses the
+  address of any other document, whatever the page's markup says. What Anders
+  opens there himself, such as the list behind `⌘P`, that site could read.
 - A timing header alone grants no access on an HTML page. The stream
   reader verifies the private handler's extension identity, sender URL
   and original tab address. Only PDF bytes and selected document metadata
