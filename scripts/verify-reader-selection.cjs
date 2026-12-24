@@ -45,6 +45,27 @@ module.exports = async function(page, base, record) {
     const intended = await page.locator('#pf1 .t').filter({hasText:'C1R4'}).textContent();
     record('reader triple-click selects exactly one line',
       (await page.evaluate(()=>getSelection().toString())).trim() === intended.trim());
+    for (const sidebar of [false, true]) {
+      await page.evaluate(on => document.body.classList.toggle('sidebar-shown', on), sidebar);
+      await page.waitForTimeout(400);
+      const line = await page.locator('#pf1 .t').filter({hasText:'C1R4'}).boundingBox();
+      const y = line.y + line.height / 2, text = () => page.evaluate(() => getSelection().toString().trim());
+      await page.mouse.click(line.x + 8, y, {clickCount: 2});
+      await page.keyboard.down('Shift');
+      await page.mouse.click(line.x + line.width - 1, y);
+      await page.keyboard.up('Shift');
+      const extended = await text();
+      await page.mouse.click(line.x + 8, y, {button: 'right'});
+      const kept = await text();
+      record('reader Shift-click extends a selection and a right-click keeps it, sidebar ' + (sidebar ? 'open' : 'closed'),
+        extended.length > 4 && intended.startsWith(extended) && kept === extended, JSON.stringify([extended, kept]));
+    }
+    const open = await page.evaluate(() => getSelection().toString().trim());
+    await page.evaluate(() => document.body.classList.remove('sidebar-shown'));
+    await page.waitForTimeout(400);
+    const closed = await page.evaluate(() => getSelection().toString().trim());
+    record('reader closing the sidebar keeps the selection', open.length > 4 && closed === open, JSON.stringify([open, closed]));
+    await page.evaluate(() => getSelection().removeAllRanges());
     const spanning = await page.evaluate(()=>{
       const a=[...document.querySelectorAll('#pf1 .t')].at(-1);
       const b=document.querySelector('#pf2 .t');

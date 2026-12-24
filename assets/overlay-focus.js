@@ -48,13 +48,18 @@ export function createFocusRouting(core) {
         dispatchActivation(el);
     }
     // Handing j/k back to the PDF. The synthetic click can make the
-    // text layer materialize a tiny selection range; clear it immediately.
-    function activateMain() {
+    // text layer materialize a tiny selection range; clear it immediately,
+    // but not text the reader has selected, nor the caret that a Shift-click
+    // (`press`) extends.
+    function activateMain(press) {
+        var main = document.getElementById('page-container') || document.body;
+        var sel = window.getSelection();
+        var kept = !!sel && sel.rangeCount > 0 && main.contains(sel.anchorNode)
+            && (!sel.isCollapsed || !!press && press.shiftKey);
         setScrollFocus('main');
-        dispatchActivation(document.getElementById('page-container') || document.body);
+        dispatchActivation(main);
         try {
-            var sel = window.getSelection();
-            if (sel && sel.rangeCount > 0) sel.removeAllRanges();
+            if (!kept && sel && sel.rangeCount > 0) sel.removeAllRanges();
         } catch (e) {}
     }
     function activateSidebar() {
@@ -82,7 +87,7 @@ export function createFocusRouting(core) {
 
     function mount() {
         var pc = document.getElementById('page-container');
-        if (pc) pc.addEventListener('mousedown', function () { if (isSidebarShown()) activateMain(); });
+        if (pc) pc.addEventListener('mousedown', function (e) { if (isSidebarShown()) activateMain(e); });
         var sidebarBody = document.getElementById('pdf2html-sidebar-body');
         if (sidebarBody) sidebarBody.addEventListener('mousedown', function () { if (isSidebarShown()) activateSidebar(); });
 
