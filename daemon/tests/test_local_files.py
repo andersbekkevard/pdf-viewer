@@ -1,5 +1,6 @@
 """Local PDF lifecycle: generated documents only; no personal cache access."""
 import asyncio
+import os
 import pathlib
 import tempfile
 import unittest
@@ -63,6 +64,21 @@ class LocalFiles(unittest.TestCase):
         self.assertEqual(snapshot.read_bytes(), original)
         self.assertEqual(main.local_file_check(str(self.path), stamp)['status'], 'changed')
         self.assertEqual(main.local_file_current(old)['path'], str(self.path))
+
+    def test_a_touched_or_identically_saved_file_is_not_a_new_version(self):
+        old = self.open()
+        stamp = self.catalog.local_stamp(self.path)
+        os.utime(self.path, ns=(1, 1))
+        touched = main.local_file_check(str(self.path), stamp, old)
+        self.assertEqual(touched, {'status': 'unchanged', 'stamp': self.catalog.local_stamp(self.path)})
+        replacement = self.root / 'copy.pdf'
+        replacement.write_bytes(self.path.read_bytes())
+        replacement.replace(self.path)
+        self.assertEqual(main.local_file_check(str(self.path), stamp, old)['status'], 'unchanged')
+        # Another tab opened the next version; this one still shows the old.
+        self.path.write_bytes(pdf(2))
+        self.open()
+        self.assertEqual(main.local_file_check(str(self.path), stamp, old)['status'], 'changed')
 
     def test_other_path_reference_keeps_snapshot_and_does_not_inherit_unrelated_state(self):
         old = self.open()

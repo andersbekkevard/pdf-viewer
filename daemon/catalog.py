@@ -382,6 +382,10 @@ class CacheCatalog:
                         self.delete(previous)
                 return hash_, before, (dest, pages)
 
+    def has_bytes(self, path: pathlib.Path, hash_: str) -> bool:
+        """Whether a local file holds exactly this entry's bytes."""
+        return self._content_hash(path) == hash_
+
     def _content_hash(self, path: pathlib.Path) -> str:
         stat = path.stat()
         key = (str(path), stat.st_mtime_ns, stat.st_size)

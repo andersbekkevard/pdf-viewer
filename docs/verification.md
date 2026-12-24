@@ -9,6 +9,7 @@ uv run --no-project python -B scripts/tests/test_setup.py
 node scripts/tests/test_reader_rasters.cjs
 node scripts/tests/test_reader_state.cjs
 node scripts/tests/test_reader_text.cjs
+node scripts/tests/test_livereload.cjs
 ```
 
 ## Verification surfaces

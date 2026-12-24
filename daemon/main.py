@@ -1108,14 +1108,17 @@ def local_file_current(hash: str):
 
 
 @app.get("/local-file/check")
-def local_file_check(path: str, stamp: str = ""):
+def local_file_check(path: str, stamp: str = "", hash: str = ""):
     # No watcher or retained subscription: closing the tab stops all work.
     p = pathlib.Path(path)
     if not catalog.local_entry(p):
         raise HTTPException(404, "local path is not registered")
     try:
         current = catalog.local_stamp(p)
-        return {"status": "unchanged" if current == stamp else "changed", "stamp": current}
+        # Opening the file in another app, a Finder tag or a second save of
+        # the same bytes moves the stamp. The tab already shows that version.
+        same = current == stamp or bool(hash) and catalog.has_bytes(p, hash)
+        return {"status": "unchanged" if same else "changed", "stamp": current}
     except OSError:
         return {"status": "missing", "stamp": None}
 

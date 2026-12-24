@@ -15,10 +15,13 @@ export function createLiveReload(core) {
         var run = epoch;
         controller = new AbortController();
         try {
-            var response = await core.fetch('/local-file/check?' + new URLSearchParams({ path: path, stamp: stamp }),
+            var response = await core.fetch('/local-file/check?' + new URLSearchParams(
+                { path: path, stamp: stamp, hash: core.entryHash() || '' }),
                 { cache: 'no-store', signal: controller.signal });
             var result = response.ok ? await response.json() : {};
             if (run !== epoch || stopped || !prefs.get('liveReload')) return;
+            // The same bytes under a new stamp: the file was touched, not changed.
+            if (result.status === 'unchanged' && result.stamp) stamp = result.stamp;
             if (result.status === 'changed' && candidate === result.stamp) {
                 // Flush the latest position/marks/zoom before /read copies state.
                 await core.documentState.ready;
