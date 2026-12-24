@@ -222,7 +222,7 @@ def landing_width(sizes, index: int, container: float, ratio: float, zoom=None) 
         if not 0.25 <= zoom <= 10:
             raise ValueError
     except (TypeError, ValueError):
-        zoom = min(4 / 3, max(0.5, 0.85 * container / round(sizes[0][0], 2)))
+        zoom = min(4 / 3, max(0.25, 0.85 * container / round(sizes[0][0], 2)))
     w, h = sizes[index]
     width = max(1, math.ceil(round(w, 2) * (zoom * ratio)))
     if width > raster_width(w, width, h) or width * width * h / w > 16_000_000:

@@ -18,6 +18,15 @@
 // break).
 import { removeOverlay } from './overlay-dom.js';
 
+// Typeset text has curly quotes, special hyphens and fixed spaces where a
+// keyboard gives ' " - and a space. As in ⌘F, one matches the other. Every
+// replacement is one character for one, so offsets still fit the page's text.
+export function searchable(text, caseSensitive) {
+    var plain = text.replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
+        .replace(/[\u2010\u2011]/g, '-').replace(/\u00a0/g, ' ');
+    return caseSensitive ? plain : plain.toLowerCase();
+}
+
 export function createSearch(core) {
     var document = core.document;
     var window = core.window;
@@ -266,7 +275,7 @@ export function createSearch(core) {
         }
 
         var cs = prefs.get('searchCaseSensitive');
-        var needle = cs ? q : q.toLowerCase();
+        var needle = searchable(q, cs);
         // Scope rule: only pages currently intersecting the viewport. Under
         // content-visibility: auto, off-viewport pages still have their text
         // in the DOM (so native Cmd-F sees them), but `/` deliberately scopes
@@ -314,7 +323,7 @@ export function createSearch(core) {
             flat += t;
         }
         if (!flat) return;
-        var hay = cs ? flat : flat.toLowerCase();
+        var hay = searchable(flat, cs);
         var cursor = 0, idx;
         while ((idx = hay.indexOf(needle, cursor)) !== -1) {
             var r = rangeFromFlatOffsets(map, idx, idx + needle.length);
@@ -470,10 +479,9 @@ export function createSearch(core) {
         var visible = documentModel.visiblePages();
         if (!q || !visible.length) return null;
         var cs = prefs.get('searchCaseSensitive');
-        var needle = cs ? q : q.toLowerCase();
+        var needle = searchable(q, cs);
         function contains(node) {
-            var text = node.textContent || '';
-            return (cs ? text : text.toLowerCase()).indexOf(needle) !== -1;
+            return searchable(node.textContent || '', cs).indexOf(needle) !== -1;
         }
         var pages = documentModel.pages();
         var start = documentModel.pageNumber(visible[0]) - 1;
@@ -487,8 +495,7 @@ export function createSearch(core) {
             }
             var content = pageText.get(pf);
             if (!content || content.cs !== cs) {
-                var rawText = pf.textContent || '';
-                content = { cs: cs, value: cs ? rawText : rawText.toLowerCase() };
+                content = { cs: cs, value: searchable(pf.textContent || '', cs) };
                 pageText.set(pf, content);
             }
             if (content.value.indexOf(needle) < 0) continue;

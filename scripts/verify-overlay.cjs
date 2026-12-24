@@ -412,6 +412,17 @@ async function main() {
     await zoomCase('Cmd+0 (back to auto-fit)', async () => { await page.keyboard.press('Meta+Digit0'); });
     record('Cmd+0 restores auto-fit', near(await probe(() => window.__probe.zoomVar()), autoZoom, 0.001));
     await zoomCase('window resize (auto)', () => page.setViewportSize({ width: 1100, height: 1000 }));
+    // Stands in for a slide deck (1920 pt wide) in half a screen: a window
+    // less than half the page's own width.
+    const first = await probe(() => parseFloat(document.getElementById('pf1').style.width));
+    await page.setViewportSize({ width: Math.round(first * 0.5), height: 1000 });
+    await page.waitForTimeout(250);
+    const narrow = await probe(() => ({
+      page: document.getElementById('pf1').getBoundingClientRect().width,
+      room: document.getElementById('page-container').clientWidth,
+    }));
+    record('auto-fit shows the whole width of a page twice as wide as the window', near(narrow.page, 0.85 * narrow.room, 2),
+      `page ${narrow.page.toFixed(0)} px in ${narrow.room} px`);
     await page.setViewportSize(VIEWPORT);
     await page.waitForTimeout(250);
 
@@ -941,6 +952,26 @@ async function main() {
       return { text: getSelection().toString(), entered: document.body.classList.contains('pdf2html-search-entered') };
     });
     record('n moves to another hit', count.entered && count.text.toLowerCase() === word.toLowerCase(), JSON.stringify(count));
+    await page.keyboard.press('Escape');
+    // Typeset text has ’ and “ where a keyboard types ' and ".
+    const quoted = await probe(() => {
+      const p = window.__probe;
+      const box = p.pc.getBoundingClientRect();
+      const line = Array.from(p.pc.querySelectorAll('.t')).find((e) => {
+        const r = e.getBoundingClientRect();
+        return r.height && r.top > box.top + 100 && r.bottom < box.bottom - 100;
+      });
+      line.textContent = 'the reader’s “own” note';
+      return line.textContent;
+    });
+    await blurToDocument();
+    await page.keyboard.press('/');
+    await page.waitForSelector('#pdf2html-search-input');
+    await page.keyboard.type('reader\'s "own"');
+    await page.keyboard.press('Enter');
+    await settle();
+    const curly = await probe(() => getSelection().toString());
+    record('straight quotes find the curly quotes of typeset text', curly === 'reader’s “own”', `${quoted} -> "${curly}"`);
     await page.keyboard.press('Escape');
   }
 

@@ -29,8 +29,9 @@ export function createZoom(core) {
     var GLOBAL_KEY = 'pdf2html-zoom';
     // Auto opens a document as Chrome's own viewer does: fit to width, but
     // never above the PDF's 100 % (96 CSS px per inch = 4/3 px per point).
-    // daemon/main.py (_first_raster) repeats this arithmetic.
-    var MIN_AUTO = 0.5, MAX_AUTO = 4 / 3;
+    // A 1920 pt slide needs less than half size to fit half a screen.
+    // daemon/reader.py (landing_width) repeats this arithmetic.
+    var MIN_AUTO = 0.25, MAX_AUTO = 4 / 3;
     var MIN_MANUAL = 0.25, MAX_MANUAL = 10;
     var mode = 'auto';
     var zoom = 1.0;

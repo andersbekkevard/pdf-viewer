@@ -44,6 +44,12 @@ def _filled_form() -> bytes:
     ])
 
 
+class LandingWidthTest(unittest.TestCase):
+    def test_wide_slides_fit_half_a_screen(self):
+        """The first image has the width the overlay's auto-fit shows."""
+        self.assertEqual(reader.landing_width([(1920, 1080)], 0, 740, 1), 629)
+
+
 class FormTest(unittest.TestCase):
     def test_the_first_render_of_a_document_draws_its_filled_fields(self):
         with tempfile.TemporaryDirectory() as temp:
