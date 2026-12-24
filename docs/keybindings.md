@@ -15,7 +15,7 @@ For the rationale on the overall keyboard strategy, see
 | `⌘.` · `⌘B`            | Toggle sidebar                                                |
 | `Ctrl-j` / `Ctrl-k` · `↓` / `↑` | When the sidebar Outline or Pages tab is open, move the temporary selector; `Enter` jumps to it |
 | `Ctrl-f`               | Finger visible URL / DOI / ISBN / long-ID tokens              |
-| `/` · `s`              | Find in visible pages (Enter jump, `n` / `N` cycle)           |
+| `/` · `s`              | Find in visible pages (Enter jump, `n` / `N` cycle); typed `'` and `"` also match curly quotes |
 | `←` / `→` · `h` / `l`  | Outline: collapse / expand branch; Ctrl-arrows cycle tabs |
 | `→` / `←`              | Next / prev page, like `e` / `q` (when the sidebar is closed; with it open they navigate the outline tree) |
 | `↓` / `↑`              | Scroll the document by 60 px (the sidebar selector when the sidebar has focus) |
@@ -111,6 +111,10 @@ and `Enter`; every row, copy button and "Original" link is a real element, so
 Vimium's `f` hints reach them. No overlay key leads here; use the address bar.
 
 ## Command palette
+
+Enter runs the highlighted match. A full name or alias highlights its own
+command, also when other commands start with the same letters; `:n` and `:p`
+alone highlight `:next` and `:prev`.
 
 | Command                      | Action                                                                           |
 |------------------------------|----------------------------------------------------------------------------------|

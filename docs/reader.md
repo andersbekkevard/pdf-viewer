@@ -315,7 +315,9 @@ against them. Page ids are hexadecimal (`#pf1`, `#pfa`, …). The root carries
   Right-to-left lines carry `dir="rtl"` and are fitted as one segment.
 - **Destinations.** `data-reader-dest='[page,"XYZ",x,y,null]'` names a point
   in the target page's px. Outline entries and internal links both use it;
-  navigation lands that point 8 px below the viewport top.
+  navigation lands that point 8 px below the viewport top. The point comes
+  from the PDF's own destination, whichever kind it is (`/XYZ`, or the top of
+  `/FitH`, `/FitBH` and `/FitR`), through the page's crop box and rotation.
 - **Links** are empty anchors above the text. External links are limited to
   `http`, `https` and `mailto`. A press that starts on text makes links ignore
   the pointer until release, so a selection can cross a link.
@@ -571,7 +573,8 @@ cannot recreate the entry.
 - Derived files under `<hash>/reader/` can be deleted at any time. Bump
   `SHELL_VERSION` in `daemon/reader.py` when the markup changes and
   `TEXT_LAYER_VERSION` in `daemon/pdfium_doc.py` when the text model changes;
-  either rebuilds cached shells and text ranges. Both are also invalidated by
+  either rebuilds cached shells and text ranges. Bump `RASTER_VERSION` in
+  `daemon/reader.py` when the same page would be drawn differently. Both are also invalidated by
   a change of the source file's mtime or size; the shell also by the title.
 
 ## Measuring it
