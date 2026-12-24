@@ -296,6 +296,8 @@ another reader tab into the `storage` event the overlay follows.
 ## Security
 
 - The daemon gains no CORS headers. Only the extension can reach it.
+- The daemon answers only to `localhost` and `127.0.0.1`. A site can point its
+  own name at this machine (DNS rebinding); those requests get a 400.
 - `bridge.html` is web-accessible, so any site can frame it. It serves only a
   page script that registered a random token for its tab with the service
   worker over extension messaging, which a web page cannot send. It accepts

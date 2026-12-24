@@ -65,6 +65,7 @@ from typing import NamedTuple, Optional
 import orjson
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -114,6 +115,9 @@ app = FastAPI(title="pdf_viewer", version="0.1.0", lifespan=_lifespan)
 # the static mounts at the end of this file, which catch every other path.
 app.include_router(state_router)
 app.add_middleware(opens.OpenMiddleware, catalog=catalog)
+# A site can point its own name at 127.0.0.1 (DNS rebinding); its pages would
+# then share this origin and read the library and any file /native serves.
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"], www_redirect=False)
 opens.configure_logging()
 
 
