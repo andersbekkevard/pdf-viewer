@@ -217,11 +217,15 @@ export function createZoom(core) {
         });
     }
 
+    // Steps come in rows. Start on the next one the moment this one shows.
+    function prepareNext(factor) {
+        if (step(factor) !== zoom) documentModel.prepareZoom(step(factor));
+    }
     function prepareStep(factor, landing) {
         if (!landing) documentModel.prepareZoom([step(factor), step(1 / factor)]);
         else if (isAuto()) documentModel.prepareZoom(step(factor), true);
     }
-    return { mount: mount, set: set, scaleBy: scaleBy, prepareStep: prepareStep,
+    return { mount: mount, set: set, scaleBy: scaleBy, prepareStep: prepareStep, prepareNext: prepareNext,
         finishStep: documentModel.finishZoom, current: current, isAuto: isAuto };
 }
 
@@ -230,7 +234,7 @@ export function createZoom(core) {
 // were. Taken in the capture phase, before the browser's own zoom.
 export function registerZoomKeys(document, zoom) {
     var STEP = 0.9;
-    var timer = null;
+    var timer = null, stepped = 0;
     function scheduleStep() {
         if (timer) clearTimeout(timer);
         if (document.documentElement.dataset.readerText === 'complete') {
@@ -239,7 +243,11 @@ export function registerZoomKeys(document, zoom) {
     }
     document.addEventListener('pdf2html-page-change', scheduleStep);
     document.addEventListener('pdf2html-text-complete', scheduleStep);
-    document.addEventListener('pdf2html-viewport-change', scheduleStep);
+    document.addEventListener('pdf2html-viewport-change', function () {
+        if (stepped) zoom.prepareNext(stepped);
+        stepped = 0;
+        scheduleStep();
+    });
     document.addEventListener('visibilitychange', scheduleStep);
     // Committed jumps often precede a closer look. The page queue
     // can prepare a zoom in a spare slot once the landing has started.
@@ -269,8 +277,9 @@ export function registerZoomKeys(document, zoom) {
         var direction = action(e);
         if (direction === null) return;
         e.preventDefault(); e.stopPropagation();
+        stepped = direction > 0 ? 1 / STEP : direction && STEP;
         if (direction === 0) zoom.set('auto');
-        else zoom.scaleBy(direction > 0 ? 1 / STEP : STEP);
+        else zoom.scaleBy(stepped);
     }, true);
     document.addEventListener('keyup', function (e) {
         if (action(e) !== null) zoom.finishStep();

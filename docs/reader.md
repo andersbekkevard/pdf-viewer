@@ -398,8 +398,9 @@ every page for native find; only raster ownership changes.
   page already has pixels. The previous image can scale briefly until the
   exact replacement is ready. If decoding fails, restore the previous view.
   Repeated key events within 180 ms can defer new work by up to 64 ms.
-  Releasing the key flushes the last step. If a resize supersedes a
-  pending `⌘0`, the new fit inherits the request to save automatic zoom.
+  Releasing the key flushes the last step. As soon as a key step shows, the
+  next step in the same direction is decoded in a spare request slot.
+  If a resize supersedes a pending `⌘0`, the new fit inherits the request to save automatic zoom.
   Resizing alone leaves the saved preference untouched.
 - **Trackpad.** Chrome sends a pinch as cancelable pixel-mode Ctrl+wheel.
   Chromium [encodes the pinch as a logarithmic distance](https://github.com/chromium/chromium/blob/main/components/input/touchpad_pinch_event_queue.cc#L35-L41)
