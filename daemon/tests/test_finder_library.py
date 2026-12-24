@@ -95,7 +95,9 @@ class DisplayTitleTest(unittest.TestCase):
         self.assertEqual(CacheCatalog.display_title("Transformers", "/x/ch3_final.pdf", "Attention"), "Transformers")
 
     def test_tool_and_file_titles_are_ignored(self):
-        for junk in ("Microsoft Word - draft.docx", "untitled", "slides.pdf", "ab", ""):
+        for junk in ("Microsoft Word - draft.docx", "untitled", "slides.pdf", "ab", "",
+                     "PowerPoint Presentation", "PowerPoint-presentasjon", "Presentation1", "(anonymous)",
+                     "Page Title", "Budget.xlsx", r"C:\Users\A\AppData\Local\Temp\mso2C9D.tmp"):
             self.assertEqual(CacheCatalog.display_title("notes", "/x/notes.pdf", junk), "notes")
 
     def test_url_sources_compare_against_the_url_file_stem(self):

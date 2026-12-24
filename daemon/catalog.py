@@ -643,7 +643,9 @@ class CacheCatalog:
 
     # Metadata titles that name the authoring tool or file, not the work.
     _JUNK_TITLE = re.compile(
-        r"^(untitled|title|document\d*|slide \d+|microsoft (word|powerpoint) - .*|.*\.(docx?|pptx?|pdf|tex|dvi|indd|qxd|rtf))$",
+        r"^(untitled|title|page title|\(anonymous\)|document\d*|slide \d+|(powerpoint[ -])?presentation\d*"
+        r"|powerpoint-presentasjon|microsoft (word|powerpoint|excel) - .*"
+        r"|.*\.(docx?|pptx?|xlsx?|pdf|tex|dvi|indd|qxd|rtf|tmp))$",
         re.IGNORECASE)
 
     @classmethod
