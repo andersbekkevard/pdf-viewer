@@ -212,9 +212,11 @@ def inherit_local(previous: str, current: str, pages: int) -> None:
                         if isinstance(mark, dict) and isinstance(mark.get("page"), (int, float)):
                             mark["page"] = max(1, min(pages, mark["page"]))
                     if key == "position":
+                        page = value.get("page") if isinstance(value, dict) else None
                         clamp(value)
-                        # Fractions describe the old revision's layout.
-                        if isinstance(value, dict):
+                        # A rebuild mostly moves a few lines, so the tab stays
+                        # at the same height, unless that page is gone.
+                        if isinstance(value, dict) and value.get("page") != page:
                             value.pop("anchor", None)
                     elif key in ("marks", "pins"):
                         for mark in (value.values() if isinstance(value, dict) else value):

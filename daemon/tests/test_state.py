@@ -41,6 +41,12 @@ class PinsInheritanceTest(StateTestCase):
         self.assertEqual(state.get_all("aabbccddeeff")["position"]["value"], {"page": 4})
         self.assertEqual(state.get_all(HASH)["position"]["value"], original)
 
+    def test_new_revision_opens_at_the_same_height_of_a_page_it_still_has(self):
+        original = {"page": 9, "anchor": {"page": 8, "x": .32, "y": .98}}
+        state.put(HASH, "position", original, 100)
+        state.inherit_local(HASH, "aabbccddeeff", 9)
+        self.assertEqual(state.get_all("aabbccddeeff")["position"]["value"], original)
+
     def test_rewrite_clamps_pin_page_and_preserves_anchor_and_number(self):
         pins = [{"number": 3, "page": 9, "y": .42, "x": .1, "title": "Return", "ts": 100}]
         state.put(HASH, "pins", pins, 100)

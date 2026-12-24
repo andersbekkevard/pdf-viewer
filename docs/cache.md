@@ -219,7 +219,9 @@ The `page` in a position is the one most visible to the reader. Its optional
 `y` offsets within that page. That can be the preceding page. A small
 negative `y` represents the gap above the page. An old position without a
 valid anchor still opens at its saved page. When a registered file changes
-content, the new revision receives the clamped page without the old offsets.
+content, the new revision receives the position as it is, so a tab stays where
+it was through a rebuild. A page the new revision no longer has becomes its
+last page, without the offsets.
 
 After 120 ms without a scroll, navigation saves the current position.
 Hiding a tab or closing it flushes the last move even before a scroll event
