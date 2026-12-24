@@ -93,6 +93,10 @@ export function createScrollOff(core) {
             }
         }
         function endPointerSelection() {
+            // Chromium reports the selection a moment later. After a quick
+            // tap that is after the release, and following it would move the
+            // page away under the second tap of a double click.
+            if (dragging) suppressFollow(100);
             dragging = false;
             document.body.classList.remove('pdf2html-pointer-selecting', 'pdf2html-selecting-level');
         }

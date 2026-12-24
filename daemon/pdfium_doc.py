@@ -948,7 +948,9 @@ if cython.compiled:
                a=cython.double, b=cython.double, c=cython.double,
                d=cython.double, e=cython.double, f=cython.double,
                left=cython.double, top=cython.double, right=cython.double, bottom=cython.double,
-               x0=cython.double, x1=cython.double, y0=cython.double, y1=cython.double)
+               x0=cython.double, x1=cython.double, y0=cython.double, y1=cython.double,
+               edge_top=cython.double, edge_bottom=cython.double, level=cython.double,
+               turn=cython.double, angle=cython.double)
 def _page_lines(page: pdfium.PdfPage, affine: tuple) -> list[dict]:
     a, b, c, d, e, f = affine
     textpage = page.get_textpage()
@@ -961,6 +963,7 @@ def _page_lines(page: pdfium.PdfPage, affine: tuple) -> list[dict]:
             # Bind the existing wheel's function pointers once per page.
             # PDFium and the grouping logic are the same as on the Python path.
             native_rect = cython.declare(ScanRect)
+            m = cython.declare(TitleMatrix)
             api = cython.declare(ScanAPI, scan_api(
                 ctypes.cast(get_unicode, ctypes.c_void_p).value,
                 ctypes.cast(get_box, ctypes.c_void_p).value,
@@ -977,7 +980,7 @@ def _page_lines(page: pdfium.PdfPage, affine: tuple) -> list[dict]:
         # the last box: they move whenever the angle changes, so an upright
         # line asks PDFium for one matrix, not one per character.
         turn = 0.0
-        edge_top = edge_bottom = None
+        edge_top = edge_bottom = math.nan
         next_line = 0
         upright = a == 1 and b == 0 and c == 0 and d == -1
         gap = SEGMENT_GAP_EM
@@ -998,7 +1001,7 @@ def _page_lines(page: pdfium.PdfPage, affine: tuple) -> list[dict]:
             code = api.unicode_at(native_handle, i) if cython.compiled else get_unicode(handle, i)
             if code == 0x0A or code == 0x0D:
                 next_line = i + 1
-                edge_top = None
+                edge_top = math.nan
                 if turn:   # a slanted line may go on after PDFium's break
                     chars.append((" ", None, i))
                 elif chars:
@@ -1052,7 +1055,14 @@ def _page_lines(page: pdfium.PdfPage, affine: tuple) -> list[dict]:
                 y1 = y0
             if y0 != edge_top or y1 != edge_bottom:
                 edge_top, edge_bottom = y0, y1
-                angle = _turn(handle, i, affine)
+                if cython.compiled:
+                    angle = 0.0
+                    if api.matrix(native_handle, i, cython.address(m)):
+                        left, top = a * m.a + c * m.b, b * m.a + d * m.b
+                        if top * top > level * (left * left + top * top):
+                            angle = _turn(handle, i, affine)
+                else:
+                    angle = _turn(handle, i, affine)
                 if angle != turn:
                     if chars:
                         lines.extend(_turned_lines(handle, chars, turn, affine) if turn else _build_line(chars))
