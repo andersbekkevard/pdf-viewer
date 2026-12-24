@@ -235,7 +235,7 @@ class TextRangeTest(unittest.TestCase):
         cls.reader_pool = reader.Reader(pathlib.Path(tempfile.mkdtemp()), workers=2)
 
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
+        self.temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)  # a late structure.json
         root = pathlib.Path(self.temp.name)
         self.pdf = root / "doc.pdf"
         self.pdf.write_bytes(_text_pdf(self.PAGES))
