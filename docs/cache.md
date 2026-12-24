@@ -128,7 +128,7 @@ other document-information fields PDFium reports, and `heading`: the title
 printed on the first page (its largest text, clearly larger than the body;
 null when there is none). The reader writes it the first time an entry opens
 (`Reader.meta`), and adds `heading` to a meta.json written before it existed.
-The library, quick open and the sidebar header read it; the PDF is never
+The library, quick open and the sidebar header (author and page count) read it; the PDF is never
 opened to list the library. Entries converted earlier may carry extra keys
 (`provenance`, pdfinfo fields), which are ignored.
 

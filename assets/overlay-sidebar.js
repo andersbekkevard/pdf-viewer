@@ -115,25 +115,27 @@ export function createSidebar(core) {
         sidebar.appendChild(tabs);
         sidebar.appendChild(bodyEl);
         sidebar.appendChild(footer);
-        // Keep the tab title until the sidebar is actually opened.
         prepareHeader = function () {
             prepareHeader = null;
-            loadHeaderMeta(titleEl, metaEl);
+            loadHeaderMeta(metaEl);
         };
+        // The tab title is the document's name (a name from :rename, else a
+        // usable title); the title in the PDF's own data can be
+        // "Microsoft Word - draft2.doc". A stream or :rename sets it later.
+        new MutationObserver(function () { titleEl.textContent = document.title || 'Document'; })
+            .observe(document.head, { childList: true, characterData: true, subtree: true });
         if (isShown()) prepareHeader();
         return true;
     }
 
-    // Title, author and page count from /<hash>/meta.json. If the
-    // request fails, the header keeps the document title.
-    function loadHeaderMeta(titleEl, metaEl) {
+    // Author and page count from /<hash>/meta.json.
+    function loadHeaderMeta(metaEl) {
         var hash = entryHash();
         if (!hash) return;
         fetch('/' + hash + '/meta.json', { cache: 'force-cache' }).then(function (r) {
             return r.ok ? r.json() : null;
         }).then(function (m) {
             if (!m) return;
-            if (m.title) titleEl.textContent = String(m.title);
             var parts = [];
             if (m.author) parts.push(String(m.author));
             if (m.pages) parts.push(String(m.pages) + ' pages');

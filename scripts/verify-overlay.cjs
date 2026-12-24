@@ -513,9 +513,24 @@ async function main() {
 
   // ====================================================================== sidebar
   if (run('sidebar')) {
+    // The title in a PDF's own data is often its author's file name.
+    await page.route('**/meta.json', async (route) => {
+      const answer = await route.fetch();
+      await route.fulfill({ response: answer, json: { ...await answer.json(), title: 'Microsoft Word - draft2.doc' } });
+    });
     await load({ reset: true });
+    const author = page.waitForResponse('**/meta.json');
     await page.keyboard.press('Meta+b');
+    await author;
     await page.waitForTimeout(500);
+    const names = await probe(() => [document.title, document.querySelector('#pdf2html-sidebar-head .doc-title').textContent]);
+    await page.unroute('**/meta.json');
+    record('the sidebar names the document as the tab does', names[0] === names[1], JSON.stringify(names));
+    await probe(() => { document.title = 'Renamed'; });
+    await settle();
+    const renamed = await probe(() => document.querySelector('#pdf2html-sidebar-head .doc-title').textContent);
+    record('the sidebar follows a rename', renamed === 'Renamed', renamed);
+    await probe((title) => { document.title = title; }, names[0]);
     const hasOutline = (await probe(() => window.__probe.outlineLinks().length)) > 2;
     // Outline tab: Ctrl-j twice, Enter.
     await page.locator('[data-tab=outline]').click();
