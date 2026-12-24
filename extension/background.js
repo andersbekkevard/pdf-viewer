@@ -1092,11 +1092,33 @@ async function toggleCurrentPdf(tab) {
     }
 }
 
+// An update or a reload of this extension cuts the open readers off from it:
+// pages stay blank and nothing is saved. Load those tabs again, one at a time,
+// the visible ones first. page.js repairs a tab too, but only once it is
+// looked at, and the page scripts of version 0.6.12 and older never do.
+async function reloadOpenReaders() {
+    const tabs = (await chrome.tabs.query({})).sort((a, b) => b.active - a.active);
+    for (const tab of tabs) {
+        // Every reader keeps `#page=<n>` in its address. One that Chrome has
+        // put to sleep loads again by itself.
+        if (tab.discarded || !/#page=\d+$/.test(tab.url || '') || isDaemonPage(tab.url)) continue;
+        const answers = await chrome.tabs.sendMessage(tab.id, { type: 'pdfv-dark-state' }, { frameId: 0 })
+            .then(() => true, () => false);
+        if (answers) continue;
+        // Another site's page can carry the same fragment.
+        const pdf = tab.url.startsWith('file:') ? /\.pdf[?#]/i.test(tab.url) : await cachedHashFor(tab.url);
+        if (!pdf) continue;
+        await chrome.tabs.reload(tab.id).catch(() => {});
+        await new Promise((r) => setTimeout(r, 300));
+    }
+}
+
 // Fire on every plausible re-entry point, so new conversions become
 // interceptable without a browser restart.
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener(({ reason }) => {
     syncCachedRules();
     startNavPollLoop();
+    if (reason === 'update') reloadOpenReaders();
 });
 chrome.runtime.onStartup.addListener(() => {
     syncCachedRules();

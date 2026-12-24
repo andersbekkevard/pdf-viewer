@@ -1374,6 +1374,21 @@ async def _reader_raster(request: Request, hash_: str, page: int, width: int, fm
     return response
 
 
+@app.get("/r/{hash_}/dest")
+def reader_destination(hash_: str, name: str = Query(max_length=1000)):
+    """{page, x, y} of a named section, which a link asks for as
+    `#nameddest=section.3` or `#section.3` (assets/overlay-navigation.js)."""
+    try:
+        target = reader.named_destination(_reader_source(hash_), name)
+    except HTTPException:
+        raise
+    except Exception as error:
+        raise HTTPException(502, f"could not read PDF: {error}") from error
+    if target is None:
+        raise HTTPException(404, "no such section")
+    return target
+
+
 @app.get("/r/{hash_}/icon")
 def reader_icon(hash_: str):
     """The tab icon: the document's first figure (PNG), else a monogram (SVG)."""

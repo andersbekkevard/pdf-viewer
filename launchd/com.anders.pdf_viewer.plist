@@ -30,12 +30,15 @@
         Under `uv run`, launchd's SIGTERM on restart reached uv but not its
         uvicorn child, which lived on as an orphan still answering the
         extension's long-poll.
+
+        Start also when the sync fails, as it does offline after an update:
+        the installed packages and the slower Python text loop still serve.
     -->
     <key>ProgramArguments</key>
     <array>
         <string>/bin/sh</string>
         <string>-c</string>
-        <string>/Users/andersbekkevard/.local/bin/uv sync --directory /Users/andersbekkevard/repos/pdf-viewer/daemon --quiet &amp;&amp; exec /Users/andersbekkevard/repos/pdf-viewer/daemon/.venv/bin/uvicorn main:app --host 127.0.0.1 --port 7435</string>
+        <string>/Users/andersbekkevard/.local/bin/uv sync --directory /Users/andersbekkevard/repos/pdf-viewer/daemon --quiet; exec /Users/andersbekkevard/repos/pdf-viewer/daemon/.venv/bin/uvicorn main:app --host 127.0.0.1 --port 7435</string>
     </array>
 
     <key>RunAtLoad</key>

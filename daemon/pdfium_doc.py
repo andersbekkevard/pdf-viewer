@@ -1015,6 +1015,21 @@ def _dest_target(pdf: pdfium.PdfDocument, dest, key: tuple[str, int, int]) -> di
     return out
 
 
+def named_destination(path: str, name: str) -> dict | None:
+    """Where a link to a named section of the document leads
+    (`#nameddest=section.3`), as `_dest_target` gives it. None: no such name."""
+    pdf = open_document(path)
+    # A PDF writes its names in either encoding.
+    for encoding in ("utf-8", "latin-1"):
+        try:
+            dest = raw.FPDF_GetNamedDestByName(pdf, name.encode(encoding))
+        except UnicodeEncodeError:
+            continue
+        if dest:
+            return _dest_target(pdf, dest, _doc_key(path))
+    return None
+
+
 def _uri(pdf: pdfium.PdfDocument, action) -> str | None:
     size = raw.FPDFAction_GetURIPath(pdf, action, None, 0)
     if size <= 1 or size > _URI_MAX:

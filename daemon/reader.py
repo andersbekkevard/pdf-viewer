@@ -830,6 +830,9 @@ class Reader:
         # current set is published. Never extract a stale range in this task.
         self.shell(hash_, pdf, title, defer_text=True, only_complete=True)
 
+    def named_destination(self, pdf: pathlib.Path, name: str) -> dict | None:
+        return self._submit(pdfium_doc.named_destination, str(pdf), name).result()
+
     def meta(self, hash_: str, pdf: pathlib.Path) -> dict:
         """`<hash>/meta.json`, which the sidebar header, the library and the
         tab title read: the document information PDFium reports and the

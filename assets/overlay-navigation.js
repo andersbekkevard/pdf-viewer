@@ -306,11 +306,31 @@ export function createNavigation(core) {
         else if (!previewOrigin) previewOrigin = readingPosition();
     }
 
+    // `#nameddest=section.3`, or the bare name as Chrome's own viewer also
+    // takes it (`#section.3`): a section by its name inside the PDF.
+    function sectionName(hash) {
+        hash = String(hash || '');
+        if (documentModel.pageNumberFromHash(hash)) return null;
+        var match = hash.match(/[#&]nameddest=([^&]+)/i) || hash.match(/^#([^=&]+)$/);
+        if (!match) return null;
+        try { return decodeURIComponent(match[1]); } catch (_) { return match[1]; }
+    }
+    // Its page and point, or null. Only the daemon can look a name up.
+    function findSection(name) {
+        return core.daemon.fetch('/r/' + entryHash() + '/dest?name=' + encodeURIComponent(name))
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (d) {
+                return d && documentModel.page(d.page)
+                    ? { page: d.page, point: d.y == null ? null : { x: d.x || 0, y: d.y } } : null;
+            }).catch(function () { return null; });
+    }
+
     function mountResume() {
         var root = documentModel.container();
         if (!entryHash() || !root) return;
         var hashPage = documentModel.pageNumberFromHash(location.hash);
         if (!documentModel.page(hashPage)) hashPage = null;
+        var section = hashPage ? null : sectionName(location.hash);
         // A tab that was loaded again returns to its own place. That is not
         // reading: the shared position stays until the reader moves.
         var own = !hashPage && core.ownPlace && documentModel.page(core.ownPlace.page) ? core.ownPlace : null;
@@ -354,6 +374,19 @@ export function createNavigation(core) {
         if (hashPage) restore({ page: hashPage });
         else {
             if (location.hash) stripHash();
+            if (!section) resume();
+            else findSection(section).then(function (found) {
+                section = null;
+                if (!found) resume();
+                else if (!moved && !previewOrigin && !leftLanding()) {
+                    quiet();
+                    if (!gotoPoint(found)) landPage(found.page, false);
+                    document.dispatchEvent(new CustomEvent('pdf2html-viewport-change'));
+                }
+                schedule();
+            });
+        }
+        function resume() {
             restore(own || documentState.get('position'));
             if (!own) documentState.onChange('position', function () { restore(documentState.get('position')); });
         }
@@ -362,7 +395,7 @@ export function createNavigation(core) {
         var savedTop = initialTop, savedLeft = initialLeft;
         function flush() {
             if (timer) { clearTimeout(timer); timer = null; }
-            if (pending || (!dirty && root.scrollTop === savedTop && root.scrollLeft === savedLeft)) return;
+            if (pending || section || (!dirty && root.scrollTop === savedTop && root.scrollLeft === savedLeft)) return;
             if (own && !moved && !leftLanding()) return;
             var value = previewOrigin || readingPosition();
             if (!value) return;
@@ -397,14 +430,19 @@ export function createNavigation(core) {
         });
     }
 
-    // Another page of the open document asked for by address: `#page=12`
-    // typed or followed in this tab, or Back to an earlier one. The window's
-    // own location, since the reader's copy (core.location) stands still.
+    // Another place in the open document asked for by address: `#page=12` or
+    // a named section typed or followed in this tab, or Back to an earlier
+    // one. The window's own location, since the reader's copy (core.location)
+    // stands still.
     function mountAddress() {
         window.addEventListener('hashchange', function () {
             var hash = window.location.hash;
             var page = /[#&]page=/i.test(hash) && documentModel.pageNumberFromHash(hash);
             if (page && page !== currentPage) gotoPage(page, false);
+            var section = !page && sectionName(hash);
+            if (section) findSection(section).then(function (found) {
+                if (found) gotoDestination(found.page, found.point);
+            });
         });
     }
 

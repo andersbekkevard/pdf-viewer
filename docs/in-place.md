@@ -227,7 +227,9 @@ for Vimium and the PDF Viewer extension. See [Vimium setup](keybindings.md#vimiu
 The reader follows the standard PDF page fragment. A link ending in
 `#page=7` opens on page 7. The fragment updates 600 ms after a page change.
 A new `#page=` typed or followed in an open reader goes to that page, and Back
-returns.
+returns. A named section works the same way, as `#nameddest=section.3` or as
+`#section.3`: the daemon looks the name up in the PDF (`/r/<hash>/dest`). A name
+the PDF does not have opens the document at the last place read.
 
 The daemon keeps one position per document, the last one read in any tab, and
 a newly opened tab starts there. A tab that is loaded again (reload, Back, a
@@ -271,9 +273,10 @@ focus to the page, triggering a fresh address check.
   reader. After 10 seconds without an answer the worker counts the daemon as
   down, and PDFs go straight to Chrome's own viewer until it answers.
 - **The extension**: an update or a reload cuts open readers off from the
-  worker and the bridge. The page script notices when the tab is shown,
-  focused, scrolled or asks for anything, and loads the document again after a
-  second, at the tab's own place.
+  worker and the bridge. The new worker loads those tabs again, one at a time
+  (`reloadOpenReaders`). A tab it missed repairs itself: the page script
+  notices when it is shown, focused, scrolled or asks for anything, and loads
+  the document again after a second, at the tab's own place.
 - **Chrome** opens its old tabs while the worker is still starting. A local PDF
   whose response the worker missed is loaded once more, instead of being left
   to Chrome's own viewer.

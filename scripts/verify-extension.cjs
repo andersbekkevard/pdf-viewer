@@ -1164,7 +1164,9 @@ async function checkEarlyPaper(context, cache) {
 // A plain PDF of `pages` pages, each with its own number as text.
 function plainPdf(name, pages, encrypted = false) {
   const kids = Array.from({ length: pages }, (_, i) => 5 + 2 * i);
-  const objects = ['<< /Type /Catalog /Pages 2 0 R >>',
+  // Every page is also a named section, `section.<n>`, 192 px down.
+  const names = kids.map((k, i) => `/section.${i + 1} [${k} 0 R /XYZ 72 600 null]`).join(' ');
+  const objects = [`<< /Type /Catalog /Pages 2 0 R /Dests << ${names} >> >>`,
     `<< /Type /Pages /Kids [${kids.map((k) => k + ' 0 R').join(' ')}] /Count ${pages} >>`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
   for (let n = 1; n <= pages; n++) {
@@ -1332,6 +1334,28 @@ async function checkComingBack(context, worker, tmp, { cache, restart }) {
     const returned = await onPage(page, 1);
     check('another #page= in an open document goes there, and Back returns', Boolean(jumped && returned),
       JSON.stringify({ jumped, returned, at: await pageAt(page) }));
+    // A link to a named section, in a new tab, in the open document and for
+    // a name the PDF does not have: the last place read, which is not lost.
+    const sectionAt = (tab, n) => waitFor(async () => await pageAt(tab) === n && Math.abs(await tab.evaluate((id) => {
+      const frame = document.getElementById(id).getBoundingClientRect();
+      return frame.top + 192 * frame.width / 612;
+    }, 'pf' + n.toString(16))) < 3, 8000);
+    const linked = await context.newPage();
+    await open(link('long.pdf') + '#nameddest=section.12', linked);
+    const named = await sectionAt(linked, 12);
+    await linked.evaluate(() => { location.hash = '#section.33'; });
+    const bare = await sectionAt(linked, 33);
+    await settled(linked, 33);
+    await linked.close();
+    const unknown = await context.newPage();
+    await open(link('long.pdf') + '#nameddest=nowhere', unknown);
+    const kept = await onPage(unknown, 33);
+    await sleep(600);
+    const still = await position(long) === 33;
+    await unknown.close();
+    check('a link to a named section opens there', Boolean(named && bare && kept && still),
+      JSON.stringify({ named, bare, kept, still, saved: await position(long) }));
+    await page.bringToFront();
     await scrollTo(page, 5);
     await settled(page, 5);
     const second = await context.newPage();
@@ -1404,6 +1428,17 @@ async function checkComingBack(context, worker, tmp, { cache, restart }) {
     const long = await readerHash(page);
     await scrollTo(page, 12);
     await settled(page, 12);
+    // Another reader, out of sight behind this tab, and a page of a site
+    // that happens to carry the same fragment.
+    serve('behind.pdf', plainPdf('Behind', 9));
+    const behind = await context.newPage();
+    await open(link('behind.pdf'), behind);
+    await settled(behind, 1);
+    serve('form', Buffer.from('<!doctype html><title>Form</title><input>'), 200, 'text/html');
+    const form = await context.newPage();
+    await form.goto(link('form') + '#page=2');
+    await form.fill('input', 'typed');
+    await page.bringToFront();
     const id = worker.url().split('/')[2];
     const settings = await context.newPage();
     await settings.goto('chrome://extensions');
@@ -1412,6 +1447,13 @@ async function checkComingBack(context, worker, tmp, { cache, restart }) {
       await chrome.developerPrivate.reload(ext, { failQuietly: true });
     }, id);
     await sleep(1500);
+    // Not looked at yet, and already whole: its new page script answers.
+    const answer = await waitFor(() => behind.evaluate(() => performance.getEntriesByType('navigation')[0].type === 'reload'), 8000)
+      && await waitFor(() => readerHash(behind), 8000);
+    check('after the extension is reloaded a reader in a background tab is loaded again, other pages are not',
+      Boolean(answer) && await form.inputValue('input') === 'typed', JSON.stringify({ answer }));
+    await form.close();
+    await behind.close();
     await settings.close();
     await page.bringToFront();
     await scrollTo(page, 14).catch(() => {});

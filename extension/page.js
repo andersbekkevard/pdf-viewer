@@ -656,7 +656,7 @@
         // The fragment in the address bar is this script's. The overlay sees
         // the page the address came with, until it clears it (the reader has
         // moved on, overlay-navigation.js).
-        let hash = requestedPage ? '#page=' + requestedPage : '';
+        let hash = requestedPage ? '#page=' + requestedPage : requestedHash;
         const fragmentOf = (url) => (String(url == null ? '' : url).match(/#.*$/) || [''])[0];
         return {
             fetch: readerFetch,

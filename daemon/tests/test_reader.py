@@ -97,6 +97,30 @@ class LinkExtractionTest(unittest.TestCase):
             self.assertIsNone(pdfium_doc.safe_uri(uri), uri)
 
 
+# Page 1 is cropped: its visible top is at 747.
+SECTIONS_PDF = _pdf([
+    b"<< /Type /Catalog /Pages 2 0 R /Dests << /old.2 [4 0 R /Fit] >> /Names << /Dests << /Names ["
+    b"(section.3) << /D [3 0 R /XYZ 100 500 0] >> (\xe6rlig) [4 0 R /Fit]] >> >> >>",
+    b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+    b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /CropBox [82 97 513 747] >>",
+    b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>",
+])
+
+
+class NamedSectionTest(unittest.TestCase):
+    """`#nameddest=section.3` in a link."""
+
+    def test_names_in_both_tables_and_encodings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(pathlib.Path(tmp) / "sections.pdf")
+            pathlib.Path(path).write_bytes(SECTIONS_PDF)
+            self.assertEqual(pdfium_doc.named_destination(path, "section.3"), {"page": 1, "x": 18.0, "y": 247.0})
+            self.assertEqual(pdfium_doc.named_destination(path, "old.2")["page"], 2)
+            self.assertEqual(pdfium_doc.named_destination(path, "ærlig")["page"], 2)
+            self.assertIsNone(pdfium_doc.named_destination(path, "section.33"))
+            self.assertIsNone(pdfium_doc.named_destination(path, "名前"))
+
+
 class LinkHtmlTest(unittest.TestCase):
     def shell(self, links):
         return reader.build_shell("abc", "T", [(612.0, 792.0)], [], [[]], [links])
