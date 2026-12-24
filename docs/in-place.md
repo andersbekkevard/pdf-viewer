@@ -24,7 +24,9 @@ response arrives, as described below.
    top-level script start module imports and connect the hidden bridge
    while Chrome loads the handler. It also supplies the response's ETag,
    which Chrome filters out of the stream metadata. Navigation, expiry
-   and closing the tab clear pending work.
+   and closing the tab clear pending work. A request that looks like a PDF
+   also wakes the daemon's idle workers (`POST /extension/wake`,
+   [reader.md](reader.md#rasters)).
    **A revision the daemon already stores is not read again.** The worker
    sends the response's address, `ETag`, date and length to
    `POST /extension/revisit`. When they are the ones stored with the file

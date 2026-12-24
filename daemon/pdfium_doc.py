@@ -110,6 +110,35 @@ def warm_standard_fonts():
         pass  # Optional. A failed warmup must not break the process pool.
 
 
+def _wake_pdf() -> bytes:
+    text = b"".join(b"BT /F 11 Tf 40 %d Td (The quick brown fox, line %d.) Tj ET\n" % (780 - 14 * i, i)
+                    for i in range(50))
+    parts = (b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+             b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>>>",
+             b"<</Length %d>>stream\n%sendstream" % (len(text), text),
+             b"<</Type/Font/Subtype/Type1/BaseFont/Times-Roman>>")
+    body = b"".join(b"%d 0 obj%sendobj\n" % (i, part) for i, part in enumerate(parts, 1))
+    return b"%PDF-1.4\n" + body + b"trailer<</Root 1 0 R>>\n%%EOF\n"
+
+
+def wake() -> None:
+    """Touch what a page needs in this process: PDFium, text, encoder.
+
+    An idle worker's memory is compressed or swapped out by the system, and
+    the first task then waits for all of it. Never opens a library document.
+    """
+    try:
+        with pdfium.PdfDocument(_wake_pdf()) as pdf:
+            page = pdf[0]
+            try:
+                _page_lines(page, _device_affine(page, 612, 792))
+            finally:
+                page.close()
+            _render(pdf, 0, 1632, "png", None)
+    except Exception:
+        pass  # Optional, like the font warmup.
+
+
 @functools.lru_cache(maxsize=6)
 def _affines(path: str, mtime_ns: int, size: int) -> dict[int, tuple]:
     """Page index → page-space-to-page-px affine, per document and worker.

@@ -35,6 +35,7 @@ import re
 import sys
 import tempfile
 import threading
+import time
 import unicodedata
 import zlib
 
@@ -54,6 +55,8 @@ MAX_TILED_DIMENSION = 1_000_000
 SHELL_RASTER_SCALE = 2
 # Pages per text range: the unit of `/r/<hash>/text/<k>.json` and its cache.
 TEXT_RANGE_PAGES = 32
+# After this long without a task a worker's memory may be out of reach.
+IDLE_SECONDS = 20
 # Pages per worker task, so that one range spreads over several workers.
 TEXT_TASK_PAGES = 8
 # A slow landing page must not hold up the image indefinitely. Allow a
@@ -380,6 +383,7 @@ class Reader:
         self._queue: list[tuple] = []
         self._queued = threading.Condition(threading.Lock())
         self._active = 0
+        self._used = 0.0
         self._background = 0
         self._sequence = 0
         self._dispatcher: threading.Thread | None = None
@@ -398,6 +402,18 @@ class Reader:
         # wait for new workers to import the native libraries mid-open.
         for _ in range(self.workers):
             self._submit(_worker_ready)
+
+    def wake(self) -> None:
+        """A PDF is on its way. After an idle spell, let the workers page
+        their memory back in now, not while a page waits for them. The last
+        free worker is never taken (`_ready`)."""
+        with self._queued:
+            idle = time.monotonic() - self._used
+            if idle < IDLE_SECONDS or self._active or self._queue:
+                return
+            self._used = time.monotonic()
+        for _ in range(self.workers):
+            self._submit(pdfium_doc.wake, priority=3)
 
     def _discard(self, pool: concurrent.futures.ProcessPoolExecutor) -> None:
         """Forget a broken pool; the next task starts a fresh one. Only the
@@ -436,6 +452,7 @@ class Reader:
                 while not self._ready():
                     self._queued.wait()
                 priority, _, fn, args, future = heapq.heappop(self._queue)
+                self._used = time.monotonic()
                 background = priority >= 1
                 self._active += 1
                 self._background += background

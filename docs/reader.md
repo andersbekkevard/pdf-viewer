@@ -14,6 +14,7 @@ the retirement of that engine. The reader is the only way a document is shown.
 | `POST /extension/landing` | Tries the requested page from bounded in-memory sections. Never stores a PDF, reading state or visit. |
 | `POST /extension/locate` | Resolves a local file or compatibility open. With a viewport, includes the reading state, landing shell and predicted image address when available. |
 | `POST /extension/revisit` | The same answer for a web PDF whose response headers name the revision already stored; `{}` otherwise ([in-place.md](in-place.md)). |
+| `POST /extension/wake` | A tab is on its way to a PDF: idle workers page their memory back in. |
 | `GET /read?path=<file>` | Registers the local PDF under its content hash and redirects to `/r/<hash>/`. The file is read in place. |
 | `GET /read?url=<url>`, `GET /read-raw?<url>` | Downloads the PDF once into `<hash>/_source/`, registers it and redirects. |
 | `GET /r/<hash>/<slug>` | The same shell at its titled address. The shell replaces `/r/<hash>/` (and the `_open` query) in the address bar with `/r/<hash>/<slug>`, the document title in lower-case hyphenated words (`reader.slug`); any slug serves the shell, so an address survives a rename. |
@@ -460,6 +461,11 @@ every page for native find; only raster ownership changes.
 - **Workers.** Background work (text ranges, OCR preparation) never takes
   the last free worker, so a raster asked for while a book's text is being
   extracted, on every first open, starts at once.
+- **Idle workers.** macOS compresses or swaps out a worker that has been idle
+  for a while, and the first page then waits for its memory to come back.
+  A request that looks like a PDF makes every worker draw a small built-in
+  page (`pdfium_doc.wake`) while the tab still waits for its response, at
+  most once per 20 s without work.
 - **Disk.** The daemon counts the raster cache once and then per write, and
   evicts least-recently-used rasters to 80 % of `PDF_VIEWER_RASTER_CACHE_MB`
   as soon as a write takes it over.

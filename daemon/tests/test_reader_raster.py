@@ -367,6 +367,24 @@ class JobTest(unittest.TestCase):
         self.assertFalse(paths[0].is_file(), "the least recently used raster goes first")
 
 
+class WakeTest(unittest.TestCase):
+    def test_wake_stirs_idle_workers_only(self):
+        submitted = []
+        with tempfile.TemporaryDirectory() as root:
+            idle = reader.Reader(pathlib.Path(root), workers=2)
+            with patch.object(idle, "_submit", lambda fn, *args, **kw: submitted.append((fn, kw["priority"]))):
+                idle._active = 1
+                idle.wake()
+                self.assertEqual(submitted, [])
+                idle._active = 0
+                idle.wake()
+                self.assertEqual(submitted, [(reader.pdfium_doc.wake, 3)] * 2)
+                idle.wake()
+                self.assertEqual(len(submitted), 2)
+        with patch.object(reader.pdfium_doc, "open_document", side_effect=AssertionError("library document")):
+            reader.pdfium_doc.wake()
+
+
 class QueueTest(unittest.TestCase):
     """Background work never takes the last free worker."""
 

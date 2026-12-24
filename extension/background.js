@@ -828,10 +828,17 @@ function prepareTail(tabId, entry, firstPage) {
 }
 
 const pdfNavigations = { urls: [...WEB_PAGES.urls, 'file:///*'], types: ['main_frame'] };
-chrome.webRequest.onBeforeRequest.addListener(({ tabId }) => {
+let lastWake = 0;
+chrome.webRequest.onBeforeRequest.addListener(({ tabId, url }) => {
     // A reload to the same address must validate the source again.
     opening.delete(tabId);
     discardTail(tabId);
+    // The address only decides whether idle workers should stir while the
+    // request is under way. Whether it is a PDF is still Chrome's word.
+    if (/\.pdf(?:[?#]|$)|^https?:\/\/arxiv\.org\/pdf\//i.test(url) && Date.now() - lastWake > 5000) {
+        lastWake = Date.now();
+        fetch(DAEMON + '/extension/wake', { method: 'POST' }).catch(() => {});
+    }
 }, pdfNavigations);
 let lastViewport = '';
 chrome.storage.local.get('pdfv-viewport').then(stored => {

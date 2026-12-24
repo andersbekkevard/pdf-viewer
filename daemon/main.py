@@ -1732,6 +1732,13 @@ def _finish_stream(upload: sources.Upload, last: bytes, source, meta: StreamMeta
     return _located_reader(source.hash, _reader_target(source.hash), meta, background)
 
 
+@app.post("/extension/wake", status_code=204)
+def extension_wake() -> Response:
+    """A tab is on its way to a PDF. Says nothing about which one."""
+    reader.wake()
+    return Response(status_code=204)
+
+
 class RevisitRequest(ExtensionLocateRequest):
     etag: str = ""
     modified: str = ""
