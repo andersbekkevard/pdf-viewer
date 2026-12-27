@@ -44,7 +44,7 @@ clones of Anders' own documents and are rebuilt with its `_collect.py`.
 To restore, from the repo root:
 
 ```bash
-SB=~/dotfiles/agents/storage-box
+SB=~/dotfiles/infra/storage/storage-box/storage-box
 C=~/.local/share/pdf_viewer/corpus
 mkdir -p "$C" && cd "$C"
 $SB ls pdf-viewer-corpus v2026-10-21
