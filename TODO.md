@@ -1,10 +1,6 @@
-Legacy intake only. Active work now lives in Beads (`br`) and is exported
-to `.beads/issues.jsonl`. Do not add new tasks here; convert actionable
-items into beads.
-
-Migration note, 2026-05-21: the current actionable notes were parsed into
-the `pdfv-yg1` Beads epic. Keep the raw notes below as historical intake;
-use `br list --status=open` and `br ready` for active work.
+Blocked and open items go here (docs/verification.md). The notes below are from before
+21 May 2026 and are kept as history. The Beads tracker is no longer used; what it held is
+in `.beads/issues.jsonl`.
 
 Important:
 Fix. now cmd f doesnt work for large secitions, only small ones

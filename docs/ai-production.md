@@ -1,6 +1,6 @@
 # AI Production Workflow
 
-This branch is the operating model for evolving `pdf_viewer` with mostly
+This is the operating model for evolving `pdf_viewer` with mostly
 hands-off agent work. `main` stays the stable baseline; experimental work
 should happen on `codex/*` branches or branches explicitly named by the user.
 
@@ -8,7 +8,7 @@ should happen on `codex/*` branches or branches explicitly named by the user.
 
 README.md describes the product. Focused docs describe the owning surfaces;
 ADRs record architectural decisions. AGENTS.md / CLAUDE.md describe how to work.
-Use repository plans for ongoing work. Beads is not used.
+Open and blocked items are in `TODO.md`. Beads is not used.
 
 ## Session protocol
 

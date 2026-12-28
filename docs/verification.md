@@ -75,7 +75,7 @@ For the launchd-managed daemon:
 
 ```bash
 launchctl kickstart -k gui/$UID/com.anders.pdf_viewer
-tail -f ~/.cache/pdf_viewer/daemon.log   # daemon; conversions log to ~/.cache/pdf_viewer/log
+tail -f ~/.cache/pdf_viewer/daemon.log   # daemon; the Raycast open script logs to ~/.cache/pdf_viewer/log
 ```
 
 Before calling work done, run `git diff --check` and report what was checked and the

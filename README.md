@@ -318,5 +318,5 @@ cached shells are rebuilt, and restart the daemon
   registry including Vimium conflicts
 - [`docs/observability.md`](docs/observability.md) — the open log
 - [`docs/non-goals.md`](docs/non-goals.md) — explicit scope boundaries
-- [`docs/adr/`](docs/adr/) — architectural decisions 0001–0015; the
+- [`docs/adr/`](docs/adr/) — architectural decisions; the
   index with each one's status is [`docs/adr/README.md`](docs/adr/README.md)

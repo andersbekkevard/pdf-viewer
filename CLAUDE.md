@@ -13,7 +13,9 @@ cache entries still contain.
 - Reader (PDFium rasters, transparent text, on-demand opening, page DOM): `docs/reader.md` and
   ADR 0014.
 - Cache identity, entries or routing: `docs/cache.md`.
-- Multi-step work and tracking: `docs/ai-production.md` and the installed `beads` skill.
+- The extension, and overlay code that runs at the PDF's own address: `docs/in-place.md` and
+  ADR 0016.
+- Multi-step work: `docs/ai-production.md`.
 - Verification or closeout: `docs/verification.md`; choose proof for the affected surface.
 - Scope or architectural rationale: `docs/non-goals.md` and the relevant current ADR.
 
@@ -63,14 +65,13 @@ Checks: `uv run --directory daemon python -m unittest discover -s tests`,
 `scripts/verify-overlay.sh`, `scripts/verify-vimium.sh`, `scripts/verify-extension.sh`
 (headless Chromium against a scratch daemon) and `bench/reader/` (scorecard against PDFium).
 
-Use Beads for active work; `TODO.md` is legacy intake. Follow the owning verification document,
-record the exact command/browser result on the bead, then close and flush it. Existing automated
-checks complement real viewer proofs; they cannot prove the real Chrome with the real Vimium, or
-Raycast.
+Follow the owning verification document and report the exact command or browser result. Existing
+automated checks complement real viewer proofs; they cannot prove the real Chrome with the real
+Vimium, or Raycast.
 
 ## Publication boundary
 
 Inspect the branch and working tree before editing; preserve shared work. Local verification
-and Beads closeout do not authorize publication. Do not commit, push or open a PR unless Anders
+does not authorize publication. Do not commit, push or open a PR unless Anders
 asks for publication. When authorized, review the diff, stage only task files, reconcile remote
 changes without reset, overwrite or implicit stash, and verify the pushed commit on the remote.
