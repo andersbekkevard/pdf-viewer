@@ -54,7 +54,7 @@ def main():
         env.update(PDF_VIEWER_CACHE_DIR=temp,PDFV_STATE_DB=temp+'/state.db')
         cache=Path(temp)
         with (OUT/'daemon.log').open('w') as log:
-            server=subprocess.Popen(['uv','run','--directory',str(REPO/'daemon'),'uvicorn','main:app','--host','127.0.0.1','--port',str(a.port)],env=env,stdout=log,stderr=log)
+            server=subprocess.Popen(['uv','run','--python','3.12','--directory',str(REPO/'daemon'),'uvicorn','main:app','--host','127.0.0.1','--port',str(a.port)],env=env,stdout=log,stderr=log)
             try:
                 for _ in range(100):
                     if server.poll() is not None: raise RuntimeError('scratch daemon failed')
@@ -83,7 +83,7 @@ def main():
                     if 'path' in param:
                         try:
                             code='import json,pypdfium2 as p,sys; d=p.PdfDocument(sys.argv[1]); t=d[0].get_textpage(); print(json.dumps(t.get_text_range()))'
-                            ref=subprocess.run(['uv','run','--directory',str(REPO/'daemon'),'python','-c',code,param['path']],capture_output=True,text=True,timeout=30)
+                            ref=subprocess.run(['uv','run','--python','3.12','--directory',str(REPO/'daemon'),'python','-c',code,param['path']],capture_output=True,text=True,timeout=30)
                             reference=json.loads(ref.stdout)
                             words=re.findall(r'\w{4,}',reference)[:8]
                         except (ValueError, subprocess.TimeoutExpired):
@@ -105,7 +105,7 @@ def main():
                         pdf=Path(param['path']) if 'path' in param else next((cache/entry/'_source').glob('*.pdf'),None) if entry else None
                         if pdf and data.get('outcome')=='reader':
                             code='import json,pypdfium2 as p,sys; d=p.PdfDocument(sys.argv[1]); t=d[0].get_textpage(); print(json.dumps(t.get_text_range()))'
-                            ref=subprocess.run(['uv','run','--directory',str(REPO/'daemon'),'python','-c',code,str(pdf)],capture_output=True,text=True,timeout=30)
+                            ref=subprocess.run(['uv','run','--python','3.12','--directory',str(REPO/'daemon'),'python','-c',code,str(pdf)],capture_output=True,text=True,timeout=30)
                             text=json.loads(ref.stdout)
                             norm=lambda s: re.sub(r'\s+','',unicodedata.normalize('NFKC',s))
                             result['copy_similarity']=SequenceMatcher(None,norm(text),norm(result.pop('dom_text','')),autojunk=False).ratio() if text else None

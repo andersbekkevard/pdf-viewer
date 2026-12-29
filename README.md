@@ -11,9 +11,9 @@ This README is the orientation doc. For deeper references:
 [`docs/cache.md`](docs/cache.md) (cache design),
 [`docs/keybindings.md`](docs/keybindings.md) (full key + palette
 registry), [`docs/adr/`](docs/adr/) (architectural decisions),
-[`docs/ai-production.md`](docs/ai-production.md) (agent
-workflow), [`docs/verification.md`](docs/verification.md) (verification
-loops), [`CLAUDE.md`](CLAUDE.md) (constraints for agents).
+[`docs/map.md`](docs/map.md) (feature → code → check),
+[`docs/verification.md`](docs/verification.md) (which check proves what),
+[`CLAUDE.md`](CLAUDE.md) (constraints for agents).
 
 ## Quick start
 
@@ -151,6 +151,8 @@ pdf_viewer/
 ├── scripts/
 │   ├── open-in-reader.sh        # send the active Chrome tab's PDF to the reader
 │   ├── setup.sh, doctor.sh      # bootstrap and read-only diagnosis
+│   ├── check.sh                 # every check; CI runs the same script
+│   ├── drive                    # open one PDF headlessly, press keys, take a picture
 │   ├── verify-*.sh              # headless browser checks (docs/verification.md)
 │   └── open-stats.py            # what was opened, how, and how fast
 ├── raycast/                     # Raycast-format wrapper (point Raycast here)
@@ -158,6 +160,7 @@ pdf_viewer/
 ├── daemon/                      # FastAPI service (uv project)
 │   ├── main.py                  # thin HTTP adapter + extension signals
 │   ├── reader.py                # reader shell + raster cache (PDFium worker pool)
+│   ├── markup.py                # the HTML of a page's text, links and outline
 │   ├── pdfium_doc.py            # every PDFium call: text, links, outline, rendering
 │   ├── ocr.py                   # on-device text recognition for scanned pages
 │   ├── sources.py               # downloading a remote PDF
@@ -174,8 +177,8 @@ pdf_viewer/
 ├── launchd/                     # LaunchAgent plist
 ├── docs/
 │   ├── adr/                     # immutable architectural decisions
-│   ├── ai-production.md         # agent workflow
 │   ├── cache.md                 # cache design: layout, hash keys, URL norm
+│   ├── map.md                   # each feature: its keys, its module, its check
 │   ├── keybindings.md           # full key + palette registry
 │   ├── non-goals.md             # explicit scope boundaries
 │   ├── reader.md                # the reader: routes, DOM contract, text model
@@ -299,9 +302,9 @@ read-only diagnosis of the daemon, the launchd job and the cache dir.
 `assets/overlay.css`, then ⌘⇧R in an open viewer tab. The daemon serves
 `/_assets/*` from the repo with revalidation on every load.
 
-**Reader markup changes**: bump `SHELL_VERSION` in `daemon/reader.py`, so
-cached shells are rebuilt, and restart the daemon
-(`launchctl kickstart -k gui/$UID/com.anders.pdf_viewer`).
+**Daemon changes**: restart the daemon
+(`launchctl kickstart -k gui/$UID/com.anders.pdf_viewer`). Cached text and
+page shells made by other code are rebuilt on their own.
 
 ## Further reading
 
@@ -309,10 +312,8 @@ cached shells are rebuilt, and restart the daemon
 - [`docs/reader.md`](docs/reader.md) — the reader
 - [`docs/cache.md`](docs/cache.md) — cache layout, hash keys, URL
   normalization, failure modes
-- [`docs/ai-production.md`](docs/ai-production.md) — documentation
-  ownership and the workflow for agent-driven work
-- [`docs/verification.md`](docs/verification.md) — browser, daemon, and
-  manual verification loops
+- [`docs/map.md`](docs/map.md) — every feature: keys, code, check
+- [`docs/verification.md`](docs/verification.md) — which check proves what
 - [`docs/pins.md`](docs/pins.md) — pins
 - [`docs/keybindings.md`](docs/keybindings.md) — full key + palette
   registry including Vimium conflicts

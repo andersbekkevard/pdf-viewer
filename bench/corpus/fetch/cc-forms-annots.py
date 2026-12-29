@@ -8,7 +8,7 @@ only if some page (first 80) has a markup annotation (Text, FreeText, Line, Squa
 Polygon, PolyLine, Highlight, Underline, Squiggly, StrikeOut, Stamp, Caret, Ink, FileAttachment);
 the others are deleted. Rows carry a labels column (cc-xfa, cc-acroform, annot-<subtypes>).
 """
-import importlib.util, os, shutil, sys, zlib
+import importlib.util, os, sys, zlib
 import pypdfium2 as pdfium
 import pypdfium2.raw as raw
 HERE = os.path.dirname(os.path.abspath(__file__))

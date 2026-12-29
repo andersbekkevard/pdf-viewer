@@ -8,7 +8,7 @@ import random
 import struct
 from pathlib import Path
 
-from rawpdf import Doc, b, label_page, pdf_string, rect, text
+from rawpdf import Doc, label_page, pdf_string, text
 from registry import generator
 
 WORDS = ("the of and to in is that for it as was with be by on not he this are or his from at "
@@ -466,7 +466,7 @@ def annotations(tmp: Path) -> dict:
     A(f"<< /Type /Annot /Subtype /Square /Rect [40 130 240 160] /F 4 /AP << /N {hl_ap} 0 R >> /C [0 0 1] >>")
     c += text(40, 215, "Hidden flag (F 2): nothing should show below", 10) + text(300, 215, "NoView flag (F 32): nothing below", 10)
     c += text(40, 165, "Print flag (F 4): visible, printable", 10)
-    p1 = d.page(bytes(c), extra="/Annots [" + " ".join(f"{a} 0 R" for a in annots) + "]")
+    d.page(bytes(c), extra="/Annots [" + " ".join(f"{a} 0 R" for a in annots) + "]")
     d.kids.append(target)
     c2 = label_page("Page 2: link target", ["The GoTo and named-destination links land here."])
     cs = d.stream(c2)
@@ -506,8 +506,8 @@ def forms_raw(tmp: Path) -> dict:
     W(f"<< /Type /Annot /Subtype /Widget /FT /Tx /T (notes) /Ff 4096 /V (line one\\rline two\\rline three) /Rect [200 600 500 670] /P PAGE {da} >>")
     W(f"<< /Type /Annot /Subtype /Widget /FT /Tx /T (comb) /Ff {(1 << 24) | (1 << 23)} /MaxLen 8 /V (12345678) /Rect [200 560 440 585] /P PAGE {da} >>")
     W(f"<< /Type /Annot /Subtype /Widget /FT /Tx /T (password) /Ff 8192 /V (secret) /Rect [200 520 400 540] /P PAGE {da} >>")
-    W(f"<< /Type /Annot /Subtype /Widget /FT /Btn /T (agree) /V /Yes /AS /Yes /Rect [200 480 216 496] /P PAGE "
-      f"/MK << /CA (4) /BC [0 0 0] >> /DA (/ZaDb 0 Tf 0 g) >>")
+    W("<< /Type /Annot /Subtype /Widget /FT /Btn /T (agree) /V /Yes /AS /Yes /Rect [200 480 216 496] /P PAGE "
+      "/MK << /CA (4) /BC [0 0 0] >> /DA (/ZaDb 0 Tf 0 g) >>")
     radio = d.reserve()
     kids = []
     for i, opt in enumerate(("red", "green", "blue")):

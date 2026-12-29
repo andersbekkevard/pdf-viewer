@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 from pathlib import Path
 
-from rawpdf import Doc, label_page, pdf_string, text
+from rawpdf import Doc, label_page, text
 from registry import generator
 
 PANGRAM = "The quick brown fox jumps over the lazy dog 0123456789"

@@ -1,4 +1,4 @@
-"""Corpus location, Playwright lookup and comparison thresholds shared by the
+"""Corpus location, the pinned browser and comparison thresholds shared by the
 reader scorecard (bench/reader) and the performance benchmark (bench/perf).
 
 The thresholds were calibrated for the probe of the retired pdf2htmlEX engine
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import subprocess
 
 FIT_WIDTH_CSS = 1600           # visual comparison at fit-width 1600 CSS px ...
 DPR = 2                        # ... and device pixel ratio 2
@@ -28,13 +29,17 @@ def corpus_dir(arg):
 
 
 def playwright_node_path() -> str | None:
-    for item in os.environ.get("NODE_PATH", "").split(os.pathsep):
-        if item and (pathlib.Path(item) / "playwright").is_dir():
-            return item
-    default = pathlib.Path.home() / ".npm/_npx/705bc6b22212b352/node_modules"
-    if (default / "playwright").is_dir():
-        return str(default)
-    for base in (pathlib.Path.home() / ".npm/_npx", pathlib.Path.home() / "Library/Caches"):
-        for p in base.glob("*/node_modules/playwright"):
-            return str(p.parent)
-    return None
+    """The pinned Playwright (package.json); scripts/lib/playwright.sh installs it."""
+    modules = pathlib.Path(__file__).resolve().parents[3] / "node_modules"
+    return str(modules) if (modules / "playwright").is_dir() else None
+
+
+def chromium_path() -> str:
+    """Chromium for Testing in the version the pinned Playwright downloads."""
+    if os.environ.get("PDFV_CHROMIUM"):
+        return os.environ["PDFV_CHROMIUM"]
+    modules = playwright_node_path()
+    if modules is None:
+        raise SystemExit("no Playwright; run scripts/lib/playwright.sh")
+    return subprocess.run(["node", "-p", "require('playwright').chromium.executablePath()"], check=True,
+                          capture_output=True, text=True, env={**os.environ, "NODE_PATH": modules}).stdout.strip()

@@ -46,13 +46,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "corpus" / "probe"))
+import shared  # corpus location, Playwright lookup and thresholds
+
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 REF = HERE / "pdfium_ref.py"
 DRIVE = HERE / "drive.cjs"
-sys.dont_write_bytecode = True  # do not leave __pycache__ in bench/corpus/probe
-sys.path.insert(0, str(REPO / "bench" / "corpus" / "probe"))
-import shared  # noqa: E402  (corpus location, Playwright lookup and thresholds)
 
 BENCH_VERSION = "2"
 SCRATCH = pathlib.Path(os.environ.get("PDFV_BENCH_SCRATCH", "/tmp/pdfv-bench"))
@@ -625,7 +625,7 @@ def main() -> int:
         return 2
     corpus = shared.corpus_dir(args.corpus)
     if not shared.playwright_node_path():
-        print("run: no cached Playwright found (see bench/corpus/probe/shared.py)", file=sys.stderr)
+        print("run: no Playwright; run scripts/lib/playwright.sh", file=sys.stderr)
         return 2
 
     preexisting = {p.name for p in CACHE.iterdir() if p.is_dir()} if CACHE.is_dir() else set()

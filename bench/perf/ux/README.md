@@ -173,11 +173,10 @@ three controls. They do not contribute to the twenty targets.
 
 ## Reproduce
 
-Use uv, Node, Playwright and a matching extension-capable Chrome for Testing.
-The Mac runs used Playwright 1.65.0 and Chrome 158.0.8127.18. Set
-`NODE_PATH` to the directory containing the installed Playwright package.
-The browser comes from Playwright unless `PDFV_CHROMIUM` points to its
-executable. Both daemon trees need their own frozen environment.
+Run `source scripts/lib/playwright.sh && resolve_playwright` first: it installs
+the Playwright and Chromium that `package.json` pins and sets `NODE_PATH`
+(`PDFV_CHROMIUM` names another browser). The published Mac runs used Playwright
+1.65.0 and Chrome 158.0.8127.18. Both daemon trees need their own frozen environment.
 
 Set `BEFORE`, `OLD_VIM`, `AFTER` and `NEW_VIM` to the four source directories.
 With the current viewer as the working directory, run
@@ -200,7 +199,7 @@ for run in main stress; do
     --out "$out/$run-report"
   uv run --no-project python "$ux/report.py" "$out/$run-report"
 done
-uv run --frozen --directory "$AFTER/daemon" python "$ux/parity.py" \
+uv run --frozen --python 3.12 --directory "$AFTER/daemon" python "$ux/parity.py" \
   "$out/docs"/*.pdf "$out/docs/checks"/*.pdf
 ```
 

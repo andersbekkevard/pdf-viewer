@@ -9,7 +9,7 @@ After download, if the first 3 pages have extractable text (pdftotext), at least
 its letters must be in the script's Unicode ranges or the file is discarded. Files with
 no text (scans) are kept and labelled script-unverified. Rows get a 4th labels column.
 """
-import json, os, random, re, shutil, subprocess, sys, time, urllib.parse, urllib.request
+import json, os, random, shutil, subprocess, sys, time, urllib.parse, urllib.request
 CORPUS = os.environ.get("PDFV_CORPUS_DIR", os.path.expanduser("~/.local/share/pdf_viewer/corpus"))
 UA = {"User-Agent": "pdfv-corpus/0.1 (personal PDF viewer test corpus; anders.bekkevard@gmail.com)"}
 RANGES = {"arab": [(0x600, 0x6FF), (0x750, 0x77F), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF)], "hebr": [(0x590, 0x5FF), (0xFB1D, 0xFB4F)],

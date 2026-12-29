@@ -5,7 +5,7 @@
  * Usage: verify-overlay.cjs <viewer-url-or-path> [--base URL] [--only <group,...>]
  *   e.g. http://127.0.0.1:7441/r/<hash>/
  *
- * Groups (all by default):
+ * Groups (all by default; an unknown name is an error):
  *   geometry    zoom lives on pages; Vimium-sized steps; link destinations;
  *               zoom changes keep the reading position; sidebar shift
  *   navigation  page jumps land the page top 8 px below the viewport top;
@@ -28,6 +28,10 @@
 'use strict';
 
 const { chromium } = require('playwright');
+const { patient, waitFor, browserPath, scrollUntilStill } = require('./lib/scratch.cjs');
+
+const GROUPS = ['interaction', 'smoke', 'geometry', 'navigation', 'sidebar', 'commands', 'selection',
+  'quickopen', 'search', 'pins', 'paint', 'quality', 'hierarchy'];
 
 let BASE = process.env.PDFV_BASE || 'http://localhost:7435';
 const VIEWPORT = { width: 1440, height: 1000 };
@@ -38,8 +42,19 @@ const args = process.argv.slice(2);
 const target = args[0] && !args[0].startsWith('--') ? args[0] : null;
 const baseIdx = args.indexOf('--base');
 if (baseIdx >= 0 && args[baseIdx + 1]) BASE = args[baseIdx + 1].replace(/\/$/, '');
+const stray = args.filter((arg, i) => arg.startsWith('--') ? !['--base', '--only'].includes(arg) : i > 0 && !['--base', '--only'].includes(args[i - 1]));
+if (args.filter((arg) => arg === '--only').length > 1) stray.push('(--only twice)');
+if (stray.length) {
+  console.error(`verify-overlay: unknown argument ${stray.join(' ')}`);
+  process.exit(2);
+}
 const onlyIdx = args.indexOf('--only');
-const only = onlyIdx >= 0 && args[onlyIdx + 1] ? new Set(args[onlyIdx + 1].split(',')) : null;
+const only = onlyIdx >= 0 ? new Set((args[onlyIdx + 1] || '').split(',')) : null;
+const unknown = only ? [...only].filter((name) => !GROUPS.includes(name)) : [];
+if (unknown.length) {
+  console.error(`verify-overlay: no group ${unknown.map((g) => `"${g}"`).join(', ')}; groups: ${GROUPS.join(', ')}`);
+  process.exit(2);
+}
 if (!target) {
   console.error('usage: verify-overlay.cjs <viewer-url-or-path> [--only geometry,navigation,...]');
   process.exit(2);
@@ -49,7 +64,10 @@ const URL = /^https?:/.test(target) ? target : BASE + (target.startsWith('/') ? 
 BASE = new globalThis.URL(URL).origin;
 let activeBrowser;
 const results = [];
+let group = null;                 // the group whose checks are running
+const judged = new Set();         // groups that recorded at least one check
 function record(name, ok, detail) {
+  if (group) judged.add(group);
   results.push({ name, ok, detail });
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`);
 }
@@ -60,18 +78,14 @@ function installProbe() {
   const pc = document.getElementById('page-container');
   const pages = Array.from(pc.querySelectorAll('.pf'));
   const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-  // Wait for any scroll the last action started to finish. A smooth scroll
-  // can begin a few frames late, so give it a moment to start, then wait for
-  // scrollend (with a ceiling), then for the trackers' next frame.
-  let scrolling = false;
-  pc.addEventListener('scroll', () => { scrolling = true; }, { passive: true });
-  pc.addEventListener('scrollend', () => { scrolling = false; });
+  // Wait for any scroll the last action started to finish: it can begin a few
+  // frames late, and is over once nothing has moved for a while.
+  let moved = 0;
+  pc.addEventListener('scroll', () => { moved = performance.now(); }, { passive: true });
   const settle = async () => {
     const start = performance.now();
-    while (!scrolling && performance.now() - start < 250) await frames();
-    const deadline = performance.now() + 5000;
-    while (scrolling && performance.now() < deadline) await frames();
-    scrolling = false;
+    while (moved < start && performance.now() - start < 250) await frames();
+    while (performance.now() - moved < 100 && performance.now() - start < 5000) await frames();
     await frames();
   };
   window.__probe = {
@@ -101,7 +115,7 @@ function installProbe() {
     },
     scrollToPage(n, frac) {
       const pf = this.page(n);
-      pc.scrollTop += this.pageTop(pf) + (frac || 0) * pf.getBoundingClientRect().height;
+      return window.scrollUntilStill(pc, () => this.pageTop(pf) + (frac || 0) * pf.getBoundingClientRect().height);
     },
     // Screen y (relative to the viewport top) of a link's destination, or
     // null when it has none.
@@ -126,8 +140,10 @@ function installProbe() {
 }
 
 async function main() {
-  const browser = activeBrowser = await chromium.launch({ headless: true, executablePath: process.env.PDFV_CHROMIUM });
+  const browser = activeBrowser = await chromium.launch({ headless: true, executablePath: browserPath() });
   const context = await browser.newContext({ viewport: VIEWPORT });
+  context.setDefaultTimeout(patient(30000));
+  await context.addInitScript('window.' + scrollUntilStill.name + ' = ' + scrollUntilStill);
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new globalThis.URL(URL).origin });
   const page = await context.newPage();
   const errors = [];
@@ -156,14 +172,14 @@ async function main() {
         for (const [k, v] of Object.entries(p)) localStorage.setItem(k, v);
       }, prefs);
     }
-    const resp = await page.goto(URL, { waitUntil: 'load', timeout: 60000 });
+    const resp = await page.goto(URL, { waitUntil: 'load', timeout: patient(60000) });
     if (!resp || !resp.ok()) throw new Error(`viewer did not load: ${URL}`);
-    await page.waitForSelector('#pdf2html-pageno-current', { state: 'attached', timeout: 30000 });
+    await page.waitForSelector('#pdf2html-pageno-current', { state: 'attached', timeout: patient(30000) });
     await page.waitForFunction(() => document.querySelector('[data-reader-raster]')
       && document.getElementById('page-container').style.getPropertyValue('--pdf2html-zoom'),
-      null, { timeout: 30000, polling: 100 });
+      null, { timeout: patient(30000), polling: 100 });
     reader = await page.evaluate(() => !!document.querySelector('[data-reader-raster]'));
-    if (reader) await page.waitForFunction(() => document.documentElement.dataset.readerText === 'complete', null, {timeout: 60000});
+    if (reader) await page.waitForFunction(() => document.documentElement.dataset.readerText === 'complete', null, {timeout: patient(60000)});
     await page.evaluate(installProbe);
     total = await probe(() => window.__probe.pages.length);
     await settle();
@@ -178,13 +194,27 @@ async function main() {
   async function palette(text) {
     await blurToDocument();
     await page.keyboard.press(':');
-    await page.waitForSelector('#pdf2html-palette-input', { timeout: 3000 });
+    await page.waitForSelector('#pdf2html-palette-input', { timeout: patient(3000) });
     await page.keyboard.type(text);
     await page.keyboard.press('Enter');
     await page.waitForTimeout(150);
     await settle();
   }
-  const run = (group) => !only || only.has(group);
+  const run = (name) => {
+    if (!GROUPS.includes(name)) throw new Error(`group ${name} is missing from GROUPS`);
+    if (only && !only.has(name)) return false;
+    group = name;
+    return true;
+  };
+  // What the viewer does after a render or a save takes as long as the machine
+  // needs: wait for the state itself, then judge the last value read. Fixed
+  // waits are for checks that nothing happens.
+  async function until(read, ok, timeoutMs = 15000) {
+    let value;
+    await waitFor(async () => ok(value = await read()), timeoutMs, 50);
+    return value;
+  }
+  const zoomIs = (z, tol = 0.001) => until(() => probe(() => window.__probe.zoomVar()), (v) => near(v, z, tol));
   // Test pages scale with the document so short papers and long books both
   // work: pick(n) is n clamped to the document, minus a margin at the end.
   let total = 0;
@@ -204,7 +234,7 @@ async function main() {
     }
     try {
       await page.goto(URL, {waitUntil:'load'});
-      await page.waitForSelector('.pf[data-pdf2html-raster-state="ready"]', {timeout:30000});
+      await page.waitForSelector('.pf[data-pdf2html-raster-state="ready"]', {timeout: patient(30000)});
       await probe(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
       record('[reader] first raster paints before all text', await probe(() => document.documentElement.dataset.readerText==='loading' && document.querySelectorAll('[data-reader-pending]').length>0));
       await searchPendingPage(98);
@@ -213,7 +243,7 @@ async function main() {
       await page.keyboard.press('Escape');
       await searchPendingPage(159);
     } finally {release();}
-    await page.waitForFunction(() => document.documentElement.dataset.readerText==='complete', null, {timeout:60000});
+    await page.waitForFunction(() => document.documentElement.dataset.readerText==='complete', null, {timeout: patient(60000)});
     record('[reader] progressive ranges complete the text layer', ranges>0 && await probe(() => !document.querySelector('[data-reader-pending]') && document.querySelector('#pf9f .t')!==null));
     await page.unroute('**/r/*/text/**');
     await page.evaluate(installProbe);
@@ -234,7 +264,7 @@ async function main() {
     await load({reset: true});
     record('overlay boots with pages and sidebar', (process.env.PDFV_FIXTURE_PAGES ? total === +process.env.PDFV_FIXTURE_PAGES : total > 0) && await page.locator('#sidebar').count() === 1);
     if (reader) {
-      await page.waitForSelector('.pf[data-pdf2html-raster-state="ready"]', {timeout:30000});
+      await page.waitForSelector('.pf[data-pdf2html-raster-state="ready"]', {timeout: patient(30000)});
       record('[reader] first raster is ready', true);
     }
     record('native find works', await probe(() => window.find('heading')));
@@ -269,16 +299,16 @@ async function main() {
       await page.keyboard.press('Meta+b'); await page.waitForTimeout(900);
       const sizes = () => probe(() => ({sidebar:document.getElementById('sidebar').getBoundingClientRect().width, page:window.__probe.pages[0].getBoundingClientRect().width}));
       for (const mod of ['Meta','Control']) {
-        await palette('zoom 1');
+        await palette('zoom 1'); await zoomIs(1);
         const a=await sizes();
         await blurToDocument(); await page.keyboard.press(mod+'+Equal'); await settle();
-        const b=await sizes();
+        const b=await until(sizes, v => v.page>a.page);
         record(mod+' plus zooms pages without changing sidebar width', b.page>a.page && near(a.sidebar,b.sidebar));
         await page.keyboard.press(mod+'+Minus'); await settle();
-        const c=await sizes();
+        const c=await until(sizes, v => v.page<b.page);
         record(mod+' minus shrinks pages without changing sidebar width', c.page<b.page && near(a.sidebar,c.sidebar));
         await page.keyboard.press(mod+'+Digit0'); await settle();
-        record(mod+' 0 restores auto zoom', await probe(() => Object.keys(localStorage).some(k=>k.startsWith('pdf2html-zoom:') && localStorage[k]==='auto')));
+        record(mod+' 0 restores auto zoom', await until(() => probe(() => Object.keys(localStorage).some(k=>k.startsWith('pdf2html-zoom:') && localStorage[k]==='auto')), Boolean));
       }
       await page.keyboard.press('Escape');
       await palette('dark');
@@ -298,27 +328,25 @@ async function main() {
       record(':counter brief hides the persistent counter', await probe(() => localStorage.getItem('pdf2html-pageno-brief')==='1' && document.body.classList.contains('pageno-hidden')));
       await palette('5');
       record('brief counter flashes on page change', await probe(() => document.body.classList.contains('pageno-flash')));
-      await page.waitForTimeout(1800);
-      record('brief counter flash expires', !await probe(() => document.body.classList.contains('pageno-flash')));
+      record('brief counter flash expires', !await until(() => probe(() => document.body.classList.contains('pageno-flash')), (on) => !on, 6000));
       await probe(() => {const r=document.createRange(); r.selectNodeContents(window.__probe.page(5).querySelector('.t')); getSelection().removeAllRanges(); getSelection().addRange(r);});
       // Palette opening must preserve the selected quote.
       await page.keyboard.press(':'); await page.keyboard.type('yank quote'); await page.keyboard.press('Enter');
-      await page.waitForTimeout(300);
-      const quote=await probe(() => window.__probe.clips.at(-1)||'');
+      const quote=await until(() => probe(() => window.__probe.clips.at(-1)||''), q => q.includes('Page 5 heading'));
       record(':yank quote copies selection and page reference', quote.includes('Page 5 heading') && quote.includes('5'));
-      record('copy toast is visible and accessible', await probe(() => {const t=document.getElementById('pdf2html-toast'); return t && t.classList.contains('shown') && t.getAttribute('role')==='status' && /copied/i.test(t.textContent);}));
-      await page.waitForTimeout(2000);
-      record('toast expires', !await probe(() => document.getElementById('pdf2html-toast').classList.contains('shown')));
+      // The toast waits for the browser's own answer, after the copy is recorded.
+      record('copy toast is visible and accessible', await until(() => probe(() => {const t=document.getElementById('pdf2html-toast'); return !!t && t.classList.contains('shown') && t.getAttribute('role')==='status' && /copied/i.test(t.textContent);}), Boolean));
+      record('toast expires', !await until(() => probe(() => document.getElementById('pdf2html-toast').classList.contains('shown')), (on) => !on, 6000));
       await palette('5'); await palette('mark b'); await palette('zoom 1.5'); await palette('12');
-      await page.waitForTimeout(1500);
       const hash = /^\/(?:r\/)?([a-f0-9]+)\//.exec(new globalThis.URL(URL).pathname)[1];
-      const state = await (await context.request.get(BASE+'/entry/'+hash+'/state')).json();
-      record('daemon stores position, zoom and marks', state.position?.value.page===12 && state.zoom?.value==='1.5' && state.marks?.value.b.page===5);
+      const stored = (v) => v.position?.value.page===12 && v.zoom?.value==='1.5' && v.marks?.value.b?.page===5;
+      const state = await until(async () => (await context.request.get(BASE+'/entry/'+hash+'/state')).json(), stored);
+      record('daemon stores position, zoom and marks', stored(state), JSON.stringify(state));
       await page.goto(BASE+'/', {waitUntil:'networkidle'});
       await page.evaluate(() => localStorage.clear());
       await load();
-      record('daemon restores position without localStorage', near(await pageTop(12),PAGE_LEAD));
-      record('daemon restores zoom without localStorage', near(await probe(() => window.__probe.zoomVar()),1.5,.001));
+      record('daemon restores zoom without localStorage', near(await zoomIs(1.5),1.5,.001));
+      record('daemon restores position without localStorage', near(await until(() => pageTop(12), v => near(v,PAGE_LEAD)),PAGE_LEAD));
       await palette('jump b');
       record('daemon restores marks without localStorage', near(await pageTop(5),PAGE_LEAD));
       // Near the end, where the automatic size cannot reach the place.
@@ -402,11 +430,12 @@ async function main() {
     record('[reader] counter matches viewport overlap', current.counter === current.overlap,
       `counter=${current.counter}, overlap=${current.overlap}`);
 
-    const zoomCase = async (label, act) => {
+    const zoomCase = async (label, act, done = () => null) => {
       await probe(() => window.__probe.scrollToPage(5, 0.37));
       await settle();
       const a = await probe(() => window.__probe.anchor());
       await act();
+      await done();
       await page.waitForTimeout(250);
       await settle();
       const b = await probe(() => window.__probe.anchor());
@@ -414,15 +443,17 @@ async function main() {
       record(`${label} keeps reading position`, ok,
         `${a && a.id}@${a && a.frac.toFixed(3)} -> ${b && b.id}@${b && b.frac.toFixed(3)}`);
     };
-    await zoomCase(':zoom 1.2', () => palette('zoom 1.2'));
+    await zoomCase(':zoom 1.2', () => palette('zoom 1.2'), () => zoomIs(1.2));
     record(':zoom 1.2 applies the zoom', near(await probe(() => window.__probe.zoomVar()), 1.2, 0.001));
-    await zoomCase(':zoom auto', () => palette('zoom auto'));
+    await zoomCase(':zoom auto', () => palette('zoom auto'),
+      () => until(() => probe(() => window.__probe.zoomVar()), (z) => !near(z, 1.2, 0.001)));
     const autoZoom = await probe(() => window.__probe.zoomVar());
-    await zoomCase('Cmd+= (page zoom)', async () => { await blurToDocument(); await page.keyboard.press('Meta+Equal'); });
+    await zoomCase('Cmd+= (page zoom)', async () => { await blurToDocument(); await page.keyboard.press('Meta+Equal'); },
+      () => until(() => probe(() => window.__probe.zoomVar()), (z) => z > autoZoom + 0.01));
     const plus = await probe(() => ({ z: window.__probe.zoomVar() }));
     record('Cmd+= raises the one page zoom', plus.z > autoZoom + 0.01,
       `zoom ${autoZoom.toFixed(3)} -> ${plus.z.toFixed(3)}`);
-    await zoomCase('Cmd+0 (back to auto-fit)', async () => { await page.keyboard.press('Meta+Digit0'); });
+    await zoomCase('Cmd+0 (back to auto-fit)', async () => { await page.keyboard.press('Meta+Digit0'); }, () => zoomIs(autoZoom));
     record('Cmd+0 restores auto-fit', near(await probe(() => window.__probe.zoomVar()), autoZoom, 0.001));
     await zoomCase('window resize (auto)', () => page.setViewportSize({ width: 1100, height: 1000 }));
     // Stands in for a slide deck (1920 pt wide) in half a screen: a window
@@ -430,8 +461,8 @@ async function main() {
     const first = await probe(() => parseFloat(document.getElementById('pf1').style.width));
     await page.setViewportSize({ width: Math.round(first * 0.5), height: 1000 });
     // The new size waits for its page image.
-    await page.waitForFunction(() => document.getElementById('pf1').getBoundingClientRect().width
-      < document.getElementById('page-container').clientWidth - 5, null, { timeout: 5000 }).catch(() => {});
+    await page.waitForFunction(() => Math.abs(document.getElementById('pf1').getBoundingClientRect().width
+      - 0.85 * document.getElementById('page-container').clientWidth) < 2, null, { timeout: patient(20000) }).catch(() => {});
     const narrow = await probe(() => ({
       page: document.getElementById('pf1').getBoundingClientRect().width,
       room: document.getElementById('page-container').clientWidth,
@@ -480,6 +511,54 @@ async function main() {
     await page.keyboard.press('q');
     await settle();
     record('3q steps back three pages', near(await pageTop(p1 - 2), PAGE_LEAD), `top ${(await pageTop(p1 - 2)).toFixed(1)} px`);
+
+    // Chromium adds what a running smooth scroll has yet to report to a jump.
+    const landed = [];
+    for (const gliding of [60, 120, 180, 240]) {
+      await blurToDocument();
+      await page.keyboard.press('Space');
+      await page.waitForTimeout(gliding);
+      // With the next shortcut's modifier already on its way.
+      await Promise.all([page.keyboard.press('e'), page.keyboard.press('Control')]);
+      await settle();
+      landed.push(await probe((lead) => {
+        const p = window.__probe, tops = p.pages.map((pf) => p.pageTop(pf));
+        return Math.round(tops.reduce((a, b) => Math.abs(b - lead) < Math.abs(a - lead) ? b : a) - lead);
+      }, PAGE_LEAD));
+    }
+    record('a jump during a smooth scroll lands the page at the lead', landed.every((off) => Math.abs(off) <= TOL),
+      `off by ${landed.join(', ')} px`);
+
+    // Back to where the page already is: nothing to glide over. Exactly nothing
+    // on a page that starts at a whole pixel, and a frame's own time can be
+    // before the key press that it follows.
+    const stayed = [];
+    await palette('zoom 1');
+    const whole = await probe(() => {
+      const p = window.__probe;
+      return 1 + p.pages.findIndex((pf, i) => i > 0 && (p.pageTop(pf) + p.pc.scrollTop) % 1 === 0);
+    });
+    await palette(String(whole));
+    await palette('mark z');
+    await probe(() => { const now = performance.now.bind(performance); performance.now = () => now() + 50; });
+    for (let i = 0; i < 3; i++) { await palette('jump z'); stayed.push(Math.round(await pageTop(whole) - PAGE_LEAD)); }
+    await probe(() => { delete performance.now; });
+    await palette('zoom auto');
+    record('a jump to the place on screen stays there', whole > 1 && stayed.every((off) => Math.abs(off) <= TOL),
+      `page ${whole} off by ${stayed.join(', ')} px`);
+    // Space again before the last screen has gone by, and Space held down.
+    const screens = async (press) => {
+      await palette(String(pick(20)));
+      await blurToDocument();
+      const from = await probe(() => window.__probe.pc.scrollTop);
+      await press();
+      await settle();
+      return probe((from) => { const { pc } = window.__probe; return +((pc.scrollTop - from) / (pc.clientHeight * 0.9)).toFixed(2); }, from);
+    };
+    const twice = await screens(async () => { await page.keyboard.press('Space'); await page.waitForTimeout(120); await page.keyboard.press('Space'); });
+    record('Space twice moves two screens', near(twice, 2, 0.01), `${twice} screens`);
+    const held = await screens(async () => { for (let i = 0; i < 8; i++) { await page.keyboard.down('Space'); await page.waitForTimeout(30); } await page.keyboard.up('Space'); });
+    record('Space held for eight repeats moves eight screens', near(held, 8, 0.01), `${held} screens`);
 
     // Chapter navigation lands on the outline destination.
     const chapter = await probe(() => {
@@ -630,11 +709,12 @@ async function main() {
     await page.waitForTimeout(300);
     await palette('yank ref');
     const clip = await probe(() => window.__probe.clips.slice(-1)[0] || '');
-    record(':yank ref copies chapter and page', clip.endsWith('p. ' + yankPage), JSON.stringify(clip));
+    record(':yank ref copies chapter and page', clip.endsWith('p. ' + yankPage)
+      && (/^\S.* · p\. \d+$/.test(clip) || !await probe(() => window.__probe.outlineLinks().length)), JSON.stringify(clip));
 
     if (process.env.PDFV_SYNTHETIC === '1') {
       await palette('link');
-      const source = await probe(() => window.__probe.clips.slice(-1)[0] || '');
+      const source = await until(() => probe(() => window.__probe.clips.slice(-1)[0] || ''), (text) => text !== clip);
       record(':link copies the recorded source', source.endsWith('/fixture.pdf'), JSON.stringify(source));
     }
 
@@ -744,7 +824,7 @@ async function main() {
     });
     async function quick(key, text) {
       await page.keyboard.press(key);
-      await page.waitForSelector('#pdf2html-finder-input', { timeout: 3000 });
+      await page.waitForSelector('#pdf2html-finder-input', { timeout: patient(3000) });
       if (text) await page.keyboard.type(text);
       await page.waitForTimeout(60);
       await frames();
@@ -755,7 +835,7 @@ async function main() {
     if (other) {
       // Read the other document first, so it is the previous one here.
       await page.goto(other, { waitUntil: 'load' });
-      await page.waitForSelector('#pdf2html-pageno-current', { state: 'attached', timeout: 30000 });
+      await page.waitForSelector('#pdf2html-pageno-current', { state: 'attached', timeout: patient(30000) });
       await page.waitForTimeout(300);
     }
     await load({ reset: true });
@@ -911,7 +991,7 @@ async function main() {
     // With the sidebar open the same keys work and land the same way.
     await blurToDocument();
     await page.keyboard.press('Meta+b'); await page.waitForTimeout(500);
-    s = await quick('Meta+o', 'methods');
+    await quick('Meta+o', 'methods');
     await press('Enter'); await settle();
     const withSidebar = await probe(() => {
       const p = window.__probe;
@@ -948,10 +1028,10 @@ async function main() {
         JSON.stringify(s.active));
       record('document rows show pages and when they were read', /\d+ pages/.test(s.active.hint) && /(now|ago|yesterday)/.test(s.active.hint), s.active.hint);
       record('the current document is not listed', !s.rows.some((r) => /Overlay regression fixture/.test(r.text)));
-      await Promise.all([page.waitForURL((u) => u.href.indexOf(other.split('?')[0]) === 0, { timeout: 15000 }), page.keyboard.press('Enter')]);
+      await Promise.all([page.waitForURL((u) => u.href.indexOf(other.split('?')[0]) === 0, { timeout: patient(15000) }), page.keyboard.press('Enter')]);
       record('⌘P then Enter reaches the previous document', page.url().indexOf(other.split('?')[0]) === 0, page.url());
-      await page.waitForSelector('#pdf2html-pageno-current', { state: 'attached', timeout: 30000 });
-      await page.waitForFunction(() => document.documentElement.dataset.readerText === 'complete', null, { timeout: 60000 });
+      await page.waitForSelector('#pdf2html-pageno-current', { state: 'attached', timeout: patient(30000) });
+      await page.waitForFunction(() => document.documentElement.dataset.readerText === 'complete', null, { timeout: patient(60000) });
       await page.evaluate(installProbe);
       s = await quick('Meta+o');
       record('⌘O on a document without an outline lists its pages', s.rows.length > 0 && s.rows.every((r) => r.kind === 'page')
@@ -995,7 +1075,6 @@ async function main() {
     await page.keyboard.press('n');
     await settle();
     const count = await probe(() => {
-      const el = document.getElementById('pdf2html-search-count');
       return { text: getSelection().toString(), entered: document.body.classList.contains('pdf2html-search-entered') };
     });
     record('n moves to another hit', count.entered && count.text.toLowerCase() === word.toLowerCase(), JSON.stringify(count));
@@ -1054,7 +1133,8 @@ async function main() {
     record('daemon restores pin after clearing localStorage', await page.locator('.pdf2html-pin-marker').count()===1);
     if (process.env.PDFV_SCREENSHOTS) await page.screenshot({path:process.env.PDFV_SCREENSHOTS+'/pin-marker.png'});
   }
-  if (run('paint') && (await load({ reset: true }), reader)) {
+  if (run('paint')) {
+    await load({ reset: true });
     // Every page on screen after a jump shows its raster. The defect this
     // guards: an image given its source while its page was still
     // content-visibility-skipped got no layout box once the page came back on
@@ -1208,6 +1288,7 @@ async function main() {
       await checkPaintedPixels('[quality] auto-fit paints the PDFium pixels one-to-one', '#pf1 img.bi');
 
       await palette('zoom 1.37');
+      await page.waitForFunction(() => document.getElementById('page-container').style.getPropertyValue('--pdf2html-zoom') === '1.37');
       await page.waitForFunction(fullSize);
       await checkPaintedPixels('[quality] fractional zoom paints the PDFium pixels one-to-one', '#pf1 img.bi');
 
@@ -1319,7 +1400,7 @@ async function main() {
       await cdp.detach();
     }
   }
-  if (run('hierarchy') && reader) {
+  if (run('hierarchy')) {
     // Generated shell only: replace its outline before the model reads it.
     // The shell moves to its titled address (/r/<hash>/<slug>), which a
     // reload then asks for, so both addresses are intercepted.
@@ -1372,13 +1453,17 @@ async function main() {
     await page.unroute(shellUrl);
   }
 
+  group = null;
+  // Some groups need the generated fixture: they must not pass by judging nothing.
+  const silent = only ? [...only].filter((name) => !judged.has(name)) : [];
+  record('every group asked for judged something', silent.length === 0, silent.join(', '));
   record('no failed asset requests', failedAssets.length===0, failedAssets.join(' | '));
   record('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
   await browser.close();
 }
 
 // A wedged page must fail the run, not hang it.
-const HARNESS_TIMEOUT_MS = 5 * 60 * 1000;
+const HARNESS_TIMEOUT_MS = patient(5 * 60 * 1000);
 setTimeout(() => {
   record('harness finished in time', false, `no result after ${HARNESS_TIMEOUT_MS / 1000}s`);
   console.log('verify-overlay: FAIL — timed out');

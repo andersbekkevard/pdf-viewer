@@ -27,22 +27,24 @@
  */
 'use strict';
 
-const { chromium } = require('playwright');
-const { spawn, spawnSync } = require('child_process');
+const { spawnSync } = require('child_process');
 const fs = require('fs');
-const net = require('net');
-const os = require('os');
 const path = require('path');
+const { patient, waitFor, scratchDir, portFree, copyExtension, copyVimium, startDaemon,
+  launchWithExtensions, browserPath, scrollUntilStill } = require('./lib/scratch.cjs');
 
-const REPO = path.resolve(__dirname, '..');
-const WEB_STORE_ID = 'dbepggeogbaibhgnhhndojpepiihcmeb';
 // docs/keybindings.md, "Vimium setup", verbatim.
 const DOC_PASS_KEYS = ': ? s / n N h l e q E c C 0 1 2 3 4 5 6 7 8 9';
 const VIEWPORT = { width: 1280, height: 900 };
 const PAGE_LEAD = 8;
 const STEP = 60; // Vimium's default scrollStepSize
 const TOL = 1.5;
-const HARNESS_TIMEOUT_MS = 6 * 60 * 1000;
+const HARNESS_TIMEOUT_MS = patient(6 * 60 * 1000);
+
+if (process.argv.length > 2) {
+  console.error(`verify-vimium: takes no options, got ${process.argv.slice(2).join(' ')}`);
+  process.exit(2);
+}
 
 const results = [];
 let section = '';
@@ -52,87 +54,11 @@ function check(name, ok, detail = '') {
   console.log(`${ok ? 'PASS' : 'FAIL'} ${label}${detail ? ` — ${detail}` : ''}`);
 }
 function note(text) { console.log(`NOTE ${section ? `[${section}] ` : ''}${text}`); }
-function skip(name, why) { console.log(`SKIP ${section ? `[${section}] ` : ''}${name} — ${why}`); }
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const near = (a, b, tol = TOL) => typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= tol;
 const fmt = (n) => (typeof n === 'number' ? (Math.round(n * 10) / 10).toString() : String(n));
 
-async function waitFor(fn, timeoutMs, stepMs = 100) {
-  const end = Date.now() + timeoutMs;
-  while (Date.now() < end) {
-    const value = await fn();
-    if (value) return value;
-    await sleep(stepMs);
-  }
-  return null;
-}
-
 // ----------------------------------------------------------------- environment
 
-function findChromium() {
-  if (process.env.PDFV_CHROMIUM) return process.env.PDFV_CHROMIUM;
-  // Chromium for Testing still honours --load-extension; branded Chrome no
-  // longer does, and the headless shell cannot run extensions.
-  const cache = path.join(os.homedir(), 'Library/Caches/ms-playwright');
-  const dirs = fs.existsSync(cache)
-    ? fs.readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d))
-      .sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]))
-    : [];
-  for (const dir of dirs) {
-    for (const rel of [
-      'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
-      'chrome-mac/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
-      'chrome-linux/chrome',
-    ]) {
-      const candidate = path.join(cache, dir, rel);
-      if (fs.existsSync(candidate)) return candidate;
-    }
-  }
-  throw new Error('no Chromium for Testing under ~/Library/Caches/ms-playwright; set PDFV_CHROMIUM');
-}
-
-function findVimium() {
-  if (process.env.PDFV_VIMIUM_DIR) return process.env.PDFV_VIMIUM_DIR;
-  const fork = path.join(os.homedir(), 'repos/vimium');
-  if (fs.existsSync(path.join(fork, 'manifest.json'))) return fork;
-  const base = path.join(os.homedir(), 'Library/Application Support/Google/Chrome/Default/Extensions', WEB_STORE_ID);
-  if (!fs.existsSync(base)) throw new Error(`Vimium not installed in the Chrome Default profile (${base}); set PDFV_VIMIUM_DIR`);
-  const versions = fs.readdirSync(base).filter((d) => fs.existsSync(path.join(base, d, 'manifest.json')))
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  if (!versions.length) throw new Error(`no Vimium version under ${base}`);
-  return path.join(base, versions[versions.length - 1]);
-}
-
-// Chromium refuses unpacked extensions with reserved `_` entries such as the
-// Web Store's _metadata; the copy leaves the profile's directory untouched.
-function copyVimium(src, dst) {
-  fs.cpSync(src, dst, { recursive: true, filter: (p) => !['_metadata', '.git'].includes(path.basename(p)) });
-  return JSON.parse(fs.readFileSync(path.join(dst, 'manifest.json'), 'utf8'));
-}
-
-function copyExtension(dir, port) {
-  // extension/assets is a symlink to the repo's assets/: copy what it names.
-  fs.cpSync(path.join(REPO, 'extension'), dir, {
-    recursive: true,
-    dereference: true,
-    filter: (src) => !src.includes(`${path.sep}_metadata`),
-  });
-  for (const [file, count] of [['background.js', 2], ['bridge.js', 1], ['page.js', 1]]) {
-    const target = path.join(dir, file);
-    const text = fs.readFileSync(target, 'utf8');
-    const replaced = (text.match(/(127\.0\.0\.1|localhost):7435/g) || []).length;
-    if (replaced !== count) throw new Error(`${file}: expected ${count} daemon origins, found ${replaced}`);
-    fs.writeFileSync(target, text.replace(/(127\.0\.0\.1|localhost):7435/g, `$1:${port}`));
-  }
-}
-
-function portFree(port, host = '127.0.0.1') {
-  return new Promise((resolve) => {
-    const socket = net.connect({ port, host });
-    socket.once('connect', () => { socket.destroy(); resolve(false); });
-    socket.once('error', () => resolve(true));
-  });
-}
 async function pickPort() {
   if (process.env.PDFV_PORT) {
     const port=Number(process.env.PDFV_PORT);
@@ -222,34 +148,6 @@ function generatePdf(tmp, file, title) {
   return out;
 }
 
-async function startDaemon(tmp, port) {
-  const cache = path.join(tmp, 'cache');
-  fs.mkdirSync(cache, { recursive: true });
-  const logPath = path.join(tmp, 'daemon.log');
-  const out = fs.openSync(logPath, 'a');
-  const child = spawn('uv', ['run', '--directory', path.join(REPO, 'daemon'), 'uvicorn', 'main:app',
-    '--host', '127.0.0.1', '--port', String(port), '--log-level', 'warning'], {
-    env: {
-      ...process.env,
-      PDF_VIEWER_CACHE_DIR: cache,
-      PDFV_STATE_DB: path.join(tmp, 'state.db'),
-      PYTHONUNBUFFERED: '1',
-    },
-    stdio: ['ignore', out, out],
-    detached: true,
-  });
-  const health = await waitFor(async () => {
-    try {
-      const resp = await fetch(`http://127.0.0.1:${port}/healthz`);
-      return resp.ok ? await resp.json() : null;
-    } catch (_) { return null; }
-  }, 30000, 200);
-  if (!health || health.cache_dir !== cache || health.engine !== 'reader') {
-    throw new Error(`scratch daemon did not come up as expected: ${JSON.stringify(health)}; log ${logPath}`);
-  }
-  return { child, cache, logPath };
-}
-
 // ------------------------------------------------------------------- in page
 
 // Installed after every load. Engine-neutral: pages are `.pf`, the scroller
@@ -310,7 +208,7 @@ function installProbe() {
     },
     scrollToPage(n, frac) {
       const pf = this.page(n);
-      pc.scrollTop += this.pageTop(n) + (frac || 0) * pf.getBoundingClientRect().height;
+      return window.scrollUntilStill(pc, () => this.pageTop(n) + (frac || 0) * pf.getBoundingClientRect().height);
     },
     state() {
       const sb = sidebarBody();
@@ -437,16 +335,16 @@ async function runEngine(ctx, spec) {
   async function load() {
     // An in-place page stops its own load (the PDF's download): wait for the
     // reader, not for the load event.
-    await page.goto(spec.url || viewer + spec.path, { waitUntil: 'commit', timeout: 60000 }).catch((error) => {
+    await page.goto(spec.url || viewer + spec.path, { waitUntil: 'commit', timeout: patient(60000) }).catch((error) => {
       if (!/ERR_ABORTED|interrupted/i.test(error.message)) throw error;
     });
     if (spec.url) {
       check('the reader keeps the original address', page.url().split('#')[0] === spec.url, page.url());
     }
-    await page.waitForSelector('#pdf2html-pageno-current', { state: 'attached', timeout: 30000 });
+    await page.waitForSelector('#pdf2html-pageno-current', { state: 'attached', timeout: patient(30000) });
     await page.waitForFunction(() => document.getElementById('page-container')
       && document.getElementById('page-container').style.getPropertyValue('--pdf2html-zoom'),
-    null, { timeout: 30000, polling: 100 });
+    null, { timeout: patient(30000), polling: 100 });
     await page.evaluate(installProbe);
     if (ctx.fork && spec.url) {
       check('fork acknowledges reader support without a focus change', await probe(() =>
@@ -461,7 +359,7 @@ async function runEngine(ctx, spec) {
     await probe(() => { const p = document.getElementById('pdf2html-palette'); if (p) p.remove(); });
     await blur();
     await press(':');
-    await page.waitForSelector('#pdf2html-palette-input', { timeout: 3000 });
+    await page.waitForSelector('#pdf2html-palette-input', { timeout: patient(3000) });
     await page.keyboard.type(text);
     await press('Enter');
     await page.waitForTimeout(150);
@@ -539,6 +437,7 @@ async function runEngine(ctx, spec) {
   }
   const atFit = await steps(`fit zoom ${fmt(meta.zoom)}`);
   await palette('zoom 2');
+  await waitFor(async () => near((await state()).zoom, 2, 0.001), 15000);
   const zoom2 = (await state()).zoom;
   check('1 `:zoom 2` through the palette applies zoom 2', near(zoom2, 2, 0.001),
     `--pdf2html-zoom ${zoom2}${near(zoom2, 2, 0.001) ? '' : '; Enter ran the highlighted completion, not the typed argument'}`);
@@ -746,7 +645,7 @@ async function runEngine(ctx, spec) {
     await settle(50, 250);
     await blur();
     await press('/');
-    const opened = await page.waitForSelector('#pdf2html-search-input', { timeout: 2000 }).then(() => true, () => false);
+    const opened = await page.waitForSelector('#pdf2html-search-input', { timeout: patient(2000) }).then(() => true, () => false);
     if (!opened) {
       check('4 visual mode from an overlay `/` hit', false, 'search bar did not open');
     } else {
@@ -781,6 +680,19 @@ async function runEngine(ctx, spec) {
     const top4 = await probe(() => window.__vp.pageTop(4));
     check('5 e steps to the next page (top at the 8 px lead, no extra Vimium scroll)',
       at3.page === 3 && e1.page === 4 && near(top4, PAGE_LEAD), `page ${at3.page}→${e1.page}, page 4 top ${fmt(top4)} px`);
+    // Vimium's own scroll right after a jump that ended a smooth scroll.
+    const after = [];
+    for (const [key, by] of [['j', 60], ['k', -60]]) {
+      await palette('8'); await blur();
+      await press('Space'); await page.waitForTimeout(100);
+      await Promise.all([press('e'), press(key)]);
+      await settle();
+      const at = await state();
+      after.push(await probe((lead) => { const v = window.__vp; return Math.round(lead - v.pageTop(9)); }, PAGE_LEAD) - by);
+      if (at.page !== 9) after.push(`page ${at.page}`);
+    }
+    check('5 e then j or k at once, during a smooth scroll: both count', after.every((off) => Math.abs(off) <= 2), `off by ${after.join(', ')} px`);
+    await palette('4'); await blur();
     const q1 = await pressSettled('q');
     const top3 = await probe(() => window.__vp.pageTop(3));
     check('5 q steps back a page', q1.page === 3 && near(top3, PAGE_LEAD), `page ${q1.page}, top ${fmt(top3)} px`);
@@ -810,7 +722,7 @@ async function runEngine(ctx, spec) {
     const escFromInput = async (label, opener, inputId, rootId) => {
       await blur();
       await press(opener);
-      const opened = await page.waitForSelector('#' + inputId, { timeout: 2000 }).then(() => true, () => false);
+      const opened = await page.waitForSelector('#' + inputId, { timeout: patient(2000) }).then(() => true, () => false);
       const focus = await probe(() => document.activeElement && document.activeElement.id);
       if (opener === '/') await page.keyboard.type('page');
       const after = [];
@@ -829,7 +741,7 @@ async function runEngine(ctx, spec) {
     };
     await blur();
     await press('s');
-    const sKey = await page.waitForSelector('#pdf2html-search-input', { timeout: 2000 }).then(() => true, () => false);
+    const sKey = await page.waitForSelector('#pdf2html-search-input', { timeout: patient(2000) }).then(() => true, () => false);
     check('5 s opens the overlay search', sKey && (await probe(() => document.activeElement && document.activeElement.id)) === 'pdf2html-search-input');
     await probe(() => { const el = document.getElementById('pdf2html-search'); if (el) el.remove(); });
     await escFromInput('`:` palette', ':', 'pdf2html-palette-input', 'pdf2html-palette');
@@ -842,7 +754,7 @@ async function runEngine(ctx, spec) {
       await blur();
       const before = await probe(() => window.__vp.pc.scrollTop);
       await press('Meta+o');
-      await page.waitForSelector('#pdf2html-finder-input', { timeout: 2000 }).catch(() => {});
+      await page.waitForSelector('#pdf2html-finder-input', { timeout: patient(2000) }).catch(() => {});
       await press('ArrowDown');
       await page.waitForTimeout(150);
       const moved = await probe(() => window.__vp.pc.scrollTop);
@@ -874,7 +786,7 @@ async function runEngine(ctx, spec) {
     await settle(50, 250);
     await blur();
     await press('/');
-    const sOpen = await page.waitForSelector('#pdf2html-search-input', { timeout: 2000 }).then(() => true, () => false);
+    const sOpen = await page.waitForSelector('#pdf2html-search-input', { timeout: patient(2000) }).then(() => true, () => false);
     const sFocus = await probe(() => document.activeElement && document.activeElement.id);
     await page.keyboard.type('page 5');
     await press('Enter');
@@ -1104,30 +1016,23 @@ async function runEngine(ctx, spec) {
 
 async function main() {
   const t0 = Date.now();
-  // Real path: macOS's /var is a symlink, and the daemon stores resolved paths.
-  const tmp = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'pdfv-verify-vimium-'));
+  const tmp = scratchDir('verify-vimium');
   const cleanup = [];
   try {
     const port = await pickPort();
     const viewer = `http://localhost:${port}`;
     const daemonUrl = `http://127.0.0.1:${port}`;
-    const executablePath = findChromium();
-    const vimiumSrc = findVimium();
     const vimiumDir = path.join(tmp, 'vimium');
-    const vimium = copyVimium(vimiumSrc, vimiumDir);
+    const vimium = copyVimium(vimiumDir);
     const extensionDir = path.join(tmp, 'extension');
     copyExtension(extensionDir, port);
-    console.log(`chromium: ${executablePath}`);
-    console.log(`vimium: ${vimium.version} (copied from ${vimiumSrc})`);
+    console.log(`chromium: ${browserPath()}`);
+    console.log(`vimium: ${vimium.name} ${vimium.version}`);
     console.log(`scratch: ${tmp}, daemon ${viewer}`);
 
     const readerPdf = generatePdf(tmp, 'harness.pdf', 'Vimium harness document');
     const daemon = await startDaemon(tmp, port);
-    cleanup.push(async () => {
-      try { process.kill(-daemon.child.pid, 'SIGTERM'); } catch (_) {}
-      await sleep(300);
-      try { process.kill(-daemon.child.pid, 'SIGKILL'); } catch (_) {}
-    });
+    cleanup.push(() => daemon.stop());
 
     const fork = vimium.name === 'Anders Vimium';
     const engines = [];
@@ -1169,25 +1074,10 @@ async function main() {
         }
       }
     }
-    const profile = path.join(tmp, 'profile');
-    const context = await chromium.launchPersistentContext(profile, {
-      executablePath,
-      headless: !process.env.PDFV_HEADED,
-      viewport: VIEWPORT,
-      ignoreDefaultArgs: ['--disable-extensions'],
-      args: [
-        `--disable-extensions-except=${vimiumDir},${extensionDir}`,
-        `--load-extension=${vimiumDir},${extensionDir}`,
-      ],
-    });
+    const { context, workers: [vimiumWorker, extWorker] } = await launchWithExtensions(
+      path.join(tmp, 'profile'), [vimiumDir, extensionDir], { viewport: VIEWPORT });
     cleanup.push(() => context.close());
-    // The fork and Web Store build have different IDs. Match the worker
-    // declared by the copy we actually loaded in this two-extension profile.
-    const isVimium = (worker) => new URL(worker.url()).pathname === '/' + vimium.background.service_worker;
-    const vimiumWorker = context.serviceWorkers().find(isVimium)
-      || await context.waitForEvent('serviceworker', { predicate: isVimium, timeout: 15000 });
-    const extWorker = await waitFor(() => context.serviceWorkers().find((w) => !isVimium(w)), 10000);
-    console.log(`extensions: vimium ${vimiumWorker.url().split('/')[2]}, pdf_viewer ${extWorker ? extWorker.url().split('/')[2] : 'not loaded'}`);
+    console.log(`extensions: vimium ${vimiumWorker.url().split('/')[2]}, pdf_viewer ${extWorker.url().split('/')[2]}`);
 
     // ------------------------------------------------------ Vimium setup
     section = 'setup';
@@ -1220,6 +1110,7 @@ async function main() {
     // Vimium's own first-run tab, if any, is noise.
     for (const p of context.pages()) if (/^chrome-extension:|vimium/.test(p.url())) await p.close().catch(() => {});
 
+    await context.addInitScript('window.' + scrollUntilStill.name + ' = ' + scrollUntilStill);
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     const page = await context.newPage();
     const pageErrors = [];
@@ -1304,7 +1195,7 @@ async function main() {
     check('harness', false, error.stack || String(error));
   } finally {
     for (const step of cleanup.reverse()) {
-      try { await step(); } catch (_) {}
+      try { await step(); } catch (error) { console.log(`NOTE cleanup: ${error.message}`); }
     }
     fs.rmSync(tmp, { recursive: true, force: true });
   }

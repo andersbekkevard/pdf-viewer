@@ -130,7 +130,6 @@ def mode_info(pdf: str, spec: dict) -> dict:
 
 def dilate(mask, r):
     """Square dilation of a boolean mask by r pixels (separable, no wraparound)."""
-    import numpy as np
     if r <= 0:
         return mask.copy()
     out = mask.copy()

@@ -8,7 +8,7 @@ import struct
 import zlib
 from pathlib import Path
 
-from rawpdf import Doc, b, label_page, text
+from rawpdf import Doc, b, label_page
 from registry import generator
 
 

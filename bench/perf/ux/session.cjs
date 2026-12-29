@@ -5,10 +5,10 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { spawn } = require('node:child_process');
-const { pathToFileURL } = require('node:url');
 const { createHash } = require('node:crypto');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
+const { browserPath, copyVimium } = require('../../../scripts/lib/scratch.cjs');
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -47,7 +47,7 @@ async function session({ observe, execute, current, sample = null, replay = null
     const port = await listen(reserve, '127.0.0.1');
     await new Promise(ok => reserve.close(ok));
     const logFd = fs.openSync(path.join(scratch, 'daemon.log'), 'w');
-    const child = spawn('uv', ['run', '--frozen', '--directory', path.join(repo, 'daemon'),
+    const child = spawn('uv', ['run', '--frozen', '--python', '3.12', '--directory', path.join(repo, 'daemon'),
         'uvicorn', 'main:app', '--host', '127.0.0.1', '--port', String(port), '--no-access-log'], {
       env: { ...process.env, PDF_VIEWER_CACHE_DIR: path.join(scratch, 'cache'),
         PDFV_STATE_DB: path.join(scratch, 'state.db') },
@@ -94,13 +94,13 @@ async function session({ observe, execute, current, sample = null, replay = null
     const viewer = path.join(scratch, 'extension'), fork = path.join(scratch, 'vimium');
     const copy = { recursive: true, dereference: true, filter: p => !['.git','_metadata','node_modules'].includes(path.basename(p)) };
     fs.cpSync(path.join(repo, 'extension'), viewer, copy);
-    fs.cpSync(vim, fork, copy);
+    copyVimium(fork, vim);
     for (const file of ['background.js','page.js','bridge.js']) {
       const name = path.join(viewer, file);
       fs.writeFileSync(name, fs.readFileSync(name, 'utf8').replace(/(127\.0\.0\.1|localhost):7435/g, '$1:' + port));
     }
     if (replay) replay.configure(viewer, publicOrigin.url);
-    const executablePath = process.env.PDFV_CHROMIUM || chromium.executablePath();
+    const executablePath = browserPath();
     const dirs = fork + ',' + viewer;
     context = await chromium.launchPersistentContext(path.join(scratch, 'profile'), {
       executablePath, headless: true, viewport, deviceScaleFactor: 2,
@@ -156,12 +156,12 @@ async function session({ observe, execute, current, sample = null, replay = null
     for (const server of origins) { server.closeAllConnections(); server.close(); }
     for (const child of children) {
       if (child.pid) {
-        try { process.kill(-child.pid, 'SIGTERM'); } catch {}
+        try { process.kill(-child.pid, 'SIGTERM'); } catch { /* already gone */ }
         if (child.exitCode == null && !child.signalCode) {
           await Promise.race([new Promise(ok => child.once('exit',ok)),
             new Promise(ok => setTimeout(ok,1800).unref())]);
         }
-        try { process.kill(-child.pid,'SIGKILL'); } catch {}
+        try { process.kill(-child.pid,'SIGKILL'); } catch { /* already gone */ }
       }
     }
     fs.closeSync(output);

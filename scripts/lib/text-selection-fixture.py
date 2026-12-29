@@ -1,6 +1,11 @@
 """Synthetic selection/order cases. No private document content."""
 import sys
+from pathlib import Path
+
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
+
 c = canvas.Canvas(sys.argv[1], pagesize=(600, 780))
 for columns in (1, 2, 3):
     c.setFont('Helvetica', 11)
@@ -21,9 +26,6 @@ for row in range(6):
     c.drawString(310, 700-row*22, f'right cell {row}')
 c.drawString(50, 500, 'hyphen-'); c.drawString(50, 478, 'ated unchanged')
 c.showPage()
-from reportlab.pdfbase import pdfmetrics
-from reportlab.pdfbase.ttfonts import TTFont
-from pathlib import Path
 font = next((p for p in (
     '/System/Library/Fonts/Supplemental/Arial.ttf',
     '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',

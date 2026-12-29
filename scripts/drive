@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Open one PDF in the reader, act on it, and see what happens. Headless, with
+# a daemon, cache and browser profile of its own that are gone afterwards.
+# `scripts/drive --help` lists the steps.
+set -euo pipefail
+source "$(cd "$(dirname "$0")" && pwd)/lib/playwright.sh"
+resolve_playwright || exit 2
+exec node "$(dirname "$0")/drive.cjs" "$@"

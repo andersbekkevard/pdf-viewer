@@ -122,7 +122,8 @@ async function verify({page,context,scratch,docs,publicOrigin,signedOrigin,log})
         'the paper changed color during the handoff');
       assert(!await page.locator('#pdfv-opening').count(),'status remained over the PDF');
       if (slow) {
-        assert(delays.source && delays.raster,'missing response delay');
+        // The raster may come inline with the source and make no request.
+        assert(delays.source,'missing response delay');
         assert(live.at(-1)[0]-live[paper][0]>700,'paper missing during loading');
       }
     }

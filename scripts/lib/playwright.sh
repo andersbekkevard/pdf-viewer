@@ -1,30 +1,26 @@
-# shellcheck shell=bash
-# Sourced, never executed. Locates a cached Playwright install for the viewer
-# checks. Runs under macOS system bash 3.2 (no bash 4 features).
+#!/usr/bin/env bash
+# Sourced by the browser checks. Makes sure the Playwright and the Chromium
+# that pnpm-lock.yaml pins are installed; node finds them in node_modules.
+# Runs under macOS system bash 3.2 (no bash 4 features).
 
 resolve_playwright() {
-    if [[ -n "${NODE_PATH:-}" ]] && node -e "require.resolve('playwright')" >/dev/null 2>&1; then
-        PW_NODE_PATH="$NODE_PATH"
-        return 0
+    local repo wanted installed
+    repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+    PW_NODE_PATH="$repo/node_modules"
+    wanted=$(node -p "require('$repo/package.json').devDependencies.playwright")
+    installed=$(node -p "require('$PW_NODE_PATH/playwright/package.json').version" 2>/dev/null || true)
+    if [[ "$installed" != "$wanted" ]]; then
+        echo "installing the pinned Playwright $wanted" >&2
+        (cd "$repo" && pnpm install --frozen-lockfile >&2) || return 2
     fi
-
-    PW_NODE_PATH="$HOME/.npm/_npx/705bc6b22212b352/node_modules"
-    if NODE_PATH="$PW_NODE_PATH" node -e "require.resolve('playwright')" >/dev/null 2>&1; then
-        return 0
+    if [[ -z "${PDFV_CHROMIUM:-}" ]] && ! node -e "
+        process.exit(require('fs').existsSync(require('$PW_NODE_PATH/playwright').chromium.executablePath()) ? 0 : 1)"; then
+        echo "installing its Chromium" >&2
+        node "$PW_NODE_PATH/playwright/cli.js" install chromium >&2 || return 2
     fi
-
-    local found
-    found=$(find "$HOME/.npm/_npx" "$HOME/Library/Caches" -maxdepth 6 \
-        -type d -name playwright -path '*/node_modules/playwright' 2>/dev/null | head -1)
-    if [[ -z "$found" ]]; then
-        echo "$(basename "$0"): no local Playwright found; do not install it for this check" >&2
-        return 2
-    fi
-
-    PW_NODE_PATH="$(dirname "$found")"
-    if ! NODE_PATH="$PW_NODE_PATH" node -e "require.resolve('playwright')" >/dev/null 2>&1; then
-        echo "$(basename "$0"): no local Playwright found; do not install it for this check" >&2
-        return 2
-    fi
-    return 0
+    # For drivers outside the repository.
+    export NODE_PATH="$PW_NODE_PATH"
 }
+
+# Run directly, it only installs.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then resolve_playwright; fi

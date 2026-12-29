@@ -98,25 +98,8 @@ Written by `ingest.py`, one JSON object per unique PDF:
 > (`<corpus>/probe/<sha>.json`) and the tiers it assigned in `manifest.jsonl`
 > remain as a fixed baseline, read by `bench/reader/`. What is left in
 > `probe/`: `pdfium_worker.py` (the PDFium reference renderer and ink
-> comparison) and `shared.py` (corpus location, Playwright lookup,
-> thresholds). The description below records how the stored results were
-> produced.
-
-`probe/` runs each PDF through both pipelines and records failures:
-
-- **current viewer**: native pdf2htmlEX conversion and the light build into a
-  scratch cache (`PDF_VIEWER_CACHE_DIR`), with a time limit; then headless
-  Chromium screenshots of sampled pages of the light HTML at DPR 2, compared
-  with a PDFium render at the same device scale.
-- **PDFium**: open, page sizes, render time per sampled page, text extraction
-  time and character count, errors.
-
-The result names failure classes, for example `convert-crash`,
-`convert-timeout`, `light-build-failed`, `covered-text-desync`,
-`visual-diff-high`, `ghost-glyphs`, `blank-page`, `page-count-mismatch`,
-`pdfium-error`, `pdfium-slow-page`, `no-text`. These classes decide where bulk
-downloading goes next: sources and features with high failure rates get more
-documents.
+> comparison) and `shared.py` (corpus location, thresholds). How the stored
+> results were produced is in this file's history.
 
 ## Tiers
 
@@ -126,16 +109,13 @@ documents.
   for every candidate.
 - **T2**: everything, overnight.
 
-## Ingest and probe usage
+## Ingest
 
-Run from the repo root. Both commands are incremental and can be re-run at
-any time while downloads continue.
+Run from the repo root. It is incremental and can be re-run at any time
+while downloads continue.
 
 ```bash
 uv run bench/corpus/ingest.py                 # hash, store, refresh manifest.jsonl
-uv run bench/corpus/probe/probe.py --work /tmp/pdfv-probe   # probe every unprobed row
-python3 bench/corpus/probe/summary.py --json /tmp/summary.json   # failure-rate tables
-python3 bench/corpus/probe/tiers.py           # write t0/t1/t2 into manifest.jsonl
 ```
 
 `$PDFV_CORPUS_DIR` or `--corpus` selects another corpus directory.
@@ -164,71 +144,9 @@ python3 bench/corpus/probe/tiers.py           # write t0/t1/t2 into manifest.jso
 - `--refresh` recomputes facts for every row; `FACTS_VERSION` in the script
   does the same when the detection code changes. `--jobs` (default 6).
 
-### probe/probe.py
+## How a page is judged
 
-One JSON per document in `probe/<sha256>.json`. A result is reused while the
-pipeline is unchanged (probe version, `pdf2htmlEX --version`, overlay
-version); `--force` re-probes. Selection: `--source`, `--label`, `--sha`,
-`--per-source N` (first N per source by hash, a quick stratified sample),
-`--per-label N` (first N per source and first label, for example per bug
-tracker or PDF/A part),
-`--limit`, `--max-pages`. `--reclassify` re-applies the class rules to stored
-results without re-running anything (use it after changing a threshold).
-`--jobs` (default 4, at most 6) documents run in
-parallel; each document runs its steps one after another.
-
-Steps per document, each a child process with its own time limit:
-
-1. **PDFium** (`pdfium_worker.py info`, 120 s): open time, all page sizes,
-   render time of up to 10 evenly spaced pages at 3200 device px wide
-   (fit-width 1600 CSS px at DPR 2), text extraction time and character count
-   (all pages up to 600 pages, with a 20 s budget).
-2. **Conversion** (`convert.sh convert`, 300 s): `native_convert` from
-   `scripts/lib/pipeline.sh` into a scratch cache under `--work` via
-   `PDF_VIEWER_CACHE_DIR`. `convert.sh` refuses to run against
-   `~/.cache/pdf_viewer`.
-3. **Light build** (`convert.sh light`, 240 s): the pipeline's
-   `inject_overlay` on the canonical HTML, then `build_light`
-   (externalize-page-images.py and prepare-light-runtime.py, then injection).
-   These are the two steps of `build_entry`, called separately because
-   `build_entry` ignores a light-build failure.
-4. **Text fidelity** (300 s): `scripts/measure-text-fidelity.cjs` on the
-   canonical HTML for the sampled pages (ghost glyphs, selection occlusion,
-   line-box height), with the limits of `scripts/tests/test_text_fidelity.py`.
-5. **Viewer screenshots** (`shoot.cjs`, 240 s): headless Chromium from the
-   cached Playwright loads the light HTML with the real overlay. Requests to
-   `http://pdfv-probe.test/` are served from the scratch cache, all other
-   network requests are aborted. The overlay's zoom preference is set so the
-   widest sampled page is 1600 CSS px wide (pages taller than 4000 CSS px get
-   a smaller zoom), the viewport holds a whole page, overlay chrome is hidden,
-   and each sampled page is captured at DPR 2 after its page raster reports
-   `ready` and fonts have loaded.
-6. **Comparison** (`pdfium_worker.py compare`, 240 s): each screenshot
-   against a PDFium render at the same device scale (forms and annotations
-   drawn, as in Chrome's viewer).
-
-The scratch conversion is deleted after each document unless `--keep-work`.
-Diff images for failing pages (and for every page with `--save-all`) go to
-`probe/artifacts/<sha>/p<N>-sheet.jpg`: viewer, PDFium and diff side by side,
-each at a quarter of device resolution, JPEG quality 80 (about 0.1–0.3 MB per page; results
-from the first pass have half-resolution `p<N>-{html,pdfium,diff}.png`
-instead). When the home volume has less than 56 GB free, sheets are not saved and the
-page records `artifacts_skipped`. Re-probe a document with
-`--force --sha <prefix> --save-all` to look at it again. In the diff, red is ink only in the viewer, blue is ink only in PDFium, and an orange
-tint marks 16×16 blocks whose colour differs.
-
-The pdf2htmlEX page range for long documents needs `-f/-l`, which
-`native_convert` does not pass. `convert.sh` points the pipeline's
-`NATIVE_BIN` at `pdf2htmlex-range.sh`, which adds them and runs the real
-binary; no repo script is changed.
-
-**Sampling policy.** Documents with at most 40 pages and 40 MB are converted
-whole and pages 1, the middle page and the last page are compared. Longer or
-larger documents are converted in two page ranges, page 1 and a 3-page window
-starting at the middle page (`n // 2`), and pages 1, `n // 2` and
-`n // 2 + 2` are compared. `page-count-mismatch` then compares the HTML page
-count with the requested range. Conversion time is therefore not the full
-document's time for long documents.
+The reader scorecard uses the probe's metric and thresholds unchanged.
 
 **Visual metric.** Chromium and PDFium rasterize glyph edges differently
 everywhere, so a pixel diff is not used. A pixel is ink when its luma is
@@ -299,46 +217,3 @@ page that still does not fit is reported as `probe-error`.
 
 Each result also has a one-line `summary`. Converter warnings are counted by
 kind under `convert[].warnings`.
-
-### probe/summary.py
-
-Stdlib only. Prints, for all documents and per group (source, label,
-detected feature, font class, page-count bucket, producer family), the number
-of probed documents, the share with any viewer class, and the share per class.
-`--json` writes the same numbers with up to `--examples` example documents per
-class. `--by source,feature` limits the groups; `--min-n` hides small groups.
-
-### probe/tiers.py
-
-Stdlib only. Writes the `tier` field of every manifest row (the one field of
-the manifest not written by `ingest.py`; it takes the ingest lock first, and
-`ingest.py` keeps the field). `tier` is the smallest tier that holds the
-document: T0 documents are also in T1 and T2.
-
-- **T0**: chosen greedily, rarest first, so that every failure class, every
-  detected feature and every font class has at least one document, taking the
-  documents with the shortest probe time and at most 20 pages first. One
-  passing document per owner document type is added as a control.
-- **T1** when `own-local` rows are probed: T0, then from `own-local` up to
-  two documents per (`course:`, `kind:`) label pair (a failing one first,
-  then a passing one), every own document of 200 pages or more, and up to 12
-  own documents without a course label (viewer cache), failing ones first.
-  Then a small top-up from the public sources per document type (slides 5,
-  papers 6, problem sets 4, notes 3, textbooks 3, other real-world 6,
-  test-suite 6), and finally two documents per failure class, own documents
-  preferred.
-- **T1** without `own-local`: T0 plus quotas per document type: slides 20, papers 20, problem
-  sets 15, lecture notes 8, long textbooks 12, other real-world documents 15,
-  test-suite files 10. The type comes from labels (`slides`, `beamer`, `pset`,
-  `exam`, `notes`, ...), the source (arXiv is papers; test-suite sources are
-  adversarial), and page shape and count (landscape documents are slides;
-  200+ pages from book sources are textbooks). In each type the pick first
-  covers each failure class present, then takes two failing documents for
-  each passing one, spread across labels. Documents with over 90 s of probe
-  time are only taken to cover a class. Every class ends with at least two
-  T1 documents when the corpus has two.
-- **T2**: every probed document. Rows that have not been probed get
-  `tier: null`; probe them and re-run `tiers.py`.
-
-`--dry-run` prints the selection without writing. Re-run it after a probe
-pass; the selection changes as the corpus grows.

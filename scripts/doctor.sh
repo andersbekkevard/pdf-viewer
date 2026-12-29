@@ -73,7 +73,7 @@ case "$health" in
         ;;
     *)
         fail "daemon /healthz on :${PORT} not responding" \
-             "start it: uv run --directory $REPO_DIR/daemon main.py  (or launchctl kickstart -k gui/\$UID/${LAUNCHD_LABEL})"
+             "start it: uv run --python 3.12 --directory $REPO_DIR/daemon main.py  (or launchctl kickstart -k gui/\$UID/${LAUNCHD_LABEL})"
         ;;
 esac
 

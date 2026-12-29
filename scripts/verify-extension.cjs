@@ -20,21 +20,22 @@
  *   --cold-reader <dir>   measure unseen text PDFs, each through first page and full text
  *   --again                only the checks of documents opened again (expired links, two tabs, restarts)
  *   --startup              measure first paint instead of running regressions
+ *   --local                only the checks of a PDF at a file:// address
+ *   --legacy               without the PDF handler, as on a Chrome that has none
  *   --opener               only check what the page that opened a PDF can reach
  *   PDFV_STARTUP_LOAD      number of background CPU burners (default 0)
  *   PDFV_VERIFY_KEEP=1       keep the scratch directory
  */
 'use strict';
 
-const { chromium } = require('playwright');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const http = require('http');
-const net = require('net');
 const os = require('os');
 const path = require('path');
+const { REPO, sleep, patient, waitFor, scratchDir, portFree, copyExtension, startDaemon: scratchDaemon,
+  launchWithExtensions, browserPath } = require('./lib/scratch.cjs');
 
-const REPO = path.resolve(__dirname, '..');
 // PDFV_VERIFY_PORT moves the scratch daemon, and the origin to that port
 // + 1000, so parallel runs in sibling checkouts do not collide. The origin
 // never shares the daemon's port number: Chromium resolves `localhost` to
@@ -116,6 +117,21 @@ const BIG_PDF = BIG_MB ? makePdf(2, BIG_MB * 1024 * 1024) : null;
 const RELAY_BOUND_MS = 25000;
 // Navigation start → first page raster for a gated PDF on a known host.
 const TARGET_MS = Number(process.env.PDFV_VERIFY_TARGET_MS || 1000);
+// A machine with more work than cores cannot say whether the reader is fast.
+function inTime(ms) {
+  if (ms !== null && ms < TARGET_MS) return true;
+  const load = os.loadavg()[0], cores = os.cpus().length;
+  if (ms === null || load <= cores) return false;
+  console.log(`NOTE time not judged: ${ms} ms against ${TARGET_MS}, load ${load.toFixed(0)} on ${cores} cores`);
+  return true;
+}
+
+const OPTIONS = ['--legacy', '--cold-reader', '--again', '--startup', '--landing', '--local', '--opener'];
+const unknown = process.argv.slice(2).filter((arg, i, all) => !OPTIONS.includes(arg) && all[i - 1] !== '--cold-reader');
+if (unknown.length) {
+  console.error(`verify-extension: unknown option ${unknown.join(' ')}; options: ${OPTIONS.join(' ')}`);
+  process.exit(2);
+}
 
 const results = [];
 function check(name, ok, detail = '') {
@@ -125,71 +141,6 @@ function check(name, ok, detail = '') {
 function skip(name, why) {
   console.log(`SKIP ${name} — ${why}`);
 }
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-async function waitFor(fn, timeoutMs, stepMs = 100) {
-  const end = Date.now() + timeoutMs;
-  while (Date.now() < end) {
-    const value = await fn();
-    if (value) return value;
-    await sleep(stepMs);
-  }
-  return null;
-}
-
-function findChromium() {
-  if (process.env.PDFV_CHROMIUM) return process.env.PDFV_CHROMIUM;
-  // Chromium for Testing still honours --load-extension; branded Chrome no
-  // longer does, and the headless shell cannot run extensions at all.
-  const cache = path.join(os.homedir(), 'Library/Caches/ms-playwright');
-  const dirs = fs.existsSync(cache)
-    ? fs.readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d))
-      .sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]))
-    : [];
-  for (const dir of dirs) {
-    for (const rel of [
-      'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
-      'chrome-mac/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
-      'chrome-linux/chrome',
-    ]) {
-      const candidate = path.join(cache, dir, rel);
-      if (fs.existsSync(candidate)) return candidate;
-    }
-  }
-  throw new Error('no Chromium for Testing under ~/Library/Caches/ms-playwright; set PDFV_CHROMIUM');
-}
-
-function portFree(port, host) {
-  return new Promise((resolve) => {
-    const socket = net.connect({ port, host });
-    socket.once('connect', () => { socket.destroy(); resolve(false); });
-    socket.once('error', () => resolve(true));
-  });
-}
-
-function copyExtension(dir) {
-  // extension/assets is a symlink to the repo's assets/: copy what it names.
-  fs.cpSync(path.join(REPO, 'extension'), dir, {
-    recursive: true,
-    dereference: true,
-    filter: (src) => !src.includes(`${path.sep}_metadata`),
-  });
-  if (process.argv.includes('--legacy')) {
-    const file = path.join(dir, 'manifest.json');
-    const manifest = JSON.parse(fs.readFileSync(file));
-    delete manifest.mime_types_handler;
-    fs.writeFileSync(file, JSON.stringify(manifest));
-  }
-  for (const [file, count] of [['background.js', 2], ['bridge.js', 1], ['page.js', 1], ['arxiv.js', 0]]) {
-    const target = path.join(dir, file);
-    const text = fs.readFileSync(target, 'utf8');
-    const patched = text.replace(/(127\.0\.0\.1|localhost):7435/g, `$1:${DAEMON_PORT}`);
-    const replaced = (text.match(/(127\.0\.0\.1|localhost):7435/g) || []).length;
-    if (replaced !== count) throw new Error(`${file}: expected ${count} daemon origins, found ${replaced}`);
-    fs.writeFileSync(target, patched.replace("'https://arxiv.org/pdf/'", "'" + ORIGIN + "/pdf/'"));
-  }
-}
-
 // Network shape of the scratch origin: every response waits one round trip,
 // and PDF bodies are paced to a bandwidth, so timings resemble a real host
 // rather than loopback. PDFV_VERIFY_RTT_MS=0 PDFV_VERIFY_MBPS=0 turns it off.
@@ -409,53 +360,7 @@ function startOrigin(log, port = ORIGIN_PORT) {
   });
 }
 
-async function startDaemon(tmp) {
-  const cache = path.join(tmp, 'cache');
-  fs.mkdirSync(cache, { recursive: true });
-  const logPath = path.join(tmp, 'daemon.log');
-  const out = fs.openSync(logPath, 'a');
-  const child = spawn('uv', ['run', '--directory', path.join(REPO, 'daemon'), 'uvicorn', 'main:app',
-    '--host', '127.0.0.1', '--port', String(DAEMON_PORT), '--log-level', 'warning'], {
-    env: {
-      ...process.env,
-      PDF_VIEWER_CACHE_DIR: cache,
-      PDFV_STATE_DB: path.join(tmp, 'state.db'),
-      PYTHONUNBUFFERED: '1',
-      // The daemon's own download must reach [::1] directly.
-      no_proxy: '*',
-      NO_PROXY: '*',
-    },
-    stdio: ['ignore', out, out],
-    detached: true,
-  });
-  const health = await waitFor(async () => {
-    try {
-      const resp = await fetch(`${DAEMON}/healthz`);
-      return resp.ok ? await resp.json() : null;
-    } catch (_) {
-      return null;
-    }
-  }, 30000, 200);
-  if (!health || health.cache_dir !== cache || health.engine !== 'reader') {
-    throw new Error(`scratch daemon did not come up as expected: ${JSON.stringify(health)}; log ${logPath}`);
-  }
-  return { child, cache, logPath };
-}
-
-async function launch(profile, extensionDir, executablePath) {
-  const context = await chromium.launchPersistentContext(profile, {
-    executablePath,
-    headless: true,
-    ignoreDefaultArgs: ['--disable-extensions'],
-    args: [`--disable-extensions-except=${extensionDir}`, `--load-extension=${extensionDir}`],
-  });
-  const worker = context.serviceWorkers()[0]
-    || await context.waitForEvent('serviceworker', { timeout: 15000 });
-  if (process.env.PDFV_VERIFY_DEBUG) {
-    worker.on('console', (msg) => console.log(`  [worker ${Date.now() % 100000}] ${msg.text()}`));
-  }
-  return { context, worker };
-}
+const startDaemon = (tmp) => scratchDaemon(tmp, DAEMON_PORT);
 
 function dynamicRules(worker) {
   return worker.evaluate(() => chrome.declarativeNetRequest.getDynamicRules());
@@ -502,7 +407,7 @@ async function gotoLoose(page, url) {
   // A navigation the extension redirects, or that a navigate signal replaces
   // a moment later, can abort Playwright's own wait; the URL checks follow.
   try {
-    await page.goto(url, { waitUntil: 'commit', timeout: 15000 });
+    await page.goto(url, { waitUntil: 'commit', timeout: patient(15000) });
   } catch (error) {
     // A dead daemon's refused connection is what the daemon-down checks
     // provoke; the extension puts the tab back afterwards.
@@ -512,10 +417,9 @@ async function gotoLoose(page, url) {
 
 async function readerReady(page, timeoutMs = 15000, stepMs = 200) {
   return waitFor(() => page.evaluate(() => {
-    const pages = document.querySelectorAll('.pf');
-    const img = document.querySelector('.pf img.bi');
     // > 1: a page without its raster shows the reader's 1 px placeholder.
-    return pages.length > 0 && img && img.complete && img.naturalWidth > 1;
+    // Not always the first page: the tab may have opened on another.
+    return [...document.querySelectorAll('.pf img.bi')].some((img) => img.complete && img.naturalWidth > 1);
   }).catch(() => false), timeoutMs, stepMs);
 }
 
@@ -542,7 +446,7 @@ async function firstPaint(page, url) {
     if (!image?.complete || image.naturalWidth < 2) return false;
     const rect = image.getBoundingClientRect();
     return rect.width > 0 && rect.bottom > 0 && rect.top < innerHeight;
-  }, null, { timeout: 15000 }).catch(async (error) => {
+  }, null, { timeout: patient(15000) }).catch(async (error) => {
     const state = await page.evaluate(() => ({
       contentType: document.contentType, pages: document.querySelectorAll('.pf').length,
       opening: !!document.getElementById('pdfv-opening'),
@@ -672,7 +576,7 @@ async function measureColdReader(context, tmp, directory) {
           const first = when('first'), sharp = when('sharp'), text = when('text');
           return first && sharp && text ? { first: Math.round(first), sharp: Math.round(sharp),
             text: Math.round(Math.max(text, sharp)) } : null;
-        }, null, { timeout: 120000 });
+        }, null, { timeout: patient(120000) });
         const timing = await marks.jsonValue();
         await marks.dispose();
         if (page.url().split('#')[0] !== url) throw new Error(`wrong address: ${page.url()}`);
@@ -799,7 +703,7 @@ async function checkEarlyPaper(context, cache) {
             return frame?.querySelector('.t') && img.complete && !document.querySelector('#pdfv-opening')
               && Math.abs(frame.getBoundingClientRect().top) < 25
               && img.naturalWidth >= Math.round(frame.getBoundingClientRect().width * devicePixelRatio);
-          }, null, { timeout: 6000 });
+          }, null, { timeout: patient(6000) });
           check('a sharp selectable page precedes the full source and does not enter the cache',
             posts.length === (pdf === small ? 1 : 2) && !fs.existsSync(dir) && await readerHash(page) === hash);
           if (mode === 'prefix') {
@@ -821,7 +725,7 @@ async function checkEarlyPaper(context, cache) {
         papers.delete(name);
       }
       await page.waitForFunction(() => document.documentElement.dataset.readerText === 'complete'
-        && document.querySelector('#pf2 a.l') && document.querySelectorAll('.pf .t').length === 3, null, { timeout: 10000 });
+        && document.querySelector('#pf2 a.l') && document.querySelectorAll('.pf .t').length === 3, null, { timeout: patient(10000) });
       if (!mismatch) {
         check('selection survives link hydration and the original tab stays on page 2',
           page.url() === url + '#page=2' && await page.evaluate(() =>
@@ -842,7 +746,7 @@ async function checkEarlyPaper(context, cache) {
         await gotoLoose(page, url + '#page=3');
         await page.waitForFunction(() => document.querySelector('#pf3 .t')
           && document.querySelector('#pf3 img.bi').naturalWidth > 1 && !document.querySelector('#pdfv-opening'),
-          null, { timeout: 6000 });
+          null, { timeout: patient(6000) });
         const before = await page.evaluate(() => {
           const pf = document.getElementById('pf3');
           getSelection().selectAllChildren(pf.querySelector('.t'));
@@ -855,7 +759,7 @@ async function checkEarlyPaper(context, cache) {
             !!await waitFor(() => entry.reloaded, 6000, 30));
         }
         await page.waitForFunction(() => document.documentElement.dataset.readerText === 'complete'
-          && document.querySelector('#pf3 a.l') && !document.querySelector('embed,object'), null, { timeout: 10000 });
+          && document.querySelector('#pf3 a.l') && !document.querySelector('embed,object'), null, { timeout: patient(10000) });
         if (mode === 'mixed') {
           check('correcting a preceding sheet preserves the target page and selection', await page.evaluate(before =>
             before.height === '792px' && document.getElementById('pf2').style.height === '1000px'
@@ -867,7 +771,7 @@ async function checkEarlyPaper(context, cache) {
             const image = frame.querySelector('img.bi');
             return image.complete && image.naturalWidth >= Math.round(frame.getBoundingClientRect().width * devicePixelRatio)
               && Math.abs(image.naturalWidth / image.naturalHeight - .74) < .002;
-          }, null, { timeout: 6000 });
+          }, null, { timeout: patient(6000) });
           check('the new dimensions are used for the next sharp raster', true);
         }
         check('only one tail request and the complete original stored for ' + mode, entry.requests.length === 1
@@ -918,7 +822,7 @@ async function checkEarlyPaper(context, cache) {
           return p?.querySelector('.t') && p.dataset.pdf2htmlRasterState === 'ready' &&
             p.querySelector('img.bi').naturalWidth >= Math.round(p.getBoundingClientRect().width * devicePixelRatio) &&
             !document.querySelector('#pdfv-opening');
-        }, null, { timeout: 6000 });
+        }, null, { timeout: patient(6000) });
         const ranges = entry.requests.map(h => h.range.slice(6).split('-').map(Number));
         const joined = attempts.find(m => m.headBytes > 1024 * 1024);
         check(split ? 'only the missing part of the cover is requested for ' + mode
@@ -947,7 +851,7 @@ async function checkEarlyPaper(context, cache) {
           check('a changed byte in the joined cover forces a reload', !!await waitFor(() => entry.reloaded, 6000, 30));
         }
         await page.waitForFunction(() => document.documentElement.dataset.readerText === 'complete' &&
-          document.querySelector('#pf1 a.l') && !document.querySelector('embed,object'), null, { timeout: 10000 });
+          document.querySelector('#pf1 a.l') && !document.querySelector('embed,object'), null, { timeout: patient(10000) });
         check('original bytes stored and selection retained unless reloaded for ' + name,
           (mode === 'cover-changed' || await page.evaluate(() => getSelection().toString().includes('Gated notes page 1'))) &&
           fs.readFileSync(path.join(cache, key, '_source', name + 'v1.pdf')).equals(pdf));
@@ -971,19 +875,19 @@ async function checkEarlyPaper(context, cache) {
         await gotoLoose(page, url);
         await page.waitForFunction(() => document.querySelector('#outline[aria-busy="true"]') &&
           document.querySelector('#pf1 .t') && document.querySelector('#pf1 img.bi')?.naturalWidth > 500,
-        null, { timeout: 5000 });
+        null, { timeout: patient(5000) });
         check('a distant outline never delays a sharp cover or triggers another request',
           entry.requests.length === 1 && !fs.existsSync(path.join(cache, key, '_source')));
         await page.keyboard.press('Meta+o');
         const finder = page.locator('#pdf2html-finder-input');
-        await finder.fill('Appendix', { timeout: 3000 });
+        await finder.fill('Appendix', { timeout: patient(3000) });
         check('a pending outline exposes no misleading destination',
           await page.locator('#outline a, .pdf2html-finder-row[data-kind="section"]').count() === 0);
         entry.release();
         entry.released = true;
         await page.waitForFunction(() => !document.querySelector('#outline[aria-busy]') &&
           document.querySelector('#pf1 a.l') && document.querySelector('#outline .pdf2html-active') &&
-          document.querySelector('.pdf2html-finder-row[data-kind="section"]'), null, { timeout: 6000 });
+          document.querySelector('.pdf2html-finder-row[data-kind="section"]'), null, { timeout: patient(6000) });
         check('the current chapter, typed query and keyboard focus survive the outline arriving',
           await page.evaluate(() => document.querySelectorAll('#outline a').length === 2 &&
             document.querySelector('#outline .pdf2html-active').textContent === 'Introduction' &&
@@ -991,7 +895,7 @@ async function checkEarlyPaper(context, cache) {
             document.activeElement.value === 'Appendix'));
         await page.keyboard.press('Enter');
         await page.waitForFunction(() => document.querySelector('#pf3').getBoundingClientRect().top < 50 &&
-          document.querySelector('#outline .pdf2html-active')?.textContent === 'Appendix', null, { timeout: 4000 });
+          document.querySelector('#outline .pdf2html-active')?.textContent === 'Appendix', null, { timeout: patient(4000) });
         check('the new destination works and the stored document is the complete response',
           fs.readFileSync(path.join(cache, key, '_source', name + 'v1.pdf')).equals(pdf));
       } finally {
@@ -1023,7 +927,7 @@ async function checkEarlyPaper(context, cache) {
             return frame?.querySelector('.t') && frame.dataset.pdf2htmlRasterState === 'ready' &&
               frame.querySelector('img.bi').naturalWidth >= Math.round(frame.getBoundingClientRect().width * devicePixelRatio)
               && !document.querySelector('#pdfv-opening');
-          }, number, { timeout: 6000 });
+          }, number, { timeout: patient(6000) });
           const tail = mode === 'narrow' ? 384 : 640;
           check(mode === 'narrow' ? 'a slow small paper gets one short pinned tail'
             : 'the jump reads the large prefix from the original without refetching it',
@@ -1035,7 +939,7 @@ async function checkEarlyPaper(context, cache) {
         entry.release();
         entry.released = true;
         await page.waitForFunction(n => document.documentElement.dataset.readerText === 'complete' &&
-          document.querySelector('#pf' + n + ' a.l') && !document.querySelector('embed,object'), number, { timeout: 10000 });
+          document.querySelector('#pf' + n + ' a.l') && !document.querySelector('embed,object'), number, { timeout: patient(10000) });
         check('the final original is exact and selection survives for ' + name,
           (mode === 'quick' ? !entry.requests.length :
             await page.evaluate(n => getSelection().toString().includes('Gated notes page ' + n), number)) &&
@@ -1084,7 +988,7 @@ async function checkEarlyPaper(context, cache) {
         upload = null;
         await page.waitForFunction(() => document.documentElement.dataset.readerText === 'complete'
           && document.querySelector('#pf1 a.l') && document.getElementById('pf1').dataset.pdf2htmlRasterState === 'ready'
-          && !document.querySelector('#pdfv-opening'), null, { timeout: 10000 });
+          && !document.querySelector('#pdfv-opening'), null, { timeout: patient(10000) });
         check(renderFirst ? 'overlapping storage keeps the selection and exact original'
           : 'the complete original opens without waiting for a pending render',
           (!renderFirst || await page.evaluate(() => getSelection().toString().includes('Gated notes page 1'))) &&
@@ -1109,7 +1013,7 @@ async function checkEarlyPaper(context, cache) {
         if (!await waitFor(() => entry.pending, 5000, 20)) throw Error('expected an outstanding range');
         entry.extend(12 * 1024 * 1024);
         await page.waitForFunction(() => document.getElementById('pf1')?.dataset.pdf2htmlRasterState === 'ready'
-          && document.querySelector('#pf1 .t'), null, { timeout: 6000 });
+          && document.querySelector('#pf1 .t'), null, { timeout: patient(6000) });
         check('the original beats an outstanding range beyond 8 MiB and cancels it',
           await waitFor(() => entry.canceled, 3000, 20) && entry.requests.length === 2
           && !fs.existsSync(path.join(cache, key, '_source')));
@@ -1147,7 +1051,7 @@ async function checkEarlyPaper(context, cache) {
         await page.waitForFunction(() => document.querySelector('#pf1 .t')
           && document.querySelector('#pf1 img[data-reader-preview]')?.naturalWidth > 1
           && document.querySelector('.pdf2html-loading-figures') && !document.querySelector('#pdfv-opening'),
-          null, { timeout: 6000 });
+          null, { timeout: patient(6000) });
         const ink = img => {
           const canvas = document.createElement('canvas');
           const ctx = canvas.getContext('2d');
@@ -1185,7 +1089,7 @@ async function checkEarlyPaper(context, cache) {
           } else {
             await page.waitForFunction(() => document.getElementById('pf1').dataset.pdf2htmlRasterState === 'ready'
               && !document.querySelector('[data-reader-preview],.pdf2html-loading-figures'),
-              null, { timeout: 6000 });
+              null, { timeout: patient(6000) });
             const [now, art] = await page.locator('#pf1 img.bi').evaluate(ink);
             check('the complete figure appears while later pages are still arriving',
               now === words && art > 30000 && chunks === 3 && large.requests.length === 2 &&
@@ -1203,7 +1107,7 @@ async function checkEarlyPaper(context, cache) {
         }
         await page.waitForFunction(() => document.getElementById('pf1')?.dataset.pdf2htmlRasterState === 'ready'
           && !document.querySelector('[data-reader-preview],.pdf2html-loading-figures') && document.querySelector('#pf1 a.l'),
-          null, { timeout: 8000 });
+          null, { timeout: patient(8000) });
         const [same, figure] = await page.locator('#pf1 img.bi').evaluate(ink);
         if (mode === 'changed') {
           check('the correct image is available after the reload', same === words && figure > 30000);
@@ -1460,7 +1364,7 @@ async function checkComingBack(context, worker, tmp, { cache, restart }) {
       fs.unlinkSync(file);
       check('a local PDF that was moved or deleted opens from the stored copy',
         moved && await open(`${VIEWER}/r/${moved}/`) === moved && page.url().startsWith(VIEWER), page.url());
-    } else skip('local PDFs that come back', 'no file access');
+    } else check('local PDFs that come back', false, 'no file access');
   });
 
   // ------------------------------------------------------- daemon restarts
@@ -1511,7 +1415,7 @@ async function checkComingBack(context, worker, tmp, { cache, restart }) {
     }, id);
     await sleep(1500);
     // Not looked at yet, and already whole: its new page script answers.
-    const answer = await waitFor(() => behind.evaluate(() => performance.getEntriesByType('navigation')[0].type === 'reload'), 8000)
+    const answer = await waitFor(() => behind.evaluate(() => performance.getEntriesByType('navigation')[0].type === 'reload').catch(() => false), 8000)
       && await waitFor(() => readerHash(behind), 8000);
     check('after the extension is reloaded a reader in a background tab is loaded again, other pages are not',
       Boolean(answer) && await form.inputValue('input') === 'typed', JSON.stringify({ answer }));
@@ -1530,31 +1434,184 @@ async function checkComingBack(context, worker, tmp, { cache, restart }) {
   await page.close();
 }
 
+// One that never comes is a failed check, not the end of the run.
+async function checkDownload(page, expected, label, shortcut) {
+  const pending = page.waitForEvent('download', { timeout: patient(10000) }).catch(() => null);
+  if (shortcut) {
+    await page.keyboard.press(shortcut);
+  } else {
+    await page.keyboard.press(':');
+    await page.locator('#pdf2html-palette-input').fill('download');
+    await page.keyboard.press('Enter');
+  }
+  const downloaded = await pending;
+  if (!downloaded) { check(label, false, `no download from ${page.url()}`); return; }
+  const file = await downloaded.path();
+  check(label, downloaded.suggestedFilename().endsWith('.pdf') && file && fs.readFileSync(file).equals(expected),
+    `filename ${downloaded.suggestedFilename()}; failure ${await downloaded.failure()}`);
+}
+
+// A PDF on this machine, read at its file:// address: what it shows, how it
+// follows a changed file, and where it opens again.
+async function checkLocalFile(context, worker, page, tmp) {
+  const fileAccess = await worker.evaluate(() => chrome.extension.isAllowedFileSchemeAccess());
+  check('Chromium lets the unpacked extension read file:// addresses', fileAccess);
+  if (fileAccess) {
+    const local = path.join(tmp, 'files', 'Local Notes ø.pdf');
+    fs.mkdirSync(path.dirname(local));
+    fs.copyFileSync(path.join(REPO, 'test/fixtures/basic_text.pdf'), local);
+    const fileUrl = require('url').pathToFileURL(local).href;
+    const html = path.join(tmp, 'files', 'Notes.html');
+    fs.writeFileSync(html, '<html style="height:100%;width:100%"><title>Notes</title><p>Ordinary file</p></html>');
+    const htmlUrl = require('url').pathToFileURL(html).href;
+    await page.goto(htmlUrl);
+    check('a local HTML document with the PDF wrapper style stays intact',
+      page.url() === htmlUrl && await page.title() === 'Notes' &&
+      await page.locator('p').textContent() === 'Ordinary file' && !await readerHash(page));
+    await gotoLoose(page, fileUrl);
+    let fileHash = await waitFor(() => readerHash(page), 10000);
+    const fileReady = fileHash ? await readerReady(page) : false;
+    check('file:// PDF is read in place at its file address',
+      Boolean(fileReady) && page.url() === `${fileUrl}#page=1`, `${fileUrl} → ${page.url()}`);
+
+    check('file:// reader paints at display resolution through the bridge', await page.evaluate(() => {
+      const image = document.querySelector('#pf1 img.bi');
+      return image?.complete && image.currentSrc.startsWith('blob:') &&
+        image.naturalWidth >= Math.round(image.closest(".pf").getBoundingClientRect().width * devicePixelRatio);
+    }));
+
+    await checkDownload(page, PDF, ':download saves the exact local PDF bytes');
+
+    const display = await context.newCDPSession(page);
+    await display.send('Emulation.setDeviceMetricsOverride',
+      { width: 1280, height: 900, deviceScaleFactor: 2, mobile: false });
+    await page.keyboard.press(':');
+    await page.locator('#pdf2html-palette-input').fill('zoom 8');
+    await page.keyboard.press('Enter');
+    const tiled = await waitFor(() => page.evaluate(() => {
+      const tiles = [...document.querySelectorAll('#pf1 .pdf2html-raster-tile')];
+      return tiles.length && tiles.every(img => img.complete && img.naturalWidth > 1 &&
+        img.currentSrc.startsWith('blob:'));
+    }), 10000);
+    check('file:// at high zoom paints decoded tiles through the extension', Boolean(tiled));
+    // Exercise the shortcut from a different view. Two immediate clicks
+    // on one URL can be coalesced before Chrome sends the second request.
+    await checkDownload(page, PDF, 'Command-S saves the exact local PDF bytes at high zoom', 'Meta+s');
+    await page.keyboard.press('Meta+0');
+    await display.send('Emulation.clearDeviceMetricsOverride');
+    await display.detach();
+
+    const moves = trackCommits(page);
+    const localRequests = [];
+    const trackLocal = (request) => {
+      if (request.url().includes('/local-file/')) localRequests.push(request.url());
+    };
+    context.on('request', trackLocal);
+    const beforeStat = fs.statSync(local);
+    const replacement = local + '.replacement';
+    fs.writeFileSync(replacement, GATED_PDF);
+    fs.utimesSync(replacement, beforeStat.atime, beforeStat.mtime);
+    fs.renameSync(replacement, local);
+    const changedHash = await waitFor(async () => {
+      const current = await readerHash(page);
+      return current && current !== fileHash ? current : null;
+    }, 10000, 100);
+    check('an open file:// reader shows new pages after atomic replacement preserving modification time',
+      Boolean(changedHash) && await readerReady(page) && page.url().startsWith(fileUrl) && await page.locator('.pf').count() === 10,
+      `old ${fileHash}; new ${changedHash}; shown ${await readerHash(page)} at ${page.url()}; commits ${JSON.stringify(moves)}; checks ${localRequests.length}`);
+    context.off('request', trackLocal);
+    await checkDownload(page, GATED_PDF, 'Command-S saves the replacement PDF, including its new bytes', 'Meta+s');
+    await gotoLoose(page, fileUrl);
+    const refreshedHash = await waitFor(async () => {
+      const current = await readerHash(page);
+      return current && current !== fileHash ? current : null;
+    }, 10000, 100);
+    check('reopening file:// uses the changed local revision', Boolean(refreshedHash) && await readerReady(page),
+      `old ${fileHash}; new ${refreshedHash}`);
+    fileHash = refreshedHash || fileHash;
+
+    // Leave immediately after a jump. The tab's storage can otherwise
+    // make the next visit look right even with the old page still in
+    // the daemon, which would prepare the wrong text and image.
+    const changedPage = page.evaluate(() => new Promise(resolve => {
+      document.addEventListener('pdf2html-page-change', function changed(event) {
+        if (event.detail?.page !== 8) return;
+        document.removeEventListener('pdf2html-page-change', changed);
+        resolve(true);
+      });
+      setTimeout(() => resolve(false), 5000);
+    }));
+    await page.keyboard.press(':');
+    await page.locator('#pdf2html-palette-input').fill('8');
+    await page.keyboard.press('Enter');
+    const jumped = await changedPage;
+    await page.goto('about:blank');
+    const saved = await waitFor(async () => {
+      const snapshot = await (await fetch(`${DAEMON}/entry/${fileHash}/state`)).json();
+      return snapshot.position?.value?.page === 8;
+    }, 3000, 25);
+    await gotoLoose(page, fileUrl);
+    const restored = await waitFor(() => page.evaluate(() => {
+      const image = document.querySelector('#pf8 img.bi');
+      if (!image?.complete || image.naturalWidth <= 1) return false;
+      const frame = image.closest('.pf').getBoundingClientRect();
+      return frame.top < 30 && frame.bottom > 50;
+    }).catch(() => false), 6000);
+    check('leaving after a jump saves the page to the daemon and reopens it sharply',
+      jumped && saved && restored, JSON.stringify({ jumped, saved, restored }));
+
+    await page.goto('about:blank');
+    await gotoLoose(page, fileUrl + '#page=7');
+    const explicitPageReady = () => waitFor(() => page.evaluate(() => {
+      const frame = document.querySelector('#pf7');
+      const image = frame?.querySelector('img.bi');
+      if (!image?.complete || image.naturalWidth <= 1 || !frame.querySelector('.t')) return false;
+      const r = frame.getBoundingClientRect();
+      return location.hash === '#page=7' && r.top < 30 && r.bottom > 50 &&
+        image.naturalWidth >= Math.round(r.width * devicePixelRatio);
+    }).catch(() => false), 6000);
+    const explicit = await explicitPageReady();
+    await page.reload({ waitUntil: 'commit' });
+    const reloaded = await explicitPageReady();
+    check('an explicit local page beats the saved page and survives reload',
+      explicit && reloaded, JSON.stringify({ explicit, reloaded, url: page.url() }));
+
+    // No rule can apply to a local file: the page script asks the daemon
+    // and hands a disabled one to the browser's viewer.
+    const off = fileHash && await fetch(`${DAEMON}/entry/${fileHash}/disabled`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ disabled: true }),
+    });
+    await gotoLoose(page, fileUrl);
+    const nativeFile = await waitFor(() => isNative(page.url()), 8000, 50);
+    await sleep(500);
+    check('disabled local file ends in the native viewer',
+      Boolean(off && off.ok && nativeFile) && page.url().startsWith(fileUrl) && !(await readerHash(page)),
+      `url ${page.url()}`);
+  }
+}
+
 async function main() {
   // Real path: macOS's /var is a symlink, and per-entry file rules match the
   // resolved path the daemon stores, not a symlinked spelling of it.
-  const tmp = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'pdfv-verify-extension-'));
+  const tmp = scratchDir('verify-extension');
   const cleanup = [];
   const timings = {};
   try {
     for (const [port, host] of [[DAEMON_PORT, '127.0.0.1'], [ORIGIN_PORT, '::1']]) {
       if (!(await portFree(port, host))) throw new Error(`port ${port} on ${host} is already in use`);
     }
-    const executablePath = findChromium();
     const extensionDir = path.join(tmp, 'extension');
-    copyExtension(extensionDir);
+    copyExtension(extensionDir, DAEMON_PORT, { legacy: process.argv.includes('--legacy'),
+      rewrite: (_file, text) => text.replace("'https://arxiv.org/pdf/'", "'" + ORIGIN + "/pdf/'") });
 
     const originLog = [];
     const origin = await startOrigin(originLog);
     cleanup.push(() => new Promise((r) => origin.close(r)));
     let daemon = await startDaemon(tmp);
-    const stopDaemon = async () => {
-      try { process.kill(-daemon.child.pid, 'SIGTERM'); } catch (_) {}
-      await sleep(300);
-      try { process.kill(-daemon.child.pid, 'SIGKILL'); } catch (_) {}
-    };
+    const stopDaemon = () => daemon.stop();
     cleanup.push(() => stopDaemon());
-    const daemonLog = () => fs.readFileSync(daemon.logPath, 'utf8');
     const gatedHosts = () => {
       try {
         return JSON.parse(fs.readFileSync(path.join(daemon.cache, '_gated_hosts.json'), 'utf8')).hosts;
@@ -1562,13 +1619,15 @@ async function main() {
         return [];
       }
     };
-    console.log(`chromium: ${executablePath}`);
+    console.log(`chromium: ${browserPath()}`);
     console.log(`scratch: ${tmp}`);
     console.log(`origin: ${RTT_MS} ms per response, ${MBPS || 'unpaced'} Mbit/s; load ${os.loadavg().map((l) => l.toFixed(1)).join(' ')}`);
 
-    const launched = await launch(path.join(tmp, 'profile'), extensionDir, executablePath);
-    const { context } = launched;
-    let worker = launched.worker;
+    const { context, workers } = await launchWithExtensions(path.join(tmp, 'profile'), [extensionDir]);
+    let worker = workers[0];
+    if (process.env.PDFV_VERIFY_DEBUG) {
+      worker.on('console', (msg) => console.log(`  [worker ${Date.now() % 100000}] ${msg.text()}`));
+    }
     try {
       const cold = process.argv.indexOf('--cold-reader');
       if (cold !== -1) {
@@ -1599,6 +1658,11 @@ async function main() {
         if (results.some(ok => !ok)) throw Error('landing checks failed');
         return;
       }
+      if (process.argv.includes('--local')) {
+        await checkLocalFile(context, worker, await context.newPage(), tmp);
+        if (results.some(ok => !ok)) throw Error('local file checks failed');
+        return;
+      }
       if (process.argv.includes('--opener')) {
         await checkOpener(context, tmp);
         if (results.some(ok => !ok)) throw Error('opener checks failed');
@@ -1611,21 +1675,6 @@ async function main() {
 
       // ------------------------------------------------------------- open PDF
       const page = await context.newPage();
-      async function checkDownload(expected, label, shortcut) {
-        const pending = page.waitForEvent('download', { timeout: 10000 });
-        if (shortcut) {
-          await page.keyboard.press(shortcut);
-        } else {
-          await page.keyboard.press(':');
-          await page.locator('#pdf2html-palette-input').fill('download');
-          await page.keyboard.press('Enter');
-        }
-        const downloaded = await pending;
-        const file = await downloaded.path();
-        check(label, downloaded.suggestedFilename().endsWith('.pdf') && file && fs.readFileSync(file).equals(expected),
-          `filename ${downloaded.suggestedFilename()}; failure ${await downloaded.failure()}`);
-      }
-
       const errors = [];
       page.on('console', (msg) => { if (msg.type() === 'error') errors.push(msg.text()); });
       page.on('pageerror', (error) => errors.push(String(error)));
@@ -1838,7 +1887,7 @@ async function main() {
       commits = trackCommits(page);
       // Playwright rejects the navigation when it turns into a download.
       started = Date.now();
-      await page.goto(`${ORIGIN}/open/download/7`, { timeout: 8000 }).catch(() => {});
+      await page.goto(`${ORIGIN}/open/download/7`, { timeout: patient(8000) }).catch(() => {});
       await sleep(1500);
       check('a PDF sent as an attachment download is left alone',
         originHits(originLog, '/open/download/7', started).length === 1 && commits.length === 0,
@@ -1906,15 +1955,15 @@ async function main() {
       timings.gatedKnownHost = known.ms;
       check(`gated first open on a known host: reader within ${TARGET_MS} ms, no browser viewer, `
         + 'no cookie-less try',
-        Boolean(known.hash && known.ready) && !known.native && known.ms !== null && known.ms < TARGET_MS
+        Boolean(known.hash && known.ready) && !known.native && inTime(known.ms)
           && known.hits.every((r) => r.signedIn) && known.hits.length === 1,
         known.detail);
 
-      await checkDownload(GATED_PDF, ':download saves the exact signed-in PDF bytes');
+      await checkDownload(page, GATED_PDF, ':download saves the exact signed-in PDF bytes');
 
       const firstParty = await gatedOpen('/gated/first-party.pdf');
       check('a signed-in PDF paints when an extension-origin fetch would stall',
-        firstParty.ready && !firstParty.native && firstParty.ms < TARGET_MS
+        firstParty.ready && !firstParty.native && inTime(firstParty.ms)
           && firstParty.hits.length === 1 && firstParty.hits[0].signedIn
           && firstParty.hits[0].mode === (nativeStream ? 'navigate' : 'same-origin'),
         firstParty.detail);
@@ -1949,7 +1998,7 @@ async function main() {
         check('a single-use link works without a length header or a second request',
           one.ready && one.hits.length === 1 && one.hits[0].signedIn && one.hits[0].mode === 'navigate' &&
           sourceOf(one.hash).includes('One Use.pdf') && !errors.length, one.detail);
-        await checkDownload(PDF, 'single-use download matches the response exactly');
+        await checkDownload(page, PDF, 'single-use download matches the response exactly');
         const first = await gatedOpen('/gated/revision.pdf');
         const count = await page.locator('.pf').count();
         await gotoLoose(page, ORIGIN + '/login');
@@ -1957,7 +2006,7 @@ async function main() {
         check('a changed response at the same address refreshes the text and the stored file',
           first.ready && replacement.ready && first.hash === replacement.hash && count === 10 &&
           await page.locator('.pf').count() !== count && replacement.hits.length === 1, replacement.detail);
-        await checkDownload(PDF, 'same-address replacement downloads the new bytes');
+        await checkDownload(page, PDF, 'same-address replacement downloads the new bytes');
         const before = entryDirs(daemon.cache).length;
         await gotoLoose(page, ORIGIN + '/open/marked.html');
         await page.locator('p').waitFor();
@@ -1984,7 +2033,7 @@ async function main() {
           const woken = await gatedOpen('/gated/woken.pdf');
           timings.gatedWokenWorker = woken.ms;
           await cdp.detach();
-          worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker', { timeout: 15000 });
+          worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker', { timeout: patient(15000) });
           check('a suspended service worker wakes for a gated open and claims it',
             Boolean(woken.hash && woken.ready) && !woken.native && woken.hits.length > 0 && woken.hits.every((r) => r.signedIn),
             woken.detail);
@@ -2096,145 +2145,7 @@ async function main() {
         body: JSON.stringify({ disabled: false }),
       });
 
-      // ----------------------------------------------------------- file:// PDF
-      const fileAccess = await worker.evaluate(() => chrome.extension.isAllowedFileSchemeAccess());
-      if (!fileAccess) {
-        skip('file:// PDF opens the reader',
-          'Chromium has not granted this unpacked extension file access ("Allow access to file URLs" is off)');
-      } else {
-        const local = path.join(tmp, 'files', 'Local Notes ø.pdf');
-        fs.mkdirSync(path.dirname(local));
-        fs.copyFileSync(path.join(REPO, 'test/fixtures/basic_text.pdf'), local);
-        const fileUrl = require('url').pathToFileURL(local).href;
-        const html = path.join(tmp, 'files', 'Notes.html');
-        fs.writeFileSync(html, '<html style="height:100%;width:100%"><title>Notes</title><p>Ordinary file</p></html>');
-        const htmlUrl = require('url').pathToFileURL(html).href;
-        await page.goto(htmlUrl);
-        check('a local HTML document with the PDF wrapper style stays intact',
-          page.url() === htmlUrl && await page.title() === 'Notes' &&
-          await page.locator('p').textContent() === 'Ordinary file' && !await readerHash(page));
-        await gotoLoose(page, fileUrl);
-        let fileHash = await waitFor(() => readerHash(page), 10000);
-        const fileReady = fileHash ? await readerReady(page) : false;
-        check('file:// PDF is read in place at its file address',
-          Boolean(fileReady) && page.url() === `${fileUrl}#page=1`, `${fileUrl} → ${page.url()}`);
-
-        check('file:// reader paints at display resolution through the bridge', await page.evaluate(() => {
-          const image = document.querySelector('#pf1 img.bi');
-          return image?.complete && image.currentSrc.startsWith('blob:') &&
-            image.naturalWidth >= Math.round(image.closest(".pf").getBoundingClientRect().width * devicePixelRatio);
-        }));
-
-        await checkDownload(PDF, ':download saves the exact local PDF bytes');
-
-        const display = await context.newCDPSession(page);
-        await display.send('Emulation.setDeviceMetricsOverride',
-          { width: 1280, height: 900, deviceScaleFactor: 2, mobile: false });
-        await page.keyboard.press(':');
-        await page.locator('#pdf2html-palette-input').fill('zoom 8');
-        await page.keyboard.press('Enter');
-        const tiled = await waitFor(() => page.evaluate(() => {
-          const tiles = [...document.querySelectorAll('#pf1 .pdf2html-raster-tile')];
-          return tiles.length && tiles.every(img => img.complete && img.naturalWidth > 1 &&
-            img.currentSrc.startsWith('blob:'));
-        }), 10000);
-        check('file:// at high zoom paints decoded tiles through the extension', Boolean(tiled));
-        // Exercise the shortcut from a different view. Two immediate clicks
-        // on one URL can be coalesced before Chrome sends the second request.
-        await checkDownload(PDF, 'Command-S saves the exact local PDF bytes at high zoom', 'Meta+s');
-        await page.keyboard.press('Meta+0');
-        await display.send('Emulation.clearDeviceMetricsOverride');
-        await display.detach();
-
-        const localRequests = [];
-        const trackLocal = (request) => {
-          if (request.url().includes('/local-file/')) localRequests.push(request.url());
-        };
-        context.on('request', trackLocal);
-        const beforeStat = fs.statSync(local);
-        const replacement = local + '.replacement';
-        fs.writeFileSync(replacement, GATED_PDF);
-        fs.utimesSync(replacement, beforeStat.atime, beforeStat.mtime);
-        fs.renameSync(replacement, local);
-        const changedHash = await waitFor(async () => {
-          const current = await readerHash(page);
-          return current && current !== fileHash ? current : null;
-        }, 10000, 100);
-        check('an open file:// reader shows new pages after atomic replacement preserving modification time',
-          Boolean(changedHash) && await readerReady(page) && page.url().startsWith(fileUrl) && await page.locator('.pf').count() === 10,
-          `old ${fileHash}; new ${changedHash}; checks ${JSON.stringify(localRequests)}`);
-        context.off('request', trackLocal);
-        await checkDownload(GATED_PDF, 'Command-S saves the replacement PDF, including its new bytes', 'Meta+s');
-        await gotoLoose(page, fileUrl);
-        const refreshedHash = await waitFor(async () => {
-          const current = await readerHash(page);
-          return current && current !== fileHash ? current : null;
-        }, 10000, 100);
-        check('reopening file:// uses the changed local revision', Boolean(refreshedHash) && await readerReady(page),
-          `old ${fileHash}; new ${refreshedHash}`);
-        fileHash = refreshedHash || fileHash;
-
-        // Leave immediately after a jump. The tab's storage can otherwise
-        // make the next visit look right even with the old page still in
-        // the daemon, which would prepare the wrong text and image.
-        const changedPage = page.evaluate(() => new Promise(resolve => {
-          document.addEventListener('pdf2html-page-change', function changed(event) {
-            if (event.detail?.page !== 8) return;
-            document.removeEventListener('pdf2html-page-change', changed);
-            resolve(true);
-          });
-          setTimeout(() => resolve(false), 5000);
-        }));
-        await page.keyboard.press(':');
-        await page.locator('#pdf2html-palette-input').fill('8');
-        await page.keyboard.press('Enter');
-        const jumped = await changedPage;
-        await page.goto('about:blank');
-        const saved = await waitFor(async () => {
-          const snapshot = await (await fetch(`${DAEMON}/entry/${fileHash}/state`)).json();
-          return snapshot.position?.value?.page === 8;
-        }, 3000, 25);
-        await gotoLoose(page, fileUrl);
-        const restored = await waitFor(() => page.evaluate(() => {
-          const image = document.querySelector('#pf8 img.bi');
-          if (!image?.complete || image.naturalWidth <= 1) return false;
-          const frame = image.closest('.pf').getBoundingClientRect();
-          return frame.top < 30 && frame.bottom > 50;
-        }).catch(() => false), 6000);
-        check('leaving after a jump saves the page to the daemon and reopens it sharply',
-          jumped && saved && restored, JSON.stringify({ jumped, saved, restored }));
-
-        await page.goto('about:blank');
-        await gotoLoose(page, fileUrl + '#page=7');
-        const explicitPageReady = () => waitFor(() => page.evaluate(() => {
-          const frame = document.querySelector('#pf7');
-          const image = frame?.querySelector('img.bi');
-          if (!image?.complete || image.naturalWidth <= 1 || !frame.querySelector('.t')) return false;
-          const r = frame.getBoundingClientRect();
-          return location.hash === '#page=7' && r.top < 30 && r.bottom > 50 &&
-            image.naturalWidth >= Math.round(r.width * devicePixelRatio);
-        }).catch(() => false), 6000);
-        const explicit = await explicitPageReady();
-        await page.reload({ waitUntil: 'commit' });
-        const reloaded = await explicitPageReady();
-        check('an explicit local page beats the saved page and survives reload',
-          explicit && reloaded, JSON.stringify({ explicit, reloaded, url: page.url() }));
-
-        // No rule can apply to a local file: the page script asks the daemon
-        // and hands a disabled one to the browser's viewer.
-        const off = fileHash && await fetch(`${DAEMON}/entry/${fileHash}/disabled`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ disabled: true }),
-        });
-        await gotoLoose(page, fileUrl);
-        const nativeFile = await waitFor(() => isNative(page.url()), 8000, 50);
-        await sleep(500);
-        check('disabled local file ends in the native viewer',
-          Boolean(off && off.ok && nativeFile) && page.url().startsWith(fileUrl) && !(await readerHash(page)),
-          `url ${page.url()}`);
-      }
-
+      await checkLocalFile(context, worker, page, tmp);
       if (nativeStream) await checkEarlyPaper(context, daemon.cache);
       await checkOpener(context, tmp);
 
@@ -2283,7 +2194,7 @@ async function main() {
     check('harness', false, error.stack || String(error));
   } finally {
     for (const step of cleanup.reverse()) {
-      try { await step(); } catch (_) {}
+      try { await step(); } catch (error) { console.log(`NOTE cleanup: ${error.message}`); }
     }
     if (process.env.PDFV_VERIFY_KEEP) console.log(`kept ${tmp}`);
     else fs.rmSync(tmp, { recursive: true, force: true });

@@ -1,0 +1,14 @@
+{
+  "name": "pdf-viewer-checks",
+  "private": true,
+  "packageManager": "pnpm@12.30.1",
+  "description": "Pinned tools for the checks. The viewer itself has no Node dependency and no build step.",
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "eslint": "10.17.0",
+    "globals": "17.15.1",
+    "playwright": "1.66.1"
+  }
+}

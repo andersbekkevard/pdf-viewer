@@ -1,0 +1,11 @@
+# What a finding here has cost this reader: names that do not exist, errors
+# swallowed without a trace, HTTP answers that hide their cause. Style is free.
+target-version = "py312"
+extend-exclude = ["tmp"]
+
+[lint]
+select = ["F", "E402", "E9", "B", "BLE", "S110", "S112", "RUF100"]
+
+[lint.per-file-ignores]
+# Measuring scripts: they try hundreds of damaged PDFs and record what fails.
+"bench/**" = ["B", "BLE", "S110", "S112"]

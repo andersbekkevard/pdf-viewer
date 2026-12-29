@@ -14,7 +14,7 @@ the owner's daemon on 7435, which `run.py` refuses):
 ```bash
 B=~/.cache/pdf_viewer-bench/daemon; mkdir -p $B
 cd daemon && PDF_VIEWER_CACHE_DIR=$B/cache \
-  PDFV_STATE_DB=$B/state.db uv run uvicorn main:app --host 127.0.0.1 --port 7442
+  PDFV_STATE_DB=$B/state.db uv run --python 3.12 uvicorn main:app --host 127.0.0.1 --port 7442
 ```
 
 Then, with as little else running as possible:

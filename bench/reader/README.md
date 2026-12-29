@@ -11,7 +11,7 @@ and A6 (reliability) of `docs/plans/hill-climb-week.md` §2.
 
 A daemon with the reader must be running (`/read` and `/r/<hash>/`). The
 default base is the dev daemon on port 7436; a private one can be started with
-`cd daemon && PDF_VIEWER_CACHE_DIR=<scratch> uv run main.py --port 7443` and passed as
+`cd daemon && PDF_VIEWER_CACHE_DIR=<scratch> uv run --python 3.12 main.py --port 7443` and passed as
 `--base http://127.0.0.1:7443`.
 
 ```bash
@@ -26,11 +26,27 @@ Other options: `--limit N`, `--sha PREFIX` (repeatable), `--doc-timeout 300`
 for one page raster), `--include-existing` (see Cache hygiene). Only manifest
 rows whose PDF is in `<corpus>/files/` are selected; `--tier t1` includes t0.
 The run writes the JSON after every document, so an interrupted run keeps
-what it scored. Playwright is found as in `bench/corpus/probe/shared.py`.
+what it scored. Playwright is the one
+`package.json` pins (`scripts/lib/playwright.sh` installs it).
 
 Files: `run.py` (driver, PEP 723 deps), `pdfium_ref.py` (PDFium reference, run
 as an isolated `python -I` child per call because corpus PDFs are untrusted),
 `drive.cjs` (one headless Chromium per document), `compare.py` (stdlib only).
+
+## Isolation
+
+Give `bench/reader/run.py` the scratch daemon's `PDF_VIEWER_CACHE_DIR` and
+a private `PDFV_BENCH_SCRATCH` directory. The `--base` flag only selects the
+server. Without these environment variables, the scorecard checks the
+owner's cache and shares `/tmp/pdfv-bench` with other runs.
+
+Known scorecard finding (2026-11-10): on documents `8567362c2276` and
+`8abe6308619d`, the unmodified driver can report loaded/decoded rasters with
+zero image bounds and blank screenshots (`raster-no-box`, `blank-page`,
+`visual-diff-high`). A diagnostic delay after hiding benchmark chrome cleared the first document,
+while disabling content visibility in screenshot CSS cleared the second; neither
+intervention cleared both. Layout/paint readiness remains an unresolved known
+finding. Keep the original failures visible rather than relaxing the scorecard. Text/copy/find remain intact.
 
 ## Privacy
 

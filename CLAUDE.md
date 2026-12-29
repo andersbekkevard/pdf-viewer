@@ -9,14 +9,15 @@ cache entries still contain.
 
 ## Route before changing
 
+- Where a feature lives and what checks it: `docs/map.md`. To see it: `scripts/drive <pdf>` with
+  keys and a screenshot, `--in-place` for a PDF at its own address, `--help` for the rest.
 - Overlay controls or keys: `docs/keybindings.md`; check Vimium conflicts before adding a binding.
 - Reader (PDFium rasters, transparent text, on-demand opening, page DOM): `docs/reader.md` and
   ADR 0014.
 - Cache identity, entries or routing: `docs/cache.md`.
 - The extension, and overlay code that runs at the PDF's own address: `docs/in-place.md` and
   ADR 0016.
-- Multi-step work: `docs/ai-production.md`.
-- Verification or closeout: `docs/verification.md`; choose proof for the affected surface.
+- Verification: `docs/verification.md`; choose proof for the affected surface. Open work: `TODO.md`.
 - Scope or architectural rationale: `docs/non-goals.md` and the relevant current ADR.
 
 `assets/overlay.js` composes the concept modules in `assets/overlay-*.js` through explicit
@@ -48,7 +49,7 @@ use his profile in place.
   model's rect geometry; a page's `offset*` values are page-local units. Don't cache offsets.
 - Interactive controls must be semantic elements or carry role and tabindex so Vimium can hint them.
 - Reader text is transparent and must never get a colour: highlights tint the raster (see
-  `docs/reader.md`, "Rules for overlay code"). Bump `SHELL_VERSION` when reader markup changes.
+  `docs/reader.md`, "Rules for overlay code").
 - A page image never loses its `src`: a page without a raster shows the 1-pixel placeholder
   (`overlay-document.js`), or Chromium can leave the page blank after a far jump.
 - Per-document position, marks and zoom go through `overlay-state.js` (daemon `state.db`), not
@@ -61,13 +62,11 @@ A hard reload sees overlay edits. A daemon code change needs
 
 ## Completion
 
-Checks: `uv run --directory daemon python -m unittest discover -s tests`,
-`scripts/verify-overlay.sh`, `scripts/verify-vimium.sh`, `scripts/verify-extension.sh`
-(headless Chromium against a scratch daemon) and `bench/reader/` (scorecard against PDFium).
+`scripts/check.sh` (lint, unit tests, smoke test; CI runs the same) passes, and the browser suite
+of the changed surface (`docs/verification.md`; `--all` runs every one). Report the command and its
+result. None of them proves the real Chrome with the real Vimium, or Raycast.
 
-Follow the owning verification document and report the exact command or browser result. Existing
-automated checks complement real viewer proofs; they cannot prove the real Chrome with the real
-Vimium, or Raycast.
+A rule a program can check goes in the linter or a test, not here.
 
 ## Publication boundary
 

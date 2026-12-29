@@ -11,7 +11,7 @@ import math
 import random
 from pathlib import Path
 
-from rawpdf import Doc, b, label_page, pdf_string, rect, text
+from rawpdf import Doc, pdf_string, text
 from gen_raw import WORDS, circle
 from registry import generator
 

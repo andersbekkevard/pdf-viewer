@@ -45,13 +45,13 @@ import urllib.request
 import numpy as np
 from PIL import Image
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "corpus" / "probe"))
+import shared  # corpus location, Playwright lookup and thresholds
+
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 DRIVE = HERE / "drive.cjs"
 WORK = pathlib.Path("~/.cache/pdf_viewer-bench/perf-work").expanduser()   # outside the repository
-sys.dont_write_bytecode = True
-sys.path.insert(0, str(REPO / "bench" / "corpus" / "probe"))
-import shared  # noqa: E402  (corpus location, Playwright lookup and thresholds)
 
 BENCH_VERSION = "2"
 
@@ -123,19 +123,6 @@ def machine_state() -> dict:
         "load": [round(x, 2) for x in load],
         "memory_free_pct": next((l.split(":")[-1].strip() for l in vm.splitlines() if "free percentage" in l), None),
     }
-
-
-def find_chromium() -> str:
-    if os.environ.get("PDFV_CHROMIUM"):
-        return os.environ["PDFV_CHROMIUM"]
-    cache = pathlib.Path.home() / "Library/Caches/ms-playwright"
-    dirs = sorted((d for d in cache.glob("chromium-*") if d.name.split("-")[1].isdigit()),
-                  key=lambda d: int(d.name.split("-")[1]), reverse=True)
-    for d in dirs:
-        exe = d / "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
-        if exe.exists():
-            return str(exe)
-    raise SystemExit("run: no Chromium for Testing under ~/Library/Caches/ms-playwright; set PDFV_CHROMIUM")
 
 
 def daemon_pid(port: int) -> int | None:
@@ -519,7 +506,7 @@ def main() -> int:
     if not node_path:
         print("run: no cached Playwright found", file=sys.stderr)
         return 2
-    chromium = find_chromium()
+    chromium = shared.chromium_path()
     corpus = shared.corpus_dir(args.corpus)
     rows = {}
     for line in (corpus / "manifest.jsonl").read_text().splitlines():

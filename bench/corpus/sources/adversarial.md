@@ -74,7 +74,7 @@ What: pdf.js keeps larger test documents outside the repository; each is a
 bugzilla.mozilla.org attachments, GitHub issue attachments). Phase 1 took every
 third `.link` file in name order, 154 of ~460, and all 154 downloaded. Each
 download was checked for `%PDF` in the first KB and against the md5 in
-`test/test_manifest.json`; no mismatches.
+pdf.js's `test_manifest.json`; no mismatches.
 
 Why: full-size real documents that once broke pdf.js: scanned books, CJK
 government documents, very large or very long files, forms.
