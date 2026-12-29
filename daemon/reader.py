@@ -122,7 +122,7 @@ class Reader:
         self._queue: list[tuple] = []
         self._queued = threading.Condition(threading.Lock())
         self._active = 0
-        self._used = 0.0
+        self._used = -math.inf   # never; the clock starts at boot
         self._background = 0
         self._sequence = 0
         self._dispatcher: threading.Thread | None = None

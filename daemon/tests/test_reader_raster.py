@@ -403,7 +403,9 @@ class WakeTest(unittest.TestCase):
         submitted = []
         with tempfile.TemporaryDirectory() as root:
             idle = reader.Reader(pathlib.Path(root), workers=2)
-            with patch.object(idle, "_submit", lambda fn, *args, **kw: submitted.append((fn, kw["priority"]))):
+            # A machine that was started a minute ago: the clock is at 60.
+            with patch.object(idle, "_submit", lambda fn, *args, **kw: submitted.append((fn, kw["priority"]))), \
+                    patch.object(reader.time, "monotonic", return_value=60.0):
                 idle._active = 1
                 idle.wake()
                 self.assertEqual(submitted, [])
