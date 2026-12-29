@@ -64,13 +64,14 @@ export let mountOverlay;
     }
 
     function init() {
-        mountTiming();
+        mountTiming(entryHash());
         var base = { document: document, window: window, requestAnimationFrame: requestAnimationFrame, daemon: daemon };
         function withBase(extra) { return Object.assign({}, base, extra); }
 
         var prefs = createPreferences(daemon.storage);
         var documentState = createDocumentState({ fetch: daemon.fetch, storage: daemon.storage,
-            entryHash: entryHash, window: window, initial: daemon.readerState });
+            entryHash: entryHash, window: window, initial: daemon.readerState,
+            notify: function (message, options) { toast.show(message, options); } });
         var documentModel = createDocumentModel(base);
         var zoom = createZoom(withBase({ storage: daemon.storage, documentState: documentState, entryHash: entryHash,
             notify: function (message, options) { toast.show(message, options); },
@@ -228,11 +229,9 @@ export let mountOverlay;
 
     // The page width the next open of a document should render for.
     function rememberViewport(documentModel) {
-        try {
-            var root = documentModel.container();
-            if (!root || !root.clientWidth) return;
-            daemon.viewport(root.clientWidth, window.devicePixelRatio || 1);
-        } catch (e) {}
+        var root = documentModel.container();
+        if (!root || !root.clientWidth) return;
+        daemon.viewport(root.clientWidth, window.devicePixelRatio || 1);
     }
 
     // ⌘Z undoes the last jump and ⌘⇧Z redoes it: an outline click, a link, a
@@ -303,14 +302,14 @@ export let mountOverlay;
                 var screen = Math.max(ARROW_SCROLL_STEP, root.clientHeight * 0.9);
                 if (k === 'Home' || k === 'End') {
                     navigation.remember();
-                    root.scrollTo({ top: k === 'Home' ? 0 : root.scrollHeight, behavior: 'instant' });
+                    documentModel.scrollTo(k === 'Home' ? 0 : root.scrollHeight);
                 }
-                else root.scrollBy({ top: (k === 'PageUp' || (k === ' ' && e.shiftKey)) ? -screen : screen, behavior: 'smooth' });
+                else documentModel.scrollOn((k === 'PageUp' || (k === ' ' && e.shiftKey)) ? -screen : screen);
             } else if (horizontal) {
                 var delta = k === 'ArrowRight' ? 1 : -1;
                 if (!text.extendSelectionByPage(delta)) navigation.stepPage(delta);
             } else {
-                root.scrollBy({ top: k === 'ArrowDown' ? ARROW_SCROLL_STEP : -ARROW_SCROLL_STEP, behavior: 'instant' });
+                documentModel.scrollBy(k === 'ArrowDown' ? ARROW_SCROLL_STEP : -ARROW_SCROLL_STEP, false);
             }
         }, true);
     }

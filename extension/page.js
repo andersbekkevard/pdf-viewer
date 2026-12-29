@@ -361,7 +361,7 @@
         clearTimeout(placeTimer);
         placeTimer = 0;
         placedAt = Date.now();
-        try { history.replaceState({ ...history.state, pdfvPlace: place }, ''); } catch (_) {}
+        history.replaceState({ ...history.state, pdfvPlace: place }, '');
     }
 
     // The fragment Vimium's exclusion rule matches, from the first moment.
@@ -370,10 +370,9 @@
     function setPageFragment(page) {
         // This script runs on until the reload has arrived (checkSource).
         if (reloading) return;
-        try {
-            const pdfvFragment = '#page=' + page;
-            history.replaceState({ ...history.state, pdfvFragment }, '', location.pathname + location.search + pdfvFragment);
-        } catch (_) {}
+        // The whole address: a path that starts with `//` alone names a host.
+        const pdfvFragment = '#page=' + page;
+        history.replaceState({ ...history.state, pdfvFragment }, '', location.href.split('#')[0] + pdfvFragment);
     }
 
     // A site that opens its own PDF from a script keeps a handle on this tab
@@ -716,7 +715,7 @@
                 return URL.createObjectURL(r.blob);
             }),
             prepareOpen: resolveAddress,
-            release: (src) => { try { URL.revokeObjectURL(src); } catch (_) {} },
+            release: (src) => URL.revokeObjectURL(src),
             // A daemon address → where a tab shows it: the document's own URL
             // when it has one, else the daemon's page.
             open: async (href, newTab) => {
@@ -729,7 +728,7 @@
                     } else if (/^\/(?:read|view)\?url=/.test(href)) {
                         url = new URLSearchParams(href.slice(href.indexOf('?') + 1)).get('url') || url;
                     }
-                } catch (_) {}
+                } catch (_) { /* the daemon's own page opens it */ }
                 navigate(url, newTab, href.match(/^\/r\/([a-f0-9]{6,32})(?:\/|$)/)?.[1]);
             },
             leave,
@@ -791,10 +790,8 @@
         frame.tabIndex = -1;
         frame.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;border:0;pointer-events:none';
         document.documentElement.appendChild(frame);
-        try {
-            frame.contentWindow.focus();
-            window.focus();
-        } catch (_) {}
+        frame.contentWindow.focus();
+        window.focus();
         frame.remove();
         if (active && active !== document.body && active.focus) active.focus({ preventScroll: true });
     }

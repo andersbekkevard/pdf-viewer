@@ -1,0 +1,18 @@
+{
+  "reader.RASTER_VERSION": [
+    2,
+    "005d8a7cf6e96a93"
+  ],
+  "markup.ICON_VERSION": [
+    "1 at 64 px",
+    "41735b30d72eaab1"
+  ],
+  "ocr.OCR_VERSION": [
+    1,
+    "ae66eb8817fd1073"
+  ],
+  "pdfium_doc.OCR_TEXT_VERSION": [
+    6,
+    "e205241ae5b16d04"
+  ]
+}

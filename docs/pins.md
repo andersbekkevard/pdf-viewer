@@ -8,8 +8,8 @@ files inherit pins with page numbers clamped to the new page count.
 `:pin` or **Ctrl-Shift-P** drops a pin. Selected text supplies the title, folded
 to one line and capped at 160 characters. Otherwise the current section and the
 first twelve words of the first visible text line supply it. A toast confirms
-its number and title. Nine pins fit in a document; when full, remove one first.
-Numbers use the lowest free slot 1–9. Existing pins never renumber; the overview
+its number and title. A tab drops at most nine pins in a document; when full,
+remove one first. Numbers use the lowest free slot from 1. Existing pins never renumber; the overview
 stays in creation order. There are no named sets or letter pins.
 
 `:pin 3` jumps to pin 3; **Ctrl-Shift-O** returns to the most recently created
@@ -32,8 +32,23 @@ still exposes it. Pins do not change that preference.
 copies in creation order. Omit `n` to jump to the newest remaining pin. The
 composition root passes `pins` to the command surface for quick-open consumers.
 
+## Two tabs at once
+
+A pin is known by its `id`; one from before ids by its `ts`, the moment it
+was dropped. The daemon
+(`merge_pins` in `daemon/state.py`) and the overlay (`mergePins` in
+`assets/overlay-state.js`) merge two lists by the same rule: every pin that
+neither has removed stays. A pin whose number the other tab took gets the
+lowest free one, so a tenth pin can appear and keeps the number 10. A removed
+pin stays behind as `{"removed": id, "ts": when}`, so a tab that still lists it
+cannot bring it back; the last 500 removals are kept. Titles and sections are
+cut at 160 characters, so that all of it fits the 64 KB of one value.
+When a local file is replaced, marks and pins that a tab of the old version sends in the next ten
+minutes also go to the new one.
+`scripts/tests/test_state_sync.cjs` runs random histories of three tabs
+against both.
+
 ## Remaining questions
 
 Should pins support editing titles, exporting, or cross-document lists? These
-remain future decisions. Multi-browser simultaneous edits currently use the
-state store's last-writer-wins rule for the complete pins list.
+remain future decisions.

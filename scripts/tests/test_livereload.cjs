@@ -11,14 +11,14 @@ async function main() {
     globalThis.setTimeout = (fn, ms) => later(fn, ms / 100);
     const file = { stamp: 'saved', hash: 'feedface' };
     const opened = [], checks = [];
-    let reloads = 0;
+    let reloads = 0, synced = 0;
     const window = Object.assign(new EventTarget(), {
         location: { href: 'file:///draft.pdf', reload() { reloads++; } },
     });
     createLiveReload({
         window, entryHash: () => 'feedface',
         prefs: { get: () => true, onChange() {} },
-        documentState: { ready: Promise.resolve(), get: () => null },
+        documentState: { sync: async () => { synced++; } },
         daemon: { embedded: true, query: new URLSearchParams({ local: '/draft.pdf', stamp: 'saved' }), location: window.location },
         fetch: async (url) => {
             const query = new URLSearchParams(url.split('?')[1]);
@@ -37,7 +37,7 @@ async function main() {
     assert.deepEqual([opened.length, reloads], [0, 0], 'the same bytes never reload the tab');
     Object.assign(file, { stamp: 'rebuilt', hash: 'cafebabe' });
     await settle();
-    assert.deepEqual([opened.length, reloads], [1, 1], 'new bytes reload it once');
+    assert.deepEqual([opened.length, reloads, synced], [1, 1, 1], 'new bytes reload it once, after saving');
     window.dispatchEvent(new Event('pagehide'));
     console.log('PASS: a touched local file keeps its tab, new bytes reload it once');
 }

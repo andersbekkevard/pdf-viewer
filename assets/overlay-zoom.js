@@ -44,7 +44,7 @@ export function createZoom(core) {
     }
     function writePref(value) {
         if (entryHash()) { documentState.set('zoom', value); return; }
-        try { storage.setItem(GLOBAL_KEY, value); } catch (e) {}
+        try { storage.setItem(GLOBAL_KEY, value); } catch (e) { /* storage full or blocked: this zoom lasts until the page closes */ }
     }
 
     function autoFit(width) {
@@ -78,8 +78,7 @@ export function createZoom(core) {
             // before paint. Relative keys can immediately reuse the paper.
             return function () {
                 root.style.setProperty(property, previous);
-                root.scrollTop = top;
-                root.scrollLeft = left;
+                documentModel.scrollTo(top, left);
             };
         }, function complete(ok) {
             savingFit = false;

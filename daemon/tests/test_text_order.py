@@ -34,12 +34,12 @@ class ReadingOrderTests(unittest.TestCase):
         self.assertEqual(pdfium_doc.reading_order(rows), rows)
 
     def test_rtl_characters_and_markup_unchanged(self):
-        import reader
+        import markup
         chars=[(ch, 100-i*9, 50, 109-i*9, 62, i) for i,ch in enumerate('שלום עולם')]
         lines=pdfium_doc._build_line(chars)
         self.assertTrue(lines[0]['rtl'])
         self.assertEqual(pdfium_doc.reading_order(lines), lines)
-        self.assertIn('dir="rtl"', reader._line_html(lines[0]))
+        self.assertIn('dir="rtl"', markup.line_html(lines[0]))
         self.assertEqual(lines[0]['segs'][0]['t'], 'שלום עולם')
 
     def test_ambiguous_column_keeps_stream_order_not_x_sort_order(self):

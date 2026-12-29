@@ -50,7 +50,7 @@ def filename_for(url: str, content_disposition: str = "") -> str:
         message["content-disposition"] = content_disposition
         try:
             name = message.get_filename()
-        except Exception:
+        except (LookupError, TypeError, ValueError):  # a header no parser can read
             name = None
     if not name:
         name = urllib.parse.urlparse(url).path.rsplit("/", 1)[-1]

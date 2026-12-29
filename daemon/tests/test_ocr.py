@@ -17,9 +17,10 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-import ocr  # noqa: E402
-import pdfium_doc  # noqa: E402
-import reader  # noqa: E402
+import ocr
+import pdfium_doc
+import markup
+import reader
 
 PAGE_W, PAGE_H = 612, 792
 TEXT_LINES = [
@@ -239,7 +240,7 @@ class LinesFromVisionTest(unittest.TestCase):
         self.assertEqual([s["t"] for s in line["segs"]], ["Name", "Value"])
         self.assertAlmostEqual(line["segs"][1]["gap"], 400 - 120, places=3)
         self.assertTrue(line["segs"][1]["sp"])
-        html = reader._line_html(line)
+        html = markup.line_html(line)
         self.assertTrue(html.startswith('<div class="t ocr" '))
         self.assertIn('<span class="g" style="padding-left:280px"> </span>', html)
 
@@ -296,7 +297,7 @@ class LinesFromVisionTest(unittest.TestCase):
         self.assertAlmostEqual(x0, 100, places=2)
         self.assertAlmostEqual(y1, 700, places=2)
         self.assertAlmostEqual(y0, 500, places=2)
-        self.assertIn("transform:rotate(-90deg)", reader._line_html(line))
+        self.assertIn("transform:rotate(-90deg)", markup.line_html(line))
 
     def test_skewed_baseline_starts_new_lines(self):
         # Five words stepping down 6 px each: the line drifts by more than

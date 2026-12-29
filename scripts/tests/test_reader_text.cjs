@@ -6,7 +6,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-async function check(createReaderText, warm) {
+async function check(createReaderText, warm, lost) {
+    const warnings = [];
     const document = new EventTarget();
     const attrs = { 'data-reader-text': 'loading', 'data-reader-text-src': '/text/', 'data-reader-text-range': '1' };
     document.documentElement = {
@@ -25,7 +26,8 @@ async function check(createReaderText, warm) {
     const container = new EventTarget();
     const requests = new Map();
     const loader = createReaderText({
-        document, window: Object.assign(new EventTarget(), { devicePixelRatio: 2, innerHeight: 600 }),
+        document, window: Object.assign(new EventTarget(), { devicePixelRatio: 2, innerHeight: 600,
+            console: { warn: text => warnings.push(text) } }),
         daemon: { embedded: true, warm }, navigation: { page: () => visible },
         documentModel: {
             pages: () => pages, page: n => pages[n - 1], pageNumber: p => p.number,
@@ -43,9 +45,9 @@ async function check(createReaderText, warm) {
         const respond = requests.get(n);
         assert(respond, 'expected page ' + n);
         requests.delete(n);
-        respond({ ok: true, json: async () => ({ first: n, pages: [String(n)] }) });
+        respond({ ok: true, json: async () => (n === lost ? { first: n, pages: [''], failed: [n] } : { first: n, pages: [String(n)], failed: [] }) });
         await flush();
-        assert.equal(pages[n - 1].body, String(n));
+        assert.equal(pages[n - 1].body, n === lost ? undefined : String(n));
     }
     loader.mount();
     assert.deepEqual([...requests.keys()], [1, 2, 3, 4]);
@@ -65,17 +67,18 @@ async function check(createReaderText, warm) {
     assert.deepEqual([...requests.keys()], [2, 3, 4, 8]);
     assert.equal(result, undefined);
     await finish(8);
-    assert.deepEqual(result, { missing: [] });
+    assert.deepEqual(result, { missing: lost === 8 ? [8] : [] }, 'who waits hears that a page has no text');
     for (let i = 0; i < pages.length && requests.size; i++) await finish(requests.keys().next().value);
     assert.equal(attrs['data-reader-text'], 'complete');
     assert.equal(reads, readsAfterJump, 'inserting text should not force layout between responses');
     assert(pages.every(p => !p.pending));
+    assert.equal(warnings.length, lost ? 1 : 0);
 }
 
 async function main() {
     const src = fs.readFileSync(path.resolve(__dirname, '../../assets/overlay-readertext.js'));
     const { createReaderText } = await import('data:text/javascript;base64,' + src.toString('base64'));
-    for (const warm of [false, true]) await check(createReaderText, warm);
-    console.log('PASS: two jumps during text loading, request limit and waiter priority');
+    for (const warm of [false, true]) for (const lost of [0, 8]) await check(createReaderText, warm, lost);
+    console.log('PASS: two jumps during text loading, request limit, waiter priority, a page whose text is lost');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

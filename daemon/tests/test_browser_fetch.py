@@ -10,7 +10,7 @@ from starlette.requests import Request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-import main  # noqa: E402
+import main
 
 
 def upload(body: bytes = b"", headers: dict[str, str] | None = None) -> Request:

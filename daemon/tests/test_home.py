@@ -12,8 +12,8 @@ from fastapi.responses import FileResponse
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-import main  # noqa: E402
-from catalog import CacheCatalog  # noqa: E402
+import main
+from catalog import CacheCatalog
 
 READER_HASH = "998117f977edf08f"
 CONVERTED_HASH = "aaaabbbbccccdddd"

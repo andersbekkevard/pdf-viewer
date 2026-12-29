@@ -42,8 +42,8 @@ memoized by (path, mtime_ns, size) so repeat requests on the same file
 don't re-hash.
 
 Run:
-    uv run --directory daemon main.py                          # dev
-    uv run --directory daemon uvicorn main:app \
+    uv run --python 3.12 --directory daemon main.py                          # dev
+    uv run --python 3.12 --directory daemon uvicorn main:app \
         --host 127.0.0.1 --port 7435                           # prod / launchd
 """
 from __future__ import annotations
@@ -54,10 +54,12 @@ import concurrent.futures
 import contextlib
 import html as html_lib
 import json
+import logging
 import os
 import pathlib
 import re
 import secrets
+import sqlite3
 import threading
 import time
 import urllib.parse
@@ -76,7 +78,8 @@ import sources
 import opens
 import state
 import visits
-from reader import RasterFuture, Reader, landing_width, monogram_svg, page_body, reader_path, shell_html
+from markup import landing_width, monogram_svg, page_body, reader_path, shell_html
+from reader import RasterFuture, Reader
 from state_routes import router as state_router
 from catalog import (
     CacheCatalog,
@@ -87,6 +90,8 @@ from catalog import (
     url_hash,
     with_passthrough,
 )
+
+log = logging.getLogger("pdfv.main")
 
 # PDF_VIEWER_CACHE_DIR points a scratch daemon (scripts/verify-extension.sh)
 # at a throwaway cache; production leaves it unset.
@@ -690,7 +695,7 @@ def _finish_open(op: _Open, target: str) -> None:
     op.state = "done"
     op.target = target
     op.finished_at = time.monotonic()
-    ms = lambda t: f"{(t - op.started) * 1000:.0f}" if t else "-"  # noqa: E731
+    ms = lambda t: f"{(t - op.started) * 1000:.0f}" if t else "-"
     print(f"browser open {op.hash}: want {ms(op.want_at)} ms, claimed {ms(op.claimed_at)} ms, "
           f"done {ms(op.finished_at)} ms → {'reader' if target.startswith('/r/') else 'original URL'}",
           flush=True)
@@ -1022,7 +1027,7 @@ def _raw_url(request: Request) -> str:
     try:
         url = raw_query.decode("ascii")
     except UnicodeDecodeError:
-        raise HTTPException(400, "raw URL must be ASCII / percent-encoded")
+        raise HTTPException(400, "raw URL must be ASCII / percent-encoded") from None
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise HTTPException(400, "raw URL must be an absolute http(s) URL")
@@ -1043,14 +1048,14 @@ def _raw_file_path(request: Request) -> str:
     try:
         url = raw_query.decode("ascii")
     except UnicodeDecodeError:
-        raise HTTPException(400, "raw file URL must be ASCII / percent-encoded")
+        raise HTTPException(400, "raw file URL must be ASCII / percent-encoded") from None
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme != "file" or parsed.netloc not in {"", "localhost"}:
         raise HTTPException(400, "raw URL must be a local file:// URL")
     try:
         path = urllib.parse.unquote(parsed.path, errors="strict")
     except UnicodeDecodeError:
-        raise HTTPException(400, "raw file URL path is not UTF-8")
+        raise HTTPException(400, "raw file URL path is not UTF-8") from None
     if not path.startswith("/") or "\x00" in path or not path.lower().endswith(".pdf"):
         raise HTTPException(400, "raw file URL must name an absolute .pdf path")
     return path
@@ -1106,6 +1111,9 @@ def _open_local_in_reader(pdf: pathlib.Path, hash_: str = ""):
 
 @app.get("/local-file/current")
 def local_file_current(hash: str):
+    # 404 also tells a tab that its version of the file is no longer kept.
+    _require_cached_entry(hash)
+    _reader_source(hash)
     manifest = catalog.manifests().get(hash, {})
     source = manifest.get("source_ref", "")
     stamp = manifest.get("local_stamps", {}).get(source)
@@ -1133,7 +1141,7 @@ def _view_path(path: str):
         p = pathlib.Path(catalog.local_path(pathlib.Path(path)))
         p.stat()
     except (OSError, ValueError):
-        raise HTTPException(404, f"file not found: {path}")
+        raise HTTPException(404, f"file not found: {path}") from None
     if not p.is_file():
         raise HTTPException(400, f"not a regular file: {path}")
 
@@ -1182,7 +1190,8 @@ def _saved_page(hash_: str) -> Optional[int]:
     """The reading position the daemon holds for an entry, if any."""
     try:
         return _position_page(state.get_all(hash_))
-    except Exception:
+    except (sqlite3.Error, ValueError):
+        log.warning("reading state of %s is not readable", hash_, exc_info=True)
         return None
 
 
@@ -1207,6 +1216,9 @@ def _first_raster(hash_: str, pdf: pathlib.Path, viewport: Optional[str],
     wantedWidth). A wrong guess costs one unused render, nothing else."""
     try:
         container_width, ratio = _viewport(viewport)
+    except ValueError:
+        return None  # no cookie yet, or not one of ours
+    try:
         sizes = reader.sizes(pdf)
         if saved is None:
             saved = state.get_all(hash_)
@@ -1214,7 +1226,8 @@ def _first_raster(hash_: str, pdf: pathlib.Path, viewport: Optional[str],
         page = page if isinstance(page, int) and 1 <= page <= len(sizes) else 1
         zoom = saved.get("zoom", {}).get("value")
         return page, landing_width(sizes, page - 1, container_width, ratio, zoom)
-    except Exception:
+    except Exception:  # the tab asks for the right raster itself
+        log.warning("no first raster ahead of the tab for %s", hash_, exc_info=True)
         return None
 
 
@@ -1277,12 +1290,13 @@ def reader_text(hash_: str, index: int, background: BackgroundTasks):
     try:
         first, pages = reader.text_range(hash_, pdf, index)
     except IndexError:
-        raise HTTPException(404, f"no text range {index}")
+        raise HTTPException(404, f"no text range {index}") from None
     except Exception as error:
         raise HTTPException(502, f"could not read text range {index}: {error}") from error
     background.add_task(_finish_reader_text, hash_, pdf, index)
     body = orjson.dumps({"first": first, "pages": pages,
-                        "ocr": [first + i for i, page in enumerate(pages) if getattr(page, "scanned", False)]})
+                        "ocr": [first + i for i, page in enumerate(pages) if page.scanned],
+                        "failed": [first + i for i, page in enumerate(pages) if page.failed]})
     return Response(body, media_type="application/json", headers={"Cache-Control": "no-cache"})
 
 
@@ -1303,7 +1317,7 @@ def _page_ranges(spec: str, limit: int) -> list[int]:
             start = int(first)
             stop = int(last) if last else start
         except ValueError:
-            raise HTTPException(400, f"bad page range {part!r}")
+            raise HTTPException(400, f"bad page range {part!r}") from None
         for page in range(max(1, start), min(limit, stop) + 1):
             pages.append(page)
             if len(pages) >= 512:
@@ -1347,7 +1361,7 @@ async def _reader_raster(request: Request, hash_: str, page: int, width: int, fm
     except HTTPException:
         raise
     except IndexError:
-        raise HTTPException(404, f"no page {page}")
+        raise HTTPException(404, f"no page {page}") from None
     except Exception as error:
         raise HTTPException(502, f"could not render page {page}: {error}") from error
     try:
@@ -1404,7 +1418,8 @@ def reader_icon(hash_: str):
     headers = {"Cache-Control": "no-cache"}
     try:
         data = reader.icon(hash_, pdf)
-    except Exception:
+    except Exception:  # the monogram below stands in
+        log.warning("no icon from the figures of %s", hash_, exc_info=True)
         data = None
     if data:
         return Response(data, media_type="image/png", headers=headers)
@@ -1549,7 +1564,7 @@ def native_pdf(
         try:
             p = pathlib.Path(path).expanduser().resolve(strict=True)
         except FileNotFoundError:
-            raise HTTPException(404, f"file not found: {path}")
+            raise HTTPException(404, f"file not found: {path}") from None
         if not p.is_file():
             raise HTTPException(400, f"not a regular file: {path}")
         return FileResponse(
@@ -1651,7 +1666,7 @@ def _local_path_of_file_url(url: str) -> pathlib.Path:
     try:
         path = urllib.parse.unquote(parsed.path, errors="strict")
     except UnicodeDecodeError:
-        raise HTTPException(400, "file URL path is not UTF-8")
+        raise HTTPException(400, "file URL path is not UTF-8") from None
     if not path.startswith("/") or "\x00" in path:
         raise HTTPException(400, "file URL must name an absolute path")
     return pathlib.Path(path)
@@ -1721,14 +1736,16 @@ def _located_reader(hash_: str, target: str, body: ExtensionLocateRequest, backg
         reader.recall(hash_, pdf)
         try:
             saved = state.get_all(hash_)
-        except Exception:
+        except (sqlite3.Error, ValueError):
+            log.warning("reading state of %s is not readable", hash_, exc_info=True)
             saved = None  # The usual state endpoint will retry in the tab.
         page = body.page or _position_page(saved or {}) or 1
         preload, raster = _prewarm_first_raster(hash_, pdf, body.viewport, page, saved)
         try:
             shell = reader.opening_shell(hash_, pdf, page, lambda: _reader_title(hash_, pdf))
-        except Exception:
-            return answer  # ordinary shell route handles errors and retries
+        except Exception:  # ordinary shell route handles errors and retries
+            log.warning("no shell with the reader address of %s", hash_, exc_info=True)
+            return answer
         if len(shell) <= 2_000_000:
             answer.update(shell=shell, preload=preload, warm=reader.shell_path(hash_).is_file(), state=saved)
             # Returning a shell closes Chrome's original handler. When it is
@@ -1884,8 +1901,9 @@ def _landing(source, meta, sections):
         if pending and meta.finishFigures and number == 1:
             answer["figureWidth"] = width
         return answer
-    except Exception:
-        return {}  # the ordinary, complete stream is already in flight
+    except Exception:  # the ordinary, complete stream is already in flight
+        log.warning("no preview of a page from the start of a PDF", exc_info=True)
+        return {}
 
 
 @app.post("/extension/landing", response_class=_LocateResponse)
@@ -1991,8 +2009,8 @@ async def extension_figure(request: Request):
         image = await asyncio.to_thread(reader.finish_figure, job.pieces, job.sections, job.total, job.width)
         if image and not catalog.is_disabled(source.hash):
             return {"png": base64.b64encode(image).decode("ascii")}
-    except Exception:
-        pass  # The complete source still supplies the ordinary page image.
+    except Exception:  # the complete source still supplies the ordinary page image
+        log.warning("could not finish a figure ahead of its PDF", exc_info=True)
     finally:
         _figures.pop(meta.ticket, None)
     return {}
@@ -2131,7 +2149,7 @@ async def entry_timing(hash_: str, request: Request):
         import json
         await asyncio.to_thread(opens.timing, hash_, json.loads(body))
     except (ValueError, TypeError):
-        raise HTTPException(400, "invalid timing")
+        raise HTTPException(400, "invalid timing") from None
     except (OSError, opens.sqlite3.Error):
         pass  # Observability must never interfere with reading.
     return Response(status_code=204)

@@ -16,7 +16,7 @@ from pathlib import Path
 import re
 import sqlite3
 import time
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs
 import uuid
 
 DB_PATH = Path(os.environ.get('PDF_VIEWER_CACHE_DIR') or Path.home()/'.cache/pdf_viewer')/'opens.db'
@@ -158,6 +158,7 @@ def configure_logging():
     for name in ('uvicorn', 'uvicorn.error', 'uvicorn.access'):
         for handler in logging.getLogger(name).handlers:
             handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
+    logging.getLogger('pdfv').handlers = logging.getLogger('uvicorn').handlers[:]
     # Polling routes would otherwise be most of the log: several lines a second per open tab.
     logging.getLogger('uvicorn.access').addFilter(_quiet_polls)
 

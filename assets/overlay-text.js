@@ -123,7 +123,7 @@ export function createTextInteraction(core) {
     }
     function yankRef() {
         var page = navigation.page();
-        var chapter = navigation.chapterLabel();
+        var chapter = navigation.chapterLabel(page);
         copy((chapter ? chapter + ' · ' : '') + 'p. ' + page, 'reference');
     }
     function yankPage() {
@@ -239,14 +239,10 @@ export function createTextInteraction(core) {
         } finally {
             if (ta.parentElement) ta.remove();
             if (selection) {
-                try {
-                    selection.removeAllRanges();
-                    ranges.forEach(function (r) { selection.addRange(r); });
-                } catch (e) {}
+                selection.removeAllRanges();
+                ranges.forEach(function (r) { selection.addRange(r); });
             }
-            if (active && active.focus) {
-                try { active.focus({ preventScroll: true }); } catch (e) {}
-            }
+            if (active && active.focus) active.focus({ preventScroll: true });
         }
     }
 

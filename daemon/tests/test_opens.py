@@ -1,6 +1,5 @@
 """Privacy, bounded ingestion, redirect correlation and aggregate contracts."""
 import asyncio
-import json
 from pathlib import Path
 import sqlite3
 import tempfile

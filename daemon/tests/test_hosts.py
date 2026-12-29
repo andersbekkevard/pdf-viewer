@@ -9,7 +9,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-import main  # noqa: E402
+import main
 
 
 async def answer(host: str, path: str, query: str = "") -> tuple[int, bytes]:

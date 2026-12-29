@@ -52,7 +52,6 @@ export function createQuickOpen(core) {
     var navigation = core.navigation;
     var documentModel = core.documentModel;
     var library = core.library;
-    var notify = core.notify || function () {};
 
     var panel = null;
 
@@ -407,8 +406,7 @@ export function createQuickOpen(core) {
         var root = container();
         if (!root) return;
         navigation.quiet();
-        root.scrollTop = panel.origin.top;
-        root.scrollLeft = panel.origin.left;
+        documentModel.scrollTo(panel.origin.top, panel.origin.left);
         panel.previewed = false;
         navigation.preview(false);
     }
@@ -470,9 +468,9 @@ export function createQuickOpen(core) {
         if (!panel || !panel.rows.length) return;
         var list = panel.list, tops = panel.tops, n = panel.rows.length;
         var from = list.scrollTop - OVERSCAN, to = list.scrollTop + (list.clientHeight || 400) + OVERSCAN;
-        var a = 0, b = n;
+        var a = 0;
         while (a < n && tops[a + 1] <= from) a++;
-        b = a;
+        var b = a;
         while (b < n && tops[b] < to) b++;
         if (panel.window && panel.window[0] === a && panel.window[1] === b) return;
         panel.window = [a, b];

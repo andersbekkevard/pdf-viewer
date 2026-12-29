@@ -12,7 +12,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import pdfium_doc
-import reader
+import markup
 
 
 def pdf(stream: str, rotate: int = 0) -> bytes:
@@ -92,32 +92,32 @@ class SlantedTextTests(unittest.TestCase):
         sign = self.lines(show(300, 400, 0, "S", size=20) + show(303, 425, 0, "t", size=8))
         self.assertEqual("".join(self.texts(sign)), "St")
         for line in sign:
-            self.assertNotIn("turned", reader._line_html(line))
+            self.assertNotIn("turned", markup.line_html(line))
         label = self.lines(show(300, 400, 90, "St"))[0]
-        self.assertIn("turned", reader._line_html(label))
+        self.assertIn("turned", markup.line_html(label))
 
     def test_a_scan_slightly_askew_stays_level(self):
         lines = self.lines(show(50, 700, 0.6, "A line of a page that lay askew"))
         self.assertEqual(self.texts(lines), ["A line of a page that lay askew"])
-        self.assertNotIn("turned", reader._line_html(lines[0]))
-        self.assertNotIn("transform", reader._line_html(lines[0]))
+        self.assertNotIn("turned", markup.line_html(lines[0]))
+        self.assertNotIn("transform", markup.line_html(lines[0]))
         lines = self.lines(show(50, 700, 3, "A line of a page that lay askew"))
         self.assertEqual(self.texts(lines), ["A line of a page that lay askew"])
-        self.assertIn("transform:rotate(-3deg)", reader._line_html(lines[0]))
-        self.assertNotIn("turned", reader._line_html(lines[0]))
+        self.assertIn("transform:rotate(-3deg)", markup.line_html(lines[0]))
+        self.assertNotIn("turned", markup.line_html(lines[0]))
 
     def test_words_of_a_scan_at_angles_of_their_own_stay_one_line(self):
         words = ["Every", "word", "has", "its", "own", "angle"]
         for angles in ((1.1, 1.3, 1.2, 1.4, 1.1, 1.3), (0.8, 1.1, 0.9, 1.2, 0.95, 1.05), (89.8, 90, 90.2, 89.9, 90.1, 90)):
             with self.subTest(angles=angles):
                 stream, x, y = "", 60.0, 100.0
-                for word, angle in zip(words, angles):
+                for word, angle in zip(words, angles, strict=True):
                     stream += show(round(x, 2), round(y, 2), angle, word)
                     x += 36 * math.cos(math.radians(angle))
                     y += 36 * math.sin(math.radians(angle))
-                markup = "".join(map(reader._line_html, self.lines(stream)))
-                self.assertEqual(re.sub("<[^>]*>", "", markup), " ".join(words))
-                self.assertEqual(markup.count("<br>"), 1)
+                html = "".join(map(markup.line_html, self.lines(stream)))
+                self.assertEqual(re.sub("<[^>]*>", "", html), " ".join(words))
+                self.assertEqual(html.count("<br>"), 1)
 
     def test_text_that_recognition_repeats_is_dropped_on_a_tilted_scan(self):
         import ocr
@@ -141,20 +141,20 @@ class SlantedTextTests(unittest.TestCase):
         for gap, wanted in ((4, "Area is r2 times pi"), (0.4, "Area is r2times pi")):
             with self.subTest(gap=gap):
                 lines = self.lines(row(("Area is r", 12, 0, 0), ("2", 7, 5, 0), ("times pi", 12, 0, gap)))
-                html = "".join(map(reader._line_html, lines))
+                html = "".join(map(markup.line_html, lines))
                 self.assertEqual(html.count("<br>"), 1, html)
                 self.assertEqual(re.sub("<[^>]*>", "", html), wanted)
 
     def test_columns_and_rows_are_not_joined(self):
         stream = show(50, 700, 0, "Left column") + show(150, 700, 0, "Right column") + show(50, 685, 0, "Next row")
-        html = "".join(map(reader._line_html, self.lines(stream)))
+        html = "".join(map(markup.line_html, self.lines(stream)))
         self.assertNotIn("columnRight", html.replace("</span>", ""))
         self.assertIn("Next row", self.texts(self.lines(stream)))
 
     def test_slanted_lines_are_marked_for_the_overlay(self):
         lines = self.lines(show(100, 100, 52, "DRAFT COPY", size=90) + show(50, 700, 0, "Body text"))
         self.assertEqual(self.texts(lines), ["DRAFT COPY", "Body text"])
-        mark, body = map(reader._line_html, lines)
+        mark, body = map(markup.line_html, lines)
         self.assertIn('class="t turned"', mark)
         self.assertIn("transform:rotate(-52deg)", mark)
         self.assertNotIn("turned", body)

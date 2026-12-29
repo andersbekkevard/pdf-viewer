@@ -10,10 +10,10 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-import main  # noqa: E402
-import state  # noqa: E402
-import visits  # noqa: E402
-from catalog import CacheCatalog  # noqa: E402
+import main
+import state
+import visits
+from catalog import CacheCatalog
 
 DAY = 86400
 NOW = 1_800_000_000
@@ -172,14 +172,14 @@ class FinderEntriesTest(unittest.TestCase):
         self.assertEqual(next(r for r in rows if r["hash"] == B)["last_read"], self.now + .501)
 
     def test_route_serves_the_finder_view(self):
-        original = main.catalog
-        main.catalog = self.catalog
+        original, database = main.catalog, state.DB_PATH
+        main.catalog, state.DB_PATH = self.catalog, pathlib.Path(self.temp.name) / "state.db"
         try:
             rows = main.library(view="finder", current=A)
             self.assertIn("previous", rows[0])
             self.assertIn("search_text", main.library()[0])
         finally:
-            main.catalog = original
+            main.catalog, state.DB_PATH = original, database
 
 
 if __name__ == "__main__":

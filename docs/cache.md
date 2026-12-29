@@ -33,7 +33,7 @@ interface without launching FastAPI or a browser.
 ├── _gated_hosts.json    hosts whose PDFs need the browser's session (docs/reader.md)
 ├── visits.db            SQLite event log (hash, ts, kind) — see below
 ├── opens.db             one row per open attempt (docs/observability.md)
-├── state.db             per-document viewer state (position, marks, zoom) — see below
+├── state.db             per-document viewer state (position, marks, zoom, pins) — see below
 ├── <hash>/              one dir per unique document
 │   ├── _source/         the PDF: a download (remote) or a snapshot (local file)
 │   ├── entry.json       name and source of the entry
@@ -214,7 +214,11 @@ invalid input is a 400. `DELETE /entry/<hash>/state` clears a hash's rows
 Merge rule: last writer wins by `ts`, and an older `ts` never overwrites a
 newer one (a tie keeps the stored row). `marks` merges per letter by each
 mark's own `ts`; clearing a mark stores a tombstone `{"deleted": true, "ts"}`
-so a stale browser cannot resurrect it.
+so a stale browser cannot resurrect it. `pins` merge one by one
+([pins.md](pins.md#two-tabs-at-once)).
+
+The daemon keeps one idle connection open. Without it each save closed the
+last connection, and SQLite then wrote its log back and waited for the disk.
 
 The `page` in a position is the one most visible to the reader. Its optional
 `anchor` stores the page at the top of the scroller and fractional `x` and

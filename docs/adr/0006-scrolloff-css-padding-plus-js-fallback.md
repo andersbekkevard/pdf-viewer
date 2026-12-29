@@ -126,7 +126,9 @@ Key properties, each addressing a specific failure of prior attempts:
 - **Adaptive smooth / instant.** Keeps `lastScrollTs`; if the previous
   scroll was within `RAPID_WINDOW_MS` (180ms), uses `behavior: 'auto'`
   (instant) so held `j` doesn't accumulate animation debt; otherwise
-  uses `behavior: 'smooth'` so isolated jumps animate naturally.
+  glides, so isolated jumps animate naturally. The overlay runs that
+  animation itself (`glideTo` in `overlay-document.js`): a jump during one
+  of Chromium's own ends up to a screen away from its target.
 - **rAF-throttled.** At most one scroll per frame regardless of event
   frequency.
 - **Zero-rect guard** (`rect.top === 0 && rect.bottom === 0 && rect.left

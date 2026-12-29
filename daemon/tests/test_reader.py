@@ -11,10 +11,13 @@ import threading
 import unittest
 from unittest.mock import patch
 
+from fastapi import BackgroundTasks
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-import pdfium_doc  # noqa: E402
-import reader  # noqa: E402
+import pdfium_doc
+import markup
+import reader
 
 
 def _pdf(objects: list[bytes]) -> bytes:
@@ -87,7 +90,7 @@ class LinkExtractionTest(unittest.TestCase):
 
     def test_page_without_links(self):
         self.assertEqual(pdfium_doc.page_links(self.path, 1), [])
-        self.assertEqual(pdfium_doc.pages_links(self.path, 0, 3)[1:], [[], []])
+        self.assertEqual([page.links for page in pdfium_doc.pages_layer(self.path, 0, 3)[1:]], [[], []])
 
     def test_safe_uri(self):
         for uri in ("http://a.b", "HTTPS://a.b/c", "mailto:x@y.z", "  https://a.b  "):
@@ -182,7 +185,7 @@ class DestinationTest(unittest.TestCase):
 
 class LinkHtmlTest(unittest.TestCase):
     def shell(self, links):
-        return reader.build_shell("abc", "T", [(612.0, 792.0)], [], [[]], [links])
+        return markup.build_shell("abc", "T", [(612.0, 792.0)], [], [[]], [links])
 
     def test_internal_link(self):
         html = self.shell([{"x": 100, "y": 80.5, "w": 50, "h": 12,
@@ -205,7 +208,7 @@ class LinkHtmlTest(unittest.TestCase):
 
     def test_links_follow_text_inside_page_content(self):
         line = {"x": 0, "y": 0, "h": 10, "segs": [{"t": "ref", "w": 20, "gap": 0, "sp": False}]}
-        html = reader.build_shell("abc", "T", [(612.0, 792.0)], [], [[line]],
+        html = markup.build_shell("abc", "T", [(612.0, 792.0)], [], [[line]],
                                   [[{"x": 1, "y": 2, "w": 3, "h": 4, "uri": "https://e.x"}]])
         pc = html[html.index('<div class="pc">'):]
         self.assertLess(pc.index('class="t"'), pc.index('<a class="l"'))
@@ -216,7 +219,8 @@ class LinkHtmlTest(unittest.TestCase):
             path = pathlib.Path(temp) / "links.pdf"
             path.write_bytes(LINKS_PDF)
             sizes = pdfium_doc.page_sizes(str(path))
-            html = reader.build_shell("abc", "T", sizes, [], [[], []], pdfium_doc.pages_links(str(path), 0, 2))
+            html = markup.build_shell("abc", "T", sizes, [], [[], []],
+                                      [page.links for page in pdfium_doc.pages_layer(str(path), 0, 2)])
         self.assertEqual(html.count('<a class="l"'), 4)
         self.assertNotIn("javascript", html)
         self.assertNotIn("file:", html)
@@ -247,10 +251,17 @@ def crashing_bodies(path: str, start: int, stop: int) -> list[str]:
     return reader.range_bodies(path, start, stop)
 
 
+def failing_bodies(path: str, start: int, stop: int) -> list[str]:
+    lost = int(os.environ.get("PDFV_TEST_FAIL_PAGE", "0")) - 1
+    scan = int(os.environ.get("PDFV_TEST_SCAN_PAGE", "0")) - 1
+    return [markup.PageBody("", failed=True) if page == lost else markup.PageBody(body, page == scan)
+            for page, body in enumerate(reader.range_bodies(path, start, stop), start)]
+
+
 class ShellMarkupTest(unittest.TestCase):
     def test_long_reader_preserves_page_sizes_and_order_across_groups(self):
         sizes = [(612, 792)] * 17 + [(970.5, 521.75)] * 2 + [(595.28, 841.89)] * 110
-        shell = reader.shell_html("abc", "T", sizes, [], [None] * len(sizes))
+        shell = markup.shell_html("abc", "T", sizes, [], [None] * len(sizes))
         groups = shell.split('<div class="pdf2html-pages" style="')[1:]
         self.assertEqual(len(groups), 18)
         self.assertEqual([g.count('class="pf"') for g in groups], [8, 8, 1, 2] + [8] * 13 + [6])
@@ -261,9 +272,9 @@ class ShellMarkupTest(unittest.TestCase):
         self.assertLess(shell.index('id="pf11"'), shell.index('id="pf12"'))
 
     def test_pending_pages_are_marked(self):
-        html = reader.shell_html("abc", "T", [(100.0, 100.0)] * 3, [], ["<b>1</b>", None, ""])
+        html = markup.shell_html("abc", "T", [(100.0, 100.0)] * 3, [], ["<b>1</b>", None, ""])
         self.assertIn('data-reader-text="loading" data-reader-text-src="/r/abc/text/" '
-                      f'data-reader-text-range="{reader.TEXT_RANGE_PAGES}"', html)
+                      f'data-reader-text-range="{markup.TEXT_RANGE_PAGES}"', html)
         self.assertEqual(html.count("data-reader-pending"), 1)
         self.assertNotIn('class="pdf2html-pages"', html)
         self.assertIn('<div id="pf2" class="pf" data-page-no="2" data-reader-pending="" style=', html)
@@ -272,15 +283,15 @@ class ShellMarkupTest(unittest.TestCase):
 
     def test_complete_shell_has_no_markers(self):
         line = {"x": 0, "y": 0, "h": 10, "segs": [{"t": "x", "w": 5, "gap": 0, "sp": False}]}
-        html = reader.build_shell("abc", "T", [(100.0, 100.0)] * 2, [], [[line], []])
+        html = markup.build_shell("abc", "T", [(100.0, 100.0)] * 2, [], [[line], []])
         self.assertIn('data-reader-text="complete"', html)
         self.assertNotIn("data-reader-pending", html)
         self.assertEqual(html.count('class="t"'), 1)
 
     def test_page_body_is_lines_then_links(self):
         line = {"x": 0, "y": 0, "h": 10, "segs": [{"t": "ref", "w": 20, "gap": 0, "sp": False}]}
-        body = reader.page_body([line], [{"x": 1, "y": 2, "w": 3, "h": 4, "uri": "https://e.x"}])
-        self.assertEqual(body, reader._line_html(line) + reader._link_html({"x": 1, "y": 2, "w": 3, "h": 4,
+        body = markup.page_body([line], [{"x": 1, "y": 2, "w": 3, "h": 4, "uri": "https://e.x"}])
+        self.assertEqual(body, markup.line_html(line) + markup.link_html({"x": 1, "y": 2, "w": 3, "h": 4,
                                                                              "uri": "https://e.x"}))
 
 
@@ -307,7 +318,7 @@ class TextRangeTest(unittest.TestCase):
         self.extractions = []
         original = reader.Reader._extract_start
 
-        def counted(this, pdf, index, count, urgent=False):  # noqa: FBT002
+        def counted(this, pdf, index, count, urgent=False):
             self.extractions.append(index)
             return original(this, pdf, index, count, urgent)
 
@@ -420,9 +431,8 @@ class TextRangeTest(unittest.TestCase):
     def test_range_markup_matches_the_complete_shell(self):
         first, pages = self.reader.text_range(self.hash, self.pdf, 1)
         self.assertEqual((first, len(pages)), (33, 8))
-        lines = pdfium_doc.pages_text(str(self.pdf), 32, 40)
-        links = pdfium_doc.pages_links(str(self.pdf), 32, 40)
-        self.assertEqual(pages, [reader.page_body(t, k) for t, k in zip(lines, links)])
+        layers = pdfium_doc.pages_layer(str(self.pdf), 32, 40)
+        self.assertEqual(pages, [markup.page_body(page.lines, page.links) for page in layers])
         with self.assertRaises(IndexError):
             self.reader.text_range(self.hash, self.pdf, 2)
         with self.assertRaises(IndexError):
@@ -444,9 +454,10 @@ class TextRangeTest(unittest.TestCase):
         self.assertIsInstance(shell, pathlib.Path)
         self.assertEqual(self.extractions, [0, 1])
         stat = self.pdf.stat()
-        expected = reader.build_shell(
+        layers = pdfium_doc.pages_layer(str(self.pdf), 0, 40)
+        expected = markup.build_shell(
             self.hash, "Doc", pdfium_doc.page_sizes(str(self.pdf)), pdfium_doc.outline(str(self.pdf)),
-            pdfium_doc.pages_text(str(self.pdf), 0, 40), pdfium_doc.pages_links(str(self.pdf), 0, 40))
+            [page.lines for page in layers], [page.links for page in layers])
         self.assertEqual(shell.read_text(encoding="utf-8"), expected.replace(
             f"/r/{self.hash}/p/", f"/r/{self.hash}/rev/{stat.st_mtime_ns}-{stat.st_size}/p/"))
 
@@ -475,13 +486,10 @@ class TextRangeTest(unittest.TestCase):
         os.utime(self.pdf, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
         self.assertIsInstance(self.reader.shell(self.hash, self.pdf, "Renamed"), str)
         self.assertEqual(sorted(self.extractions), [0, 0, 1])
-        # So does a new shell version.
-        with patch.object(reader, "SHELL_VERSION", reader.SHELL_VERSION + 100):
+        # So does a change to the code that writes the text.
+        with patch.object(reader, "TEXT_VERSION", "changed"):
             self.reader.text_range(self.hash, self.pdf, 0)
         self.assertEqual(sorted(self.extractions), [0, 0, 0, 1])
-        with patch.object(pdfium_doc, "TEXT_LAYER_VERSION", pdfium_doc.TEXT_LAYER_VERSION + 100):
-            self.reader.text_range(self.hash, self.pdf, 0)
-        self.assertEqual(sorted(self.extractions), [0, 0, 0, 0, 1])
 
     def test_deleted_entry_is_not_recreated(self):
         import shutil
@@ -496,7 +504,7 @@ class TextRangeTest(unittest.TestCase):
             self.reader._pool = None
             first, pages = self.reader.text_range(self.hash, self.pdf, 1)
         self.assertEqual(first, 33)
-        self.assertEqual(pages[2], "")  # page 35
+        self.assertEqual([page.failed for page in pages], [page == 2 for page in range(8)])  # page 35
         self.assertIn("Page 34<br>", pages[1])
         self.assertIn("Page 40<br>", pages[7])
         # Not cached, so the next request extracts again, on a working pool.
@@ -505,6 +513,29 @@ class TextRangeTest(unittest.TestCase):
         _, pages = self.reader.text_range(self.hash, self.pdf, 1)
         self.assertIn("Page 35<br>", pages[2])
         self.assertTrue((self.reader.entry_dir(self.hash) / "text" / "1.json").exists())
+
+    def test_unreadable_page_is_reported_and_read_again(self):
+        with patch.object(pdfium_doc, "_page_lines", side_effect=RuntimeError("no text")), \
+                self.assertLogs("pdfv.pdfium", "ERROR"):
+            self.assertEqual([page.failed for page in pdfium_doc.pages_layer(str(self.pdf), 0, 2)], [True, True])
+        import main
+        with patch.object(main, "reader", self.reader), patch.object(main, "_reader_source", return_value=self.pdf), \
+                patch.dict(os.environ, {"PDFV_TEST_FAIL_PAGE": "35"}), patch.object(reader, "range_bodies", failing_bodies):
+            self.reader._pool = None
+            answer = json.loads(main.reader_text(self.hash, 1, BackgroundTasks()).body)
+        self.assertEqual((answer["failed"], answer["pages"][2]), ([35], ""))
+        self.assertIn("Page 34<br>", answer["pages"][1])
+        # Not cached: the next open gets the page.
+        self.reader._pool = None
+        _, pages = self.reader.text_range(self.hash, self.pdf, 1)
+        self.assertIn("Page 35<br>", pages[2])
+
+    def test_an_unreadable_page_does_not_keep_a_scan_beside_it_from_recognition(self):
+        pages = {"PDFV_TEST_FAIL_PAGE": "33", "PDFV_TEST_SCAN_PAGE": "34"}
+        with patch.dict(os.environ, pages), patch.object(reader, "range_bodies", failing_bodies):
+            self.reader._pool = None
+            self.reader.text_range(self.hash, self.pdf, 1)
+            self.assertEqual(self.reader.ocr_pages(self.hash, self.pdf, "Doc"), [34])
 
     def test_crash_during_shell_is_not_cached(self):
         with patch.dict(os.environ, {"PDFV_TEST_CRASH_PAGE": "3"}), \
@@ -560,7 +591,7 @@ class TextRangeTest(unittest.TestCase):
 
 class RouteTest(unittest.TestCase):
     def setUp(self):
-        import main  # noqa: PLC0415 - imports the app
+        import main
         self.main = main
         self.temp = tempfile.TemporaryDirectory()
         root = pathlib.Path(self.temp.name)
@@ -608,7 +639,7 @@ class RouteTest(unittest.TestCase):
 
 class SavedPageTest(unittest.TestCase):
     def test_saved_page(self):
-        import main  # noqa: PLC0415 - imports the app
+        import main
         self.main = main
         with patch.object(self.main.state, "get_all", return_value={"position": {"value": {"page": 35}, "ts": 1}}):
             self.assertEqual(self.main._saved_page("abc"), 35)

@@ -4,14 +4,15 @@ import { el, isInputTarget } from './overlay-dom.js';
 export function createPins(core) {
     var doc = core.document, model = core.documentModel, state = core.documentState;
     var listeners = [], markers = [];
+    // Pins, and {removed: id} for each one taken away (overlay-state.js).
+    function stored() { var value = state.get('pins'); return Array.isArray(value) ? value : []; }
     function list() {
-        var value = state.get('pins');
-        return (Array.isArray(value) ? value : []).filter(function (p) { return p && p.number >= 1 && p.number <= 9; })
+        return stored().filter(function (p) { return p && p.number >= 1; })
             .map(function (p) { return Object.assign({}, p, { page: Math.max(1, Math.min(model.totalPages(), p.page)) }); });
     }
     function changed() { renderMarkers(); listeners.forEach(function (fn) { fn(list()); }); }
     function save(value) { state.set('pins', value); changed(); }
-    function line(value) { return String(value || '').replace(/\s+/g, ' ').trim().slice(0, 160); }
+    function line(value) { return state.shortLabel(String(value || '').replace(/\s+/g, ' ').trim()); }
     function drop() {
         var pins = list(), number = 1;
         while (pins.some(function (p) { return p.number === number; })) number++;
@@ -24,9 +25,10 @@ export function createPins(core) {
             var r = t.getBoundingClientRect(); return r.bottom > root.top && r.top < root.bottom;
         });
         var title = quote || line((section ? section.label + ' · ' : '') + (text ? line(text.textContent).split(' ').slice(0, 12).join(' ') : 'Page ' + model.pageNumber(anchor.page)));
-        var pin = { number: number, page: model.pageNumber(anchor.page), y: anchor.y, x: anchor.x,
-            title: title, section: section ? section.label : '', ts: Date.now() };
-        pins.push(pin); save(pins);
+        var pin = { id: Math.random().toString(36).slice(2, 12), number: number, page: model.pageNumber(anchor.page), y: anchor.y, x: anchor.x,
+            title: title, section: section ? line(section.label) : '',
+            ts: Math.max(Date.now(), 1 + Math.max.apply(null, [0].concat(pins.map(function (p) { return p.ts; })))) };
+        save(stored().concat(pin));
         core.notify('Pin ' + number + ' · ' + title);
         return pin;
     }
@@ -37,7 +39,9 @@ export function createPins(core) {
         model.restoreViewAnchor({ page: model.page(pin.page), y: pin.y, x: pin.x });
         return pin;
     }
-    function remove(n) { save(list().filter(function (p) { return p.number !== Number(n); })); }
+    function remove(n) {
+        save(stored().map(function (p) { return p && p.number === Number(n) ? { removed: p.id || p.ts, ts: Date.now() } : p; }));
+    }
     function renderMarkers() {
         markers.forEach(function (m) { m.remove(); }); markers = [];
         list().forEach(function (p) {

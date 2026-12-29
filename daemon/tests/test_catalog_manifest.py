@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from catalog import (  # noqa: E402
+from catalog import (
     CacheCatalog,
     EntryNotFound,
     InvalidCatalogInput,

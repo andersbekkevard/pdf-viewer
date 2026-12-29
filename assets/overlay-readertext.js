@@ -5,7 +5,7 @@
 // range URL (`data-reader-text-src`) and its size in pages
 // (`data-reader-text-range`), and each frame still without text carries
 // `data-reader-pending`. This module fetches the missing ranges,
-// `<src><k>.json` → {first, pages: [markup…]}, and appends each page's
+// `<src><k>.json` → {first, pages: [markup…], failed: [page…]}, and appends each page's
 // markup to its `.pc`, after the raster, as the complete shell has it.
 //
 // Order: ranges holding a visible page, then ranges someone waits for
@@ -34,6 +34,7 @@ export function createReaderText(core) {
     var src = null;
     var size = 0;
     var ranges = new Map();   // range index → { pages, state, tries }
+    var lost = [];            // pages whose text the daemon could not read
     var inFlight = 0;
     var waiters = [];
     var finished = false;
@@ -71,7 +72,7 @@ export function createReaderText(core) {
         });
     }
     function failedPages(from, to) {
-        var out = [];
+        var out = lost.filter(function (n) { return n >= from && n < to; });
         ranges.forEach(function (range) {
             if (range.state !== 'failed') return;
             range.pages.forEach(function (n) { if (n >= from && n < to) out.push(n); });
@@ -177,6 +178,10 @@ export function createReaderText(core) {
             var pf = documentModel.page(n);
             var pc = documentModel.pageContent(pf);
             if (!pf || !pc || !documentModel.isTextPending(pf)) continue;
+            if ((data.failed || []).indexOf(n) >= 0) {
+                lost.push(n);
+                window.console.warn('reader: the text of page ' + n + ' could not be read');
+            }
             if (markup[i]) pc.insertAdjacentHTML('beforeend', markup[i]);
             if ((data.ocr || []).indexOf(n) >= 0) pf.setAttribute('data-reader-ocr', 'pending');
             pf.removeAttribute('data-reader-pending');

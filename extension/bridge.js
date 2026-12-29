@@ -168,7 +168,7 @@ else window.addEventListener('message', async (event) => {
     const data = event.data || {};
     const port = event.ports && event.ports[0];
     if (data.pdfv !== 'connect' || typeof data.token !== 'string' || !port) return;
-    let valid = false;
+    let valid;
     try {
         valid = await chrome.runtime.sendMessage({ type: 'pdfv-bridge-check', token: data.token });
     } catch (_) {

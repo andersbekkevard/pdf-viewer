@@ -207,7 +207,7 @@ export function createSidebar(core) {
             activeEntry = entry;
             openAncestors(entry);
             sync();
-            if (entry) try { entry.link.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+            if (entry) entry.link.scrollIntoView({ block: 'nearest' });
         }
         // Keyboard moves keep the selected row at 35% of the sidebar height.
         function anchorY() {
@@ -272,7 +272,7 @@ export function createSidebar(core) {
             onShow: function () {
                 selected = activeEntry;
                 sync();
-                if (activeEntry) try { activeEntry.link.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+                if (activeEntry) activeEntry.link.scrollIntoView({ block: 'nearest' });
             },
             move: function (dir) {
                 var from = selected || nearestToAnchor() || activeEntry || entries[0];
@@ -351,7 +351,7 @@ export function createSidebar(core) {
         }
         function center(page) {
             var c = card(page);
-            if (c) try { c.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }); } catch (e) {}
+            if (c) c.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
         }
 
         document.addEventListener('pdf2html-page-change', function (e) {

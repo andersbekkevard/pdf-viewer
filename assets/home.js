@@ -158,14 +158,14 @@ function buildOpenRow(target) {
 }
 
 async function copySource(text, button) {
-    let ok = false;
+    let ok;
     try { await navigator.clipboard.writeText(text); ok = true; } catch (_) {
         const area = el('textarea');
         area.value = text;
         area.style.position = 'fixed'; area.style.opacity = '0';
         document.body.appendChild(area);
         area.select();
-        try { ok = document.execCommand('copy'); } catch (_) {}
+        ok = document.execCommand('copy');
         area.remove();
     }
     const label = button.textContent;

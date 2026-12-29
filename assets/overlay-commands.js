@@ -296,13 +296,19 @@ export function createCommandSurface(core) {
           handler: function () {
               var hash = core.entryHash && core.entryHash();
               if (!hash) { notify('No PDF recorded for this document', { error: true }); return; }
-              var href = '/download?hash=' + encodeURIComponent(hash);
-              var link = document.createElement('a');
-              link.href = core.daemon ? core.daemon.url(href) : href;
-              link.download = '';
-              document.body.appendChild(link);
-              link.click();
-              link.remove();
+              var query = '?hash=' + encodeURIComponent(hash);
+              // The link is a navigation: with the entry gone (a local file
+              // saved again) or the daemon down, an error page would replace
+              // the reader.
+              core.daemon.fetch('/local-file/current' + query, { cache: 'no-store' }).then(function (r) {
+                  if (!r.ok) { notify('This version of the PDF is no longer stored; reload the page', { error: true }); return; }
+                  var link = document.createElement('a');
+                  link.href = core.daemon.url('/download' + query);
+                  link.download = '';
+                  document.body.appendChild(link);
+                  link.click();
+                  link.remove();
+              }, function () { notify('Could not reach the PDF service', { error: true }); });
           } },
         { name: 'print', aliases: [], usage: 'print', help: 'Print the original PDF (⌥⌘P)',
           desc: 'print the original PDF',
@@ -380,10 +386,8 @@ export function createCommandSurface(core) {
         if (!ranges || !ranges.length) return;
         var sel = window.getSelection();
         if (!sel) return;
-        try {
-            sel.removeAllRanges();
-            ranges.forEach(function (r) { sel.addRange(r); });
-        } catch (_) {}
+        sel.removeAllRanges();
+        ranges.forEach(function (r) { sel.addRange(r); });
     }
 
     // With Vimium installed, Escape in a text field never reaches the page:
@@ -837,11 +841,8 @@ export function createCommandSurface(core) {
         var visible = core.documentModel.visiblePages();
         var start = visible.length && core.documentModel.pageTextBoundaryPosition(
             core.documentModel.pageNumber(visible[0]), true);
-        try {
-            if (sel && start) sel.collapse(start.node, start.offset);
-        } catch (_) {}
-        var found = false;
-        try { found = window.find(text, prefs.get('searchCaseSensitive'), false, true, false, false, false); } catch (_) {}
+        if (sel && start) sel.collapse(start.node, start.offset);
+        var found = window.find(text, prefs.get('searchCaseSensitive'), false, true, false, false, false);
         var range = found && sel && sel.rangeCount ? sel.getRangeAt(0) : null;
         var root = core.documentModel.container();
         if (!range || !root) {
@@ -854,7 +855,7 @@ export function createCommandSurface(core) {
         // where it was: bring the match to the upper third, as a jump ⌘Z undoes.
         var box = range.getBoundingClientRect(), rootBox = root.getBoundingClientRect();
         navigation.remember();
-        root.scrollTop += box.top - rootBox.top - root.clientHeight / 3;
+        core.documentModel.scrollBy(box.top - rootBox.top - root.clientHeight / 3, false);
         sel.removeAllRanges();
         window.requestAnimationFrame(function () { search.find(text); });
     }

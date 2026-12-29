@@ -10,8 +10,8 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-import sources  # noqa: E402
-from sources import SourceError, download, filename_for  # noqa: E402
+import sources
+from sources import SourceError, download, filename_for
 
 
 PDF_BYTES = b"%PDF-1.4\n%fake test document\n%%EOF\n"
@@ -168,7 +168,7 @@ class DownloadTest(unittest.TestCase):
 
     def test_validators_are_scoped_to_exact_url_and_fetch_context(self):
         self.routes["/report.pdf"] = (200, {"ETag": '"v1"'}, PDF_BYTES)
-        name = download(self.url("/report.pdf"), self.target)
+        download(self.url("/report.pdf"), self.target)
         self.assertEqual(sources.conditional_headers(self.target, self.url("/report.pdf"), "browser"), {})
         self.routes["/report.pdf?new-signature"] = (200, {}, PDF_BYTES)
         download(self.url("/report.pdf?new-signature"), self.target)

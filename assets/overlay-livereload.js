@@ -23,17 +23,8 @@ export function createLiveReload(core) {
             // The same bytes under a new stamp: the file was touched, not changed.
             if (result.status === 'unchanged' && result.stamp) stamp = result.stamp;
             if (result.status === 'changed' && candidate === result.stamp) {
-                // Flush the latest position/marks/zoom before /read copies state.
-                await core.documentState.ready;
-                if (run !== epoch) return;
-                await Promise.all(['position', 'marks', 'zoom'].map(function (key) {
-                    var value = core.documentState.get(key);
-                    if (value === null) return Promise.resolve();
-                    return core.fetch('/entry/' + core.entryHash() + '/state/' + key, {
-                        method: 'PUT', headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ value: value, ts: Date.now() }), signal: controller.signal,
-                    }).then(function (r) { if (!r.ok) throw new Error('state save failed'); });
-                }));
+                // /read copies the saved state to the new version.
+                await core.documentState.sync();
                 // Fetch first: a truncated/invalid PDF returns 409 and leaves this tab intact.
                 if (run !== epoch) return;
                 var opened = await core.fetch('/read?' + new URLSearchParams({ path: path }),

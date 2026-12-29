@@ -21,9 +21,9 @@ from starlette.requests import Request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-import main  # noqa: E402
-import sources  # noqa: E402
-from catalog import CacheCatalog, url_hash  # noqa: E402
+import main
+import sources
+from catalog import CacheCatalog, url_hash
 
 SOURCE = "https://gated.test/course/notes.pdf"
 TAB_URL = SOURCE + "?_pdfvw=passthrough"
@@ -278,7 +278,8 @@ class RawFileRouteTests(unittest.TestCase):
             from test_reader import LINKS_PDF
             pdf.write_bytes(LINKS_PDF)
             query = pdf.resolve().as_uri().encode()
-            with patch.object(main, "catalog", CacheCatalog(root)):
+            with (patch.object(main, "catalog", CacheCatalog(root)),
+                  patch.object(main.state, "DB_PATH", pathlib.Path(tmp) / "state.db")):
                 response = main.view_file_raw(raw_request(query))
                 self.assertEqual(response.status_code, 307)
                 self.assertRegex(response.headers["location"], r"^/r/[a-f0-9]{16}/\?local=")

@@ -6,8 +6,8 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-import sources  # noqa: E402
-from catalog import CacheCatalog, url_hash  # noqa: E402
+import sources
+from catalog import CacheCatalog, url_hash
 
 URL = "https://example.org/reports/ANNUAL.PDF"
 

@@ -8,10 +8,14 @@
 //   get(key)          synchronous read of the in-memory copy
 //   set(key, value)   memory + localStorage now, daemon PUT debounced
 //   onChange(key, fn) fn(value) when the daemon copy replaces the local one
+//   sync()            sends all it holds, with the times it was written
 //   ready             resolves once the first daemon read merged (or failed)
 //
 // Merge rule: last writer wins by ts (ms); marks merge per letter by each
-// mark's own ts, with `{deleted: true, ts}` tombstones for cleared marks.
+// mark's own ts, with `{deleted: true, ts}` tombstones for cleared marks;
+// pins merge one by one (mergePins). The daemon merges by the same rules
+// (daemon/state.py), and scripts/tests/test_state_sync.cjs runs the two
+// against each other: nothing saved in one tab may be lost through another.
 // On load, anything the browser holds that is newer than the daemon copy is
 // pushed — that is how existing localStorage state on either origin
 // migrates. A daemon without the state routes (detected via /openapi.json,
@@ -21,6 +25,7 @@
 // localStorage layout (unchanged formats, so a rollback still reads them):
 //   pdf2html-position:<hash>  {page, anchor?: {page, x, y}, ts}
 //   pdf2html-marks:<hash>     {letter: {page, label, ts} | {deleted, ts}}
+//   pdf2html-pins:<hash>      {value: [{id, number, page, ts, …} | {removed: id, ts}], ts}
 //   pdf2html-zoom:<hash>      'auto' | '<number>'  (ts in pdf2html-zoom-ts:<hash>)
 export function createDocumentState(core) {
     var fetch = core.fetch;
@@ -30,13 +35,16 @@ export function createDocumentState(core) {
 
     var PUT_DELAY = 800;
     var READY_TIMEOUT = 2000;
+    var RETRY_DELAYS = [5000, 20000, 60000, 300000];
+    var REMOVED_PINS = 500;   // as in daemon/state.py
     var ROUTE_RE = /^\/entry\/\{[^}]+\}\/state$/;
 
     var memory = {};          // key -> {value, ts}
     var listeners = {};       // key -> [fn]
     var dirty = {};           // key -> true while a PUT is owed
-    var available = null;     // null unknown, true routes present, false local only
-    var putTimer = null;
+    var available = null;     // null not asked or no answer yet, true routes present, false local only
+    var putTimer = null, connecting = null, failures = 0;
+    var hiding = false;       // the page is going away: see the end of 'sync'
 
     // ------------------------------------------------------------ local copy
     function readJSON(k) {
@@ -94,15 +102,28 @@ export function createDocumentState(core) {
     };
     function jsonCodec(key) {
         return {
-            load: function () { return readJSON('pdf2html-' + key + ':' + hash); },
+            load: function () {
+                var row = readJSON('pdf2html-' + key + ':' + hash);
+                // Pins saved before labels had a limit may be too large to send.
+                return row && key === 'pins' ? { value: mergePins(row.value, []), ts: stamp(row.ts) } : row;
+            },
             save: function (row) { storage.setItem('pdf2html-' + key + ':' + hash, JSON.stringify(row)); },
         };
     }
-    function save(key, row) { try { codecs[key].save(row); } catch (_) {} }
+    function saved(key) { try { return codecs[key].load(); } catch (_) { return null; } }
+    // Another tab may have written since this one read: fold its copy in, so
+    // that what it could not send yet is not overwritten.
+    function save(key) {
+        var row = memory[key], other = saved(key);
+        if (other) row = newer(key, row, other);
+        try { codecs[key].save(row); } catch (_) { /* storage full or blocked: the daemon still gets it */ }
+    }
+    function newer(key, row, other) {
+        return mergers[key] ? mergers[key](row, other) : other.ts > row.ts ? other : row;
+    }
     if (hash) {
         Object.keys(codecs).forEach(function (key) {
-            var row = null;
-            try { row = codecs[key].load(); } catch (_) {}
+            var row = saved(key);
             if (row) memory[key] = row;
         });
     }
@@ -116,9 +137,54 @@ export function createDocumentState(core) {
         for (l in b) if (b[l] && (!out[l] || stamp(b[l].ts) > stamp(out[l].ts))) out[l] = b[l];
         return out;
     }
+    // A pin is known by its id (one from before ids, by its ts). One that was
+    // removed stays behind as {removed: id, ts: when}, so that no older copy
+    // brings it back. The pins of `a` keep their numbers; a pin only `b` has
+    // takes the lowest free one when its own is taken (two tabs can both drop
+    // "pin 1").
+    function inOrder(name) {
+        return function (p, q) {
+            var a = String(p[name] || p.ts), b = String(q[name] || q.ts);
+            return p.ts - q.ts || (a < b ? -1 : a > b ? 1 : 0);
+        };
+    }
+    function mergePins(a, b) {
+        var entries = (Array.isArray(a) ? a : []).concat(Array.isArray(b) ? b : []);
+        var removed = new Map(), known = new Set(), taken = new Set(), pins = [];
+        entries.forEach(function (p) {
+            if (p && p.removed && Number.isFinite(p.ts) && !(removed.has(p.removed) && removed.get(p.removed).ts <= p.ts)) removed.set(p.removed, p);
+        });
+        function add(p) {
+            if (!p || p.removed || !Number.isFinite(p.ts) || !(p.number >= 1)) return;
+            var id = p.id || p.ts;
+            if (removed.has(id) || known.has(id)) return;
+            var number = p.number;
+            if (taken.has(number)) for (number = 1; taken.has(number);) number++;
+            known.add(id); taken.add(number);
+            // Pins from before the limit could carry a paragraph as their section.
+            var title = shortLabel(String(p.title || '')), section = shortLabel(String(p.section || ''));
+            var changed = number !== p.number || title !== (p.title || '') || section !== (p.section || '');
+            pins.push(changed ? Object.assign({}, p, { number: number, title: title, section: section }) : p);
+        }
+        entries.forEach(add);
+        return pins.sort(inOrder('id')).concat(Array.from(removed.values()).sort(inOrder('removed')).slice(-REMOVED_PINS));
+    }
+    // What a pin keeps of a title or section. Whole characters: half an emoji
+    // is not valid text. As PIN_LABEL in daemon/state.py.
+    function shortLabel(text) { return text.length > 160 ? Array.from(text).slice(0, 160).join('') : text; }
+    // Two rows of the same key → one, `a` leading.
+    var mergers = {
+        marks: function (a, b) {
+            var value = mergeMarks(a.value || {}, b.value || {});
+            return { value: value, ts: Math.max(stamp(a.ts), marksTs(value)) };
+        },
+        pins: function (a, b) {
+            return { value: mergePins(a.value, b.value), ts: Math.max(stamp(a.ts), stamp(b.ts)) };
+        },
+    };
     function emit(key) {
         var value = memory[key] ? memory[key].value : null;
-        (listeners[key] || []).forEach(function (fn) { try { fn(value); } catch (_) {} });
+        (listeners[key] || []).forEach(function (fn) { try { fn(value); } catch (error) { console.error(error); } });
     }
     // Fold a daemon row into the local copy. Returns whether the daemon is
     // missing something the browser has (so a PUT is owed).
@@ -130,65 +196,103 @@ export function createDocumentState(core) {
             if (!saved) return !!local;
             remote = { value: saved, ts: stamp(remote.ts) };
         }
-        if (key === 'marks') {
-            var merged = mergeMarks(remote.value || {}, local ? local.value : {});
-            var row = { value: merged, ts: Math.max(remote.ts, marksTs(merged)) };
-            var changed = !local || !same(local.value, merged);
-            memory[key] = row;
-            if (changed) { save(key, row); emit(key); }
-            return !same(remote.value, merged);
+        if (mergers[key]) {
+            memory[key] = mergers[key](remote, local || { value: null, ts: 0 });
+            if (!local || !same(local.value, memory[key].value)) { save(key); emit(key); }
+            return !same(remote.value, memory[key].value);
         }
         if (local && local.ts > remote.ts) return true;
         // On a tie (e.g. two origins' legacy zoom, both ts 0) the daemon wins.
         var differs = !local || !same(local.value, remote.value);
         memory[key] = { value: remote.value, ts: remote.ts };
-        save(key, memory[key]);
+        save(key);
         if (differs) emit(key);
         return false;
     }
 
     // ------------------------------------------------------------------ sync
     function stateUrl(key) { return '/entry/' + hash + '/state' + (key ? '/' + key : ''); }
-    function put(key, keepalive) {
+    // Resolves when the daemon has answered; rejects when it could not be asked.
+    function send(key, keepalive) {
         var row = memory[key];
-        if (!row) return;
         delete dirty[key];
-        var req = fetch(stateUrl(key), {
+        return fetch(stateUrl(key), {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ value: row.value, ts: row.ts }),
             keepalive: !!keepalive,
+        }).then(function (r) {
+            if (r.ok) { failures = 0; return keepalive ? null : r.json(); }
+            if (r.status >= 500) throw new Error('state save failed: ' + r.status);
+            // Refused: sending the same again would not help. It stays in
+            // this browser.
+            console.error('the PDF service refused to save ' + key + ' (' + r.status + ')');
+            if (core.notify) core.notify('Could not save the ' + key, { error: true });
+            return null;
+        }).then(function (stored) {
+            // The daemon may hold a newer or merged copy; adopt it unless a
+            // newer local write is already queued.
+            if (stored && !dirty[key]) absorb(key, stored);
         });
-        if (keepalive) { req.catch(function () {}); return; }
-        req.then(function (r) { return r.ok ? r.json() : null; })
-            .then(function (stored) {
-                // The daemon may hold a newer or merged copy; adopt it unless a
-                // newer local write is already queued.
-                if (stored && !dirty[key]) absorb(key, stored);
-            })
-            .catch(function () { dirty[key] = true; });
+    }
+    function put(key, keepalive) {
+        if (!memory[key]) return;
+        send(key, keepalive).catch(function () { dirty[key] = true; retry(); });
+    }
+    // Take over what another tab wrote here and has not sent yet.
+    function adopt(key) {
+        var row = memory[key], other = saved(key);
+        if (!other) return;
+        memory[key] = row ? newer(key, row, other) : other;
+        if (!row || !same(row.value, memory[key].value)) emit(key);
+    }
+    // Before the daemon copies this document's state to a new version of the
+    // file. The times stay those of the edits, so a newer one from another tab wins.
+    function sync() {
+        return ready.then(connect).then(function () {
+            if (!available) return null;
+            Object.keys(codecs).forEach(adopt);
+            return Promise.all(Object.keys(memory).map(function (key) {
+                return send(key, false).catch(function (error) { dirty[key] = true; throw error; });
+            }));
+        });
     }
     function flush(keepalive) {
         if (putTimer) { clearTimeout(putTimer); putTimer = null; }
-        if (available !== true) return;
+        if (available === null) { connect().catch(function () {}); return; }
+        if (available === false) return;
         Object.keys(dirty).forEach(function (key) { put(key, keepalive); });
     }
     function schedule() {
-        if (available !== true) return;
+        if (available === false) return;
         if (putTimer) clearTimeout(putTimer);
         putTimer = setTimeout(function () { putTimer = null; flush(false); }, PUT_DELAY);
     }
+    // Back on screen: what a hidden tab could not send, or never asked for.
+    function resume() {
+        if (available === null || Object.keys(dirty).length) schedule();
+    }
+    // The daemon did not answer: try again, less and less often.
+    function retry() {
+        if (putTimer || hiding) return;
+        var delay = RETRY_DELAYS[Math.min(failures++, RETRY_DELAYS.length - 1)];
+        putTimer = setTimeout(function () { putTimer = null; flush(false); }, delay);
+    }
 
+    function answer(r) {
+        if (!r.ok) throw new Error('the PDF service answered ' + r.status);
+        return r.json();
+    }
     function hasRoutes() {
         return fetch('/openapi.json', { cache: 'no-store' })
-            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(answer)
             .then(function (spec) {
                 var paths = spec && spec.paths ? Object.keys(spec.paths) : [];
                 return paths.some(function (p) { return ROUTE_RE.test(p); });
             });
     }
     function load() {
-        if (!hash) return Promise.resolve();
+        if (!hash) { available = false; return Promise.resolve(); }
         // The in-place shell carries the same state used to pick its raster.
         // Reconcile before the first layout, keeping newer local changes.
         if (core.initial && typeof core.initial === 'object') {
@@ -197,8 +301,18 @@ export function createDocumentState(core) {
         }
         return hasRoutes().then(function (ok) {
             if (!ok) return null;
-            return fetch(stateUrl(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; });
-        }).then(merge).catch(function () { available = false; dirty = {}; });
+            return fetch(stateUrl(), { cache: 'no-store' }).then(answer);
+        }).then(merge);
+    }
+    // Resolves once it is known whether the daemon keeps state; rejects, and
+    // tries again later, when it did not answer.
+    function connect() {
+        if (available !== null) return Promise.resolve();
+        if (!connecting) {
+            connecting = load().then(function () { failures = 0; }).finally(function () { connecting = null; });
+            connecting.catch(retry);
+        }
+        return connecting;
     }
     function merge(remote) {
         if (!remote || typeof remote !== 'object') { available = false; dirty = {}; return; }
@@ -206,26 +320,26 @@ export function createDocumentState(core) {
         Object.keys(codecs).forEach(function (key) {
             if (absorb(key, remote[key] || null)) dirty[key] = true;
         });
-        flush(false);
+        flush(hiding);
     }
 
     var ready = new Promise(function (resolve) {
         // A hung daemon must not hold up writers that wait on `ready`; a late
         // answer still merges, and listeners decide whether to apply it.
         setTimeout(resolve, READY_TIMEOUT);
-        load().then(resolve);
+        connect().then(resolve, resolve);
     });
 
     // While the page is hiding, writes go out at once with keepalive, so a
     // final write from another pagehide listener is not lost whichever
     // listener runs first.
-    var hiding = false;
     if (hash) {
         window.addEventListener('pagehide', function () { hiding = true; flush(true); });
-        window.addEventListener('pageshow', function () { hiding = false; });
+        window.addEventListener('pageshow', function () { hiding = false; resume(); });
         window.document.addEventListener('visibilitychange', function () {
             hiding = window.document.visibilityState === 'hidden';
             if (hiding) flush(true);
+            else resume();
         });
     }
 
@@ -236,7 +350,7 @@ export function createDocumentState(core) {
         var now = Date.now();
         var row = { value: value, ts: key === 'marks' ? Math.max(now, marksTs(value)) : now };
         memory[key] = row;
-        save(key, row);
+        save(key);
         if (available === false) return;
         dirty[key] = true;
         // Position already waited for navigation's scroll debounce. Send
@@ -248,6 +362,6 @@ export function createDocumentState(core) {
     }
     function onChange(key, fn) { (listeners[key] = listeners[key] || []).push(fn); }
 
-    return { get: get, set: set, onChange: onChange, ready: ready, hasHash: function () { return !!hash; },
-        validPosition: position };
+    return { get: get, set: set, onChange: onChange, ready: ready, sync: sync, hasHash: function () { return !!hash; },
+        validPosition: position, shortLabel: shortLabel };
 }

@@ -1,12 +1,12 @@
 // Content-free, bounded load telemetry. No polling or text/geometry traversal.
 import { daemon } from './overlay-daemon.js';
-export function mountTiming() {
+export function mountTiming(hash) {
     try {
-        const hash = document.querySelector('meta[name="pdf2html-hash"]')?.content || location.pathname.match(/^\/r\/([a-f0-9]+)\//)?.[1];
         if (hash && /^[a-f0-9]{6,64}$/.test(hash)) {
             const data = { load_id: crypto.randomUUID(), first_page_ms: null, text_ms: null, raster_failures: 0, timeouts: 0, errors: [] };
             let dirty = true, painting = false;
-            const safe = fn => (...args) => { try { fn(...args); } catch (_) {} };
+            // Measuring must never disturb reading, nor count its own errors below.
+            const safe = fn => (...args) => { try { fn(...args); } catch (_) { /* the reader matters, the figures do not */ } };
             const flush = safe(() => {
                 if (!dirty) return;
                 dirty = false;

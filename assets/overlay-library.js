@@ -28,7 +28,7 @@ export function createLibrary(core) {
                 if (!Array.isArray(d)) { if (entries === null) entries = []; }
                 else if (entries === null || JSON.stringify(d) !== JSON.stringify(entries)) entries = d;
                 else return entries;
-                listeners.forEach(function (fn) { try { fn(entries); } catch (_) {} });
+                listeners.forEach(function (fn) { try { fn(entries); } catch (error) { console.error(error); } });
                 return entries;
             });
         return inflight;
@@ -145,7 +145,7 @@ export function createLibrary(core) {
             document.title = info.new_name || name;
             refresh();
             // The titled address is the daemon's; a PDF's own address stays.
-            if (info.href && !daemon.embedded) try { history.replaceState(null, '', info.href); } catch (_) {}
+            if (info.href && !daemon.embedded) history.replaceState(null, '', info.href);
         });
     }
     function deleteCurrent() {

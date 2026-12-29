@@ -58,7 +58,7 @@ export function createPageCounter(core) {
         }
         pill.title = deep && deep !== entry ? entry.label + ' · ' + deep.label : (entry ? entry.label : '');
         var label = entry ? entry.label : '';
-        var chap = '', sub = '';
+        var chap = '', sub;
         var m = label.match(/^\s*((?:\d+)(?:\.\d+)*)\s+(.*)$/);
         if (m) { chap = 'Ch. ' + m[1]; sub = m[2]; } else sub = label;
         var lt = '', rt = '', leftKind = 'sub', rightKind = 'sub';
@@ -111,7 +111,7 @@ export function createPageCounter(core) {
         leftText = leftEl.querySelector('.text');
         rightText = rightEl.querySelector('.text');
         // Content changes and viewport resizes can trip the max-width clamp.
-        try { new ResizeObserver(recenter).observe(pill); } catch (_) {}
+        new ResizeObserver(recenter).observe(pill);
 
         followViewport(core.window.visualViewport, function (transform) {
             pill.style.setProperty('--pageno-viewport', transform);

@@ -66,8 +66,8 @@ export function createNavigation(core) {
             label: (chapterAt(page) || starts[idx]).label,
         };
     }
-    function chapterLabel() {
-        var entry = chapterAt(currentPage);
+    function chapterLabel(page) {
+        var entry = chapterAt(page);
         return entry ? entry.label : '';
     }
 
@@ -130,15 +130,15 @@ export function createNavigation(core) {
         remember();
         return landPage(n, smooth);
     }
+    // The tracker runs once per frame. Several keys can arrive in that frame:
+    // a page turn or a mark goes by the page the one before it has shown.
+    function pageOnScreen() { return documentModel.mostVisiblePage(documentModel.visiblePages()) || currentPage; }
     function stepPage(delta) {
         var total = documentModel.totalPages();
         if (!total) return;
         // A single page turn is reading, not a jump to come back from.
         if (Math.abs(delta) > 1) remember();
-        // The tracker runs once per frame. Several taps can arrive in that
-        // frame, so step from the actual viewport after the preceding tap.
-        var from = documentModel.mostVisiblePage(documentModel.visiblePages()) || currentPage;
-        landPage(Math.min(total, Math.max(1, from + delta)), false);
+        landPage(Math.min(total, Math.max(1, pageOnScreen() + delta)), false);
     }
     // A reader outline entry names a point on its page; land the heading at
     // the viewport top, as a PDF XYZ destination does.
@@ -209,8 +209,9 @@ export function createNavigation(core) {
     // Each returns {letter, page} for what it acted on, or null.
     function setMark(value) {
         var letter = markLetter(value); if (!letter) return null;
-        var all = storedMarks(); all[letter] = { page: currentPage, label: chapterLabel(), ts: Date.now() }; saveMarks(all);
-        return { letter: letter, page: currentPage };
+        var page = pageOnScreen();
+        var all = storedMarks(); all[letter] = { page: page, label: chapterLabel(page), ts: Date.now() }; saveMarks(all);
+        return { letter: letter, page: page };
     }
     function gotoMark(value) {
         var letter = markLetter(value), mark = letter && marks()[letter];
@@ -335,7 +336,7 @@ export function createNavigation(core) {
         // reading: the shared position stays until the reader moves.
         var own = !hashPage && core.ownPlace && documentModel.page(core.ownPlace.page) ? core.ownPlace : null;
         function stripHash() {
-            try { history.replaceState(null, '', location.pathname + location.search); } catch (_) {}
+            history.replaceState(null, '', location.pathname + location.search);
         }
 
         // Merge the local copy and the daemon snapshot before writing. A
@@ -377,7 +378,7 @@ export function createNavigation(core) {
                 quiet();
                 if (pf) documentModel.restoreViewAnchor({ page: pf, y: a.y, x: a.x });
                 else if (hashPage || pending.page > 1) landPage(pending.page, false);
-                else root.scrollTop = root.scrollLeft = 0;
+                else documentModel.scrollTo(0, 0);
                 var atEnd = root.scrollTop + root.clientHeight >= root.scrollHeight - 1;
                 cutShort = late && atEnd ? { place: pending, zoom: pageZoom() } : null;
                 pending = null;
@@ -469,7 +470,7 @@ export function createNavigation(core) {
 
     return {
         init: init,
-        page: function () { return currentPage; },
+        page: pageOnScreen,
         chapter: function () { return currentChapter; },
         entries: entries,
         chapterAt: chapterAt,

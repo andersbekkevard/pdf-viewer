@@ -6,10 +6,8 @@
 export function createDocumentModel(core) {
     var document = core.document;
     var window = core.window;
-    var requestAnimationFrame = core.requestAnimationFrame;
     var daemon = core.daemon;
 
-    function html() { return document.documentElement; }
     function container() { return document.getElementById('page-container'); }
     // Reader page frames are static. Keep the node list, never geometry:
     // offsets and dimensions still come from fresh rects after zoom/resize.
@@ -159,6 +157,44 @@ export function createDocumentModel(core) {
         var left = rect.left - rootRect.left - root.clientLeft + root.scrollLeft;
         return { top: top, bottom: top + rect.height, left: left, width: rect.width, height: rect.height };
     }
+    // Smooth scrolls run here and not in Chromium. There a jump during one
+    // (Space, then a page key) lands up to a screen away: the part of the
+    // animation that this thread has not heard of yet is added to it. A jump
+    // ends the glide, and so does anything else that moves the page (Vimium,
+    // the wheel).
+    var glide = null;         // {to, seen}: where it ends, where its last step left the page
+    function jumpTo(root, top, left) {
+        glide = null;
+        root.scrollTo(left === undefined ? { top: top, behavior: 'instant' } : { top: top, left: left, behavior: 'instant' });
+    }
+    function gliding(root) { return !!glide && Math.abs(root.scrollTop - glide.seen) < 1; }
+    function glideTo(root, to) {
+        var from = root.scrollTop, delta = to - from;
+        if (Math.abs(delta) < 1 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) { jumpTo(root, to); return; }
+        // One that takes over from another is already at speed.
+        var running = gliding(root), mine = glide = { to: to, seen: from };
+        var started = window.performance.now(), duration = Math.min(400, 16 * Math.sqrt(Math.abs(delta)));
+        window.requestAnimationFrame(function step(now) {
+            if (glide !== mine) return;
+            if (!gliding(root)) { glide = null; return; }
+            var part = Math.min(1, Math.max(0, now - started) / duration), rest = 1 - part;
+            var eased = !running && part < 0.5 ? 2 * part * part : 1 - (running ? 1 : 2) * rest * rest;
+            root.scrollTo({ top: from + delta * eased, behavior: 'instant' });
+            mine.seen = root.scrollTop;
+            if (part < 1) window.requestAnimationFrame(step);
+            else glide = null;
+        });
+    }
+    function scrollBy(delta, smooth) {
+        var root = container(), to = root.scrollTop + delta;
+        if (smooth) glideTo(root, to);
+        else jumpTo(root, to);
+    }
+    // A screen from where the page is going: Space again before it is there.
+    function scrollOn(delta) {
+        var root = container(), end = root.scrollHeight - root.clientHeight;
+        glideTo(root, Math.max(0, Math.min(end, (gliding(root) ? glide.to : root.scrollTop) + delta)));
+    }
     // Put the page's top `lead` px below the viewport top. Scrolling to an
     // offset bypasses scroll-padding, unlike scrollIntoView, which would park
     // the page inside the scrolloff band (mid-screen when pinned).
@@ -170,7 +206,8 @@ export function createDocumentModel(core) {
         // A smooth scroll across many pages mounts and renders every page it
         // passes; past a few screens, jump.
         var near = Math.abs(top - root.scrollTop) <= 3 * root.clientHeight;
-        root.scrollTo({ top: top, behavior: smooth && near ? 'smooth' : 'instant' });
+        if (smooth && near) scrollBy(top - root.scrollTop, true);
+        else jumpTo(root, top);
         if (!near && readerJumped) readerJumped('page');
         return true;
     }
@@ -184,7 +221,7 @@ export function createDocumentModel(core) {
         if (!root || !extent || !declared) return false;
         var offset = Math.max(0, Math.min(declared, y)) * extent.height / declared;
         var far = Math.abs(extent.top + offset - root.scrollTop) > root.clientHeight;
-        root.scrollTo({ top: Math.max(0, extent.top + offset - (lead || 0)), behavior: 'instant' });
+        jumpTo(root, Math.max(0, extent.top + offset - (lead || 0)));
         if (far && readerJumped) readerJumped('point');
         return true;
     }
@@ -238,8 +275,7 @@ export function createDocumentModel(core) {
         if (!extent) return;
         var top = extent.top + anchor.y * extent.height - (anchor.screenY || 0);
         var far = Math.abs(top - root.scrollTop) > root.clientHeight;
-        root.scrollTop = top;
-        root.scrollLeft = extent.left + anchor.x * extent.width - (anchor.screenX || 0);
+        jumpTo(root, top, extent.left + anchor.x * extent.width - (anchor.screenX || 0));
         if (far && !rescaling && readerJumped) readerJumped('return');
     }
 
@@ -1291,6 +1327,9 @@ export function createDocumentModel(core) {
         pageTextBoundaryPosition: pageTextBoundaryPosition,
         visiblePages: visiblePages,
         pageExtent: pageExtent,
+        scrollTo: function (top, left) { jumpTo(container(), top, left); },
+        scrollBy: scrollBy,
+        scrollOn: scrollOn,
         scrollToPage: scrollToPage,
         scrollToPagePoint: scrollToPagePoint,
         hintPage: function (pf, y, lead) { if (readerHint) readerHint(pf, y, lead); },

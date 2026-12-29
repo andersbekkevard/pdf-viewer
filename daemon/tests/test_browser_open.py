@@ -20,9 +20,9 @@ from starlette.requests import Request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-import main  # noqa: E402
-import sources  # noqa: E402
-from catalog import CacheCatalog, url_hash  # noqa: E402
+import main
+import sources
+from catalog import CacheCatalog, url_hash
 
 SOURCE = "https://gated.test/course/notes.pdf"
 FALLBACK = SOURCE + "?_pdfvw=passthrough"

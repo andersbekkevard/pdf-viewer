@@ -11,8 +11,8 @@ from fastapi import FastAPI, HTTPException
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-import state  # noqa: E402
-import state_routes  # noqa: E402
+import state
+import state_routes
 
 try:
     from fastapi.testclient import TestClient
@@ -55,6 +55,110 @@ class PinsInheritanceTest(StateTestCase):
         self.assertEqual(pin, dict(pins[0], page=4))
         state.inherit_local(HASH, "aabbccddeeff", 2)
         self.assertEqual(state.get_all("aabbccddeeff")["pins"]["value"][0]["page"], 4)
+
+
+class PinsMergeTest(StateTestCase):
+    @staticmethod
+    def pin(id_, number=1, ts=100, **more):
+        return {"id": id_, "number": number, "page": 1, "title": id_, "ts": ts, **more}
+
+    def put(self, *pins, ts=100):
+        return state.put(HASH, "pins", list(pins), ts)["value"]
+
+    def test_two_tabs_that_each_dropped_a_pin_keep_both(self):
+        for ts in (200, 100):  # later, and in the same millisecond
+            with self.subTest(ts=ts):
+                state.forget(HASH)
+                self.put(self.pin("a"))
+                merged = self.put(self.pin("b", ts=ts))
+                self.assertEqual([(p["id"], p["number"]) for p in merged], [("a", 1), ("b", 2)])
+
+    def test_a_removed_pin_stays_removed_for_a_tab_that_still_lists_it(self):
+        old = {"number": 3, "page": 1, "ts": 50}  # from before ids: known by its ts
+        self.put(old, self.pin("a"), self.pin("b", 2))
+        self.put({"removed": "a", "ts": 300}, {"removed": 50, "ts": 300}, self.pin("b", 2))
+        merged = self.put(old, self.pin("a"), self.pin("b", 2))
+        self.assertEqual([p["id"] for p in merged if "number" in p], ["b"])
+
+    def test_the_removals_forgotten_are_the_oldest_ones(self):
+        # The pin dropped first is removed last.
+        first = self.pin("p0", ts=1000)
+        removals = [{"removed": f"p{i}", "ts": 9000 - i} for i in range(state.REMOVED_PINS + 1)]
+        merged = state.merge_pins(state.merge_pins(removals, []), [first])
+        self.assertEqual([p for p in merged if "number" in p], [])
+        self.assertEqual(len(merged), state.REMOVED_PINS)
+
+    def test_two_full_lists_and_every_removal_fit_together(self):
+        text = "章" * 6000  # a section label as long as a paragraph
+        for tab in "ab":
+            self.put(*[self.pin(f"{tab}{i}", i + 1, title="😀" * 160, section="😀" * 160) for i in range(9)])
+        self.put(*[{"removed": f"{i:010}", "ts": 1_800_000_000_000 + i} for i in range(state.REMOVED_PINS)])
+        merged = self.put(self.pin("old", section=text[:9000]))
+        self.assertEqual(len([p for p in merged if "number" in p]), 19)
+        self.assertEqual({len(p["section"]) for p in merged if "number" in p}, {state.PIN_LABEL})
+
+    def test_two_old_pins_with_a_paragraph_as_their_section_merge(self):
+        merged = self.put(*[{"number": i, "page": 1, "section": "章" * 6000, "ts": i} for i in (1, 2)])
+        self.assertEqual([len(p["section"]) for p in merged], [state.PIN_LABEL] * 2)
+
+    def test_half_an_emoji_never_reaches_an_answer(self):
+        self.put(self.pin("a", title="Intro \ud83d"))
+        with state._connect() as conn:  # one stored before this was checked
+            conn.execute("UPDATE state SET value = ?", (json.dumps([self.pin("a", title="Intro \ud83d")]),))
+        for answer in (state.get_all(HASH)["pins"]["value"], self.put(self.pin("b"))):
+            self.assertEqual(answer[0]["title"], "Intro \ufffd")
+            json.dumps(answer, ensure_ascii=False).encode()
+
+    def test_a_pin_sent_after_the_file_was_replaced_follows_to_the_new_versions(self):
+        later, last = "aabbccddeeff", "ffeeddccbbaa"
+        state.inherit_local(HASH, later, 9)
+        state.inherit_local(later, last, 4)
+        self.put(self.pin("late", page=8))
+        self.assertEqual([state.get_all(h)["pins"]["value"][0]["page"] for h in (HASH, later, last)], [8, 8, 4])
+        # The first version again: it leads, and nothing goes round in circles.
+        state.inherit_local(last, HASH, 9)
+        self.put(self.pin("now", 2))
+        self.assertEqual(len(state.get_all(last)["pins"]["value"]), 1)
+
+    def test_a_copy_of_the_old_version_keeps_its_own_pins(self):
+        later = "aabbccddeeff"
+        self.put(self.pin("a"))
+        state.inherit_local(HASH, later, 9, superseded=False)
+        self.put({"removed": "a", "ts": 300})
+        self.assertEqual([p["id"] for p in state.get_all(later)["pins"]["value"]], ["a"])
+
+    def test_a_middle_version_opened_on_its_own_leaves_the_chain(self):
+        middle, last = "aabbccddeeff", "ffeeddccbbaa"
+        state.inherit_local(HASH, middle, 9)
+        state.inherit_local(middle, last, 4)
+        state.inherit_local(None, middle, 9)
+        self.put(self.pin("late", page=8))
+        self.assertNotIn("pins", state.get_all(middle))
+        self.assertEqual(state.get_all(last)["pins"]["value"][0]["page"], 4)
+
+    def test_a_return_to_the_middle_version_is_where_the_first_one_leads(self):
+        middle, last = "aabbccddeeff", "ffeeddccbbaa"
+        state.inherit_local(HASH, middle, 9)
+        state.inherit_local(middle, last, 4)
+        state.inherit_local(last, middle, 9, superseded=False)  # a copy still shows the last one
+        self.put(self.pin("late"))
+        self.assertIn("pins", state.get_all(middle))
+        self.assertNotIn("pins", state.get_all(last))
+
+    def test_a_pin_without_a_number_a_name_or_a_time_is_refused(self):
+        for bad in ({"page": 1, "ts": 1}, {"number": 1, "page": 1}, {"number": 0, "ts": 1}, {"removed": "a"},
+                    {"id": "x" * 41, "number": 1, "ts": 1}, {"id": [], "number": 1, "ts": 1}, "1"):
+            with self.subTest(bad), self.assertRaises(state.InvalidState):
+                state.put(HASH, "pins", [bad], 1)
+
+
+class HeldConnectionTest(StateTestCase):
+    def test_a_save_does_not_end_with_a_write_back_of_the_whole_log(self):
+        state.put(HASH, "zoom", 1, 1)
+        log = pathlib.Path(str(state.DB_PATH) + "-wal")
+        size = log.stat().st_size  # closing the last connection would delete it
+        state.put(HASH, "zoom", 2, 2)
+        self.assertGreaterEqual(log.stat().st_size, size)
 
 
 class LastWriterWinsTest(StateTestCase):

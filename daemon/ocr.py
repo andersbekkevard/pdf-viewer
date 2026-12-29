@@ -30,6 +30,7 @@ import hashlib
 import heapq
 import itertools
 import json
+import logging
 import os
 import pathlib
 import platform
@@ -41,6 +42,8 @@ import time
 from typing import Callable
 
 import pdfium_doc
+
+log = logging.getLogger("pdfv.ocr")
 
 # Bump when recognition or line building changes: cached results under
 # another version are ignored (and can be deleted).
@@ -190,7 +193,7 @@ def _line_chars(observation: dict, rotation: int, page_w: float, page_h: float) 
         usable = not any(b[2 + along] - b[along] > 0.9 * line_len for b in boxes)
     chars: list[tuple] = []
     if usable:
-        for i, (word, box) in enumerate(zip(words, boxes)):
+        for i, (word, box) in enumerate(zip(words, boxes, strict=True)):
             if i:
                 chars.append((" ", None))
             letters = list(word["t"])
@@ -551,6 +554,7 @@ class OcrQueue:
             try:
                 self._run(key, page, priority > VISIBLE)
             except Exception as exc:  # one page failing must not stop the queue
+                log.warning("text recognition failed: page %s of %s", page, key, exc_info=True)
                 error = f"{type(exc).__name__}: {exc}"[:300]
             with self._cond:
                 self._running.discard(job)

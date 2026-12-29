@@ -17,7 +17,7 @@ the retirement of that engine. The reader is the only way a document is shown.
 | `POST /extension/wake` | A tab is on its way to a PDF: idle workers page their memory back in. |
 | `GET /read?path=<file>` | Registers the local PDF under its content hash and redirects to `/r/<hash>/`. The file is read in place. |
 | `GET /read?url=<url>`, `GET /read-raw?<url>` | Downloads the PDF once into `<hash>/_source/`, registers it and redirects. |
-| `GET /r/<hash>/<slug>` | The same shell at its titled address. The shell replaces `/r/<hash>/` (and the `_open` query) in the address bar with `/r/<hash>/<slug>`, the document title in lower-case hyphenated words (`reader.slug`); any slug serves the shell, so an address survives a rename. |
+| `GET /r/<hash>/<slug>` | The same shell at its titled address. The shell replaces `/r/<hash>/` (and the `_open` query) in the address bar with `/r/<hash>/<slug>`, the document title in lower-case hyphenated words (`markup.slug`); any slug serves the shell, so an address survives a rename. |
 | `GET /r/<hash>/icon` | The tab icon: a 64 px square cut from the centre of the first figure in the first four pages (PNG, `pdfium_doc.figure_icon`, cached as `<hash>/reader/icon-v<N>.png`), else a monogram of the title's first letter on a colour taken from the hash (SVG). A figure is a cluster of touching images, forms and paths, at least 20 % of the page wide and 4 % of its area, not dense with text. |
 | `GET /download?hash=<hash>` | Downloads the PDF revision backing the reader as an attachment, using the library name with a `.pdf` extension. No refetch or conversion. |
 | `GET /r/<hash>/` | The reader shell (HTML). Served from `<hash>/reader/shell.html` once all text has been extracted; before that, built per request with text for a few pages (see [Loading](#loading)). |
@@ -346,11 +346,11 @@ without per-character Python calls. Lines outside the upright ASCII fast
 path retain the full scanner. The parity check compares every line and link
 with the Python implementation, including mixed fonts and rotated pages.
 
-`uv sync --directory daemon` builds the optional text module with the
+`uv sync --python 3.12 --directory daemon` builds the optional text module with the
 system C compiler. The daemon's `/healthz` reports `native_text`. When
 the module is missing or out of date, the worker uses the Python loop.
 After editing the text implementation, rebuild with
-`uv sync --directory daemon --reinstall-package daemon`. For comparison,
+`uv sync --python 3.12 --directory daemon --reinstall-package daemon`. For comparison,
 `PDF_VIEWER_PYTHON_TEXT=1` selects the Python loop even with a current build.
 
 ## Rasters
@@ -488,8 +488,7 @@ every page for native find; only raster ownership changes.
   evicts least-recently-used rasters to 80 % of `PDF_VIEWER_RASTER_CACHE_MB`
   as soon as a write takes it over.
 
-The [2026-11-12 performance follow-up](../bench/perf/RESULTS-2026-11-12.md)
-records generated-document zoom timings and memory experiments. Smaller raster
+In the performance follow-up of 2026-11-12, smaller raster
 bands and local blob fetching did not reliably reduce footprint and were
 reverted; the percentage margins above remain unchanged.
 
@@ -543,8 +542,8 @@ scan that cannot be recognized.
 
 **Where results live.** `<hash>/reader/ocr/v<OCR_VERSION>/<page>.json`,
 written once per page and never redone while `OCR_VERSION` (in `ocr.py`)
-stays the same and the source path, mtime, size and TEXT_LAYER_VERSION match;
-bump OCR_VERSION when recognition or line building changes. A page
+stays the same and the source path, mtime, size and `OCR_TEXT_VERSION` match.
+`daemon/tests/test_versions.py` asks for a decision when recognition or line building changes. A page
 that fails is reported `failed` and not retried until the daemon restarts.
 
 **Limits.** About 0.6 s per page on this Mac (median over 122 scanned corpus
@@ -584,12 +583,13 @@ cannot recreate the entry.
 - Code that reads text from the DOM must allow for pages that have none yet
   (`documentModel.isTextPending`), or wait for them with
   `readerText.whenLoaded(from, to)` as `:yank` does.
-- Derived files under `<hash>/reader/` can be deleted at any time. Bump
-  `SHELL_VERSION` in `daemon/reader.py` when the markup changes and
-  `TEXT_LAYER_VERSION` in `daemon/pdfium_doc.py` when the text model changes;
-  either rebuilds cached shells and text ranges. Bump `RASTER_VERSION` in
-  `daemon/reader.py` when the same page would be drawn differently. Both are also invalidated by
-  a change of the source file's mtime or size; the shell also by the title.
+- Derived files under `<hash>/reader/` can be deleted at any time. Shells and
+  text ranges carry `TEXT_VERSION` (`daemon/markup.py`), a digest of the code
+  that writes them, so any edit there rebuilds them. Page images, icons and
+  recognized text are slower to make and keep versions set by hand:
+  `daemon/tests/test_versions.py` fails when the code behind one changes until
+  someone has decided whether to raise it. All of them also depend on the
+  source file's mtime and size, the shell on the title too.
 
 ## Measuring it
 
@@ -639,18 +639,9 @@ in 4.95–5.13 seconds, clamping position and marks to page 2. Preference off/on
 zero page errors, and no further polling after tab close passed. Exact proof:
 
 ```
-source scripts/lib/playwright.sh
-resolve_playwright
-NODE_PATH="$PW_NODE_PATH" node daemon/tests/verify_local_reload.cjs
-uv run --directory daemon python -m unittest discover -s tests
-scripts/verify-extension.sh
-scripts/verify-vimium.sh --engine reader
+scripts/verify-local-reload.sh
+scripts/verify-extension.sh --local
 ```
-
-The local proof requires an already-running scratch reader on port 7444 (override
-with `PDFV_TEST_BASE`), never the personal daemon. The extension harness passed
-all 9 checks and the real-Vimium harness all 49 checks. The owner's real
-extension profile was not touched.
 
 ## Selection and reading order verification
 
@@ -694,7 +685,7 @@ rotated lines and unbalanced side groups, which is where copy similarity
 fell. Details and counts are in `docs/reader-text-selection-report.md`.
 
 Do not turn the flag on for normal reading. Experimental extraction uses a
-different `TEXT_LAYER_VERSION`, so a cache built with the flag cannot be
+different `TEXT_VERSION`, so a cache built with the flag cannot be
 reused as the default layer. See `bench/reader/README.md` for the order
 diagnostics. The lane-inversion count does not judge a jump from one column
 to the next.

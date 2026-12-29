@@ -38,13 +38,13 @@ export function createFocusRouting(core) {
     function setScrollFocus(kind) { body.setAttribute('data-scroll-focus', kind); }
     function isSidebarShown() { return body.classList.contains('sidebar-shown'); }
     function dispatchActivation(el) {
-        try { el.dispatchEvent(new Event('DOMActivate', { bubbles: true, cancelable: true })); } catch (e) {}
-        try { el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); } catch (e) {}
+        el.dispatchEvent(new Event('DOMActivate', { bubbles: true, cancelable: true }));
+        el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     }
     function activate(el, kind) {
         if (!el) return;
         if (kind) setScrollFocus(kind);
-        try { el.focus({ preventScroll: true }); } catch (e) { try { el.focus(); } catch (e2) {} }
+        el.focus({ preventScroll: true });
         dispatchActivation(el);
     }
     // Handing j/k back to the PDF. The synthetic click can make the
@@ -58,9 +58,7 @@ export function createFocusRouting(core) {
             && (!sel.isCollapsed || !!press && press.shiftKey);
         setScrollFocus('main');
         dispatchActivation(main);
-        try {
-            if (!kept && sel && sel.rangeCount > 0) sel.removeAllRanges();
-        } catch (e) {}
+        if (!kept && sel && sel.rangeCount > 0) sel.removeAllRanges();
     }
     function activateSidebar() {
         activate(document.getElementById('pdf2html-sidebar-body'), 'sidebar');

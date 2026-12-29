@@ -363,13 +363,14 @@ class CacheCatalog:
                 if before != self.local_stamp(path):
                     raise InvalidCatalogInput("local PDF changed during validation; retry shortly")
                 hash_ = self._content_hash(snapshot)
-                inherit_state = previous and previous != hash_ and self._mapping(hash_) is None
+                successor = bool(previous) and previous != hash_ and self._mapping(hash_) is None
                 dest = self.root / hash_ / "_source" / "source.pdf"
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 if not dest.exists():
                     snapshot.replace(dest)
-                if inherit_state:
-                    inherit(previous, hash_, len(pages))
+                refs_left = self._other_refs(previous, old, source) if previous and previous != hash_ else []
+                inherit(previous if previous != hash_ else None, hash_, len(pages),
+                        copy=successor, superseded=successor and not refs_left)
                 # A new version of this path keeps the name chosen with :rename.
                 manifest = self.register(hash_, source, self._chosen_name(old) or path.stem)
                 # Track each browser-visible local alias independently.
@@ -380,12 +381,7 @@ class CacheCatalog:
                 manifest.setdefault("local_stamps", {})[source] = before
                 self._write_manifest(hash_, manifest)
                 if previous and previous != hash_:
-                    old = dict(old)
-                    refs = [r for r in old.get("source_refs", [old.get("source_ref")]) if r and r != source]
-                    # A legacy TSV reference is an independent source too.
-                    mapping = self._tsv_mappings().get(previous)
-                    if mapping and mapping.source_ref != source and mapping.source_ref not in refs:
-                        refs.append(mapping.source_ref)
+                    old, refs = dict(old), refs_left
                     if refs:
                         chosen = self._chosen_name(old)
                         old.update(source_ref=refs[-1], source_refs=refs)
@@ -400,6 +396,15 @@ class CacheCatalog:
                         self.activity.move(previous, hash_)
                         self.delete(previous)
                 return hash_, before, (dest, pages)
+
+    def _other_refs(self, hash_: str, manifest: dict, source: str) -> list[str]:
+        """What else opens this version, once `source` no longer does."""
+        refs = [r for r in manifest.get("source_refs", [manifest.get("source_ref")]) if r and r != source]
+        # A legacy TSV reference is an independent source too.
+        mapping = self._tsv_mappings().get(hash_)
+        if mapping and mapping.source_ref != source and mapping.source_ref not in refs:
+            refs.append(mapping.source_ref)
+        return refs
 
     @classmethod
     def _chosen_name(cls, manifest: dict) -> Optional[str]:

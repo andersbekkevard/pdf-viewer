@@ -393,7 +393,7 @@ export function createSearch(core) {
 
         var root = documentModel.container();
         var delta = scrollOff.deltaForRect(range.getBoundingClientRect());
-        if (root && Math.abs(delta) >= 1) root.scrollBy({ top: delta, behavior: 'smooth' });
+        if (root && Math.abs(delta) >= 1) documentModel.scrollBy(delta, true);
 
         // Promote the active range to a real browser Selection so Vimium's V
         // and ⌘C work immediately after Enter — no Esc-to-promote detour.

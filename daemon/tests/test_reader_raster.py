@@ -18,8 +18,9 @@ from PIL import Image, ImageChops
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-import reader  # noqa: E402
-from test_reader import _pdf  # noqa: E402
+import markup
+import reader
+from test_reader import _pdf
 
 TWO_PAGES = _pdf([
     b"<< /Type /Catalog /Pages 2 0 R >>",
@@ -47,7 +48,7 @@ def _filled_form() -> bytes:
 class LandingWidthTest(unittest.TestCase):
     def test_wide_slides_fit_half_a_screen(self):
         """The first image has the width the overlay's auto-fit shows."""
-        self.assertEqual(reader.landing_width([(1920, 1080)], 0, 740, 1), 629)
+        self.assertEqual(markup.landing_width([(1920, 1080)], 0, 740, 1), 629)
 
 
 class FormTest(unittest.TestCase):
@@ -122,7 +123,7 @@ class PngTest(unittest.TestCase):
                         max_workers=1, initializer=initialize, mp_context=multiprocessing.get_context('spawn')) as pool:
                     results.append(pool.submit(reader.pdfium_doc.render_png, str(path), 0, 600).result(timeout=15))
                     lines = pool.submit(reader.pdfium_doc.page_text, str(path), 0).result(timeout=15)
-                    self.assertIn('Stamp', reader.page_body(lines, []))
+                    self.assertIn('Stamp', markup.page_body(lines, []))
             self.assertEqual(results[0], results[1])
             self.assertEqual(list(root.iterdir()), [path])
 

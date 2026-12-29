@@ -149,7 +149,7 @@ export function createScrollOff(core) {
                 var delta = deltaForRect(rect);
                 if (Math.abs(delta) < 1) return;
                 var now = performance.now();
-                root.scrollBy({ top: delta, behavior: now - lastScrollTs < RAPID_WINDOW_MS ? 'instant' : 'smooth' });
+                documentModel.scrollBy(delta, now - lastScrollTs >= RAPID_WINDOW_MS);
                 lastScrollTs = now;
             });
         });

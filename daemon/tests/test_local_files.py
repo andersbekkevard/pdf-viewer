@@ -5,13 +5,12 @@ import pathlib
 import tempfile
 import unittest
 from unittest.mock import patch
-from urllib.parse import urlsplit, parse_qs
 from fastapi import HTTPException
 from starlette.requests import Request
 import main
 import state
 import visits
-from catalog import CacheCatalog, InvalidCatalogInput
+from catalog import CacheCatalog
 from reader import Reader
 from test_reader import _pdf
 
@@ -55,6 +54,52 @@ class LocalFiles(unittest.TestCase):
         self.assertEqual(state.get_all(new)['marks']['value']['a']['page'], 2)
         self.assertEqual(state.get_all(new)['zoom']['value'], '1.5')
         self.assertFalse((self.catalog.root / old).exists())
+
+    def test_a_pin_saved_while_the_old_version_goes_reaches_the_new_one(self):
+        def pin(name):
+            return {'id': name, 'number': 1, 'page': 1, 'ts': 1}
+        old = self.open()
+        delete = self.catalog.delete
+
+        def saved_meanwhile(hash_):
+            state.put(hash_, 'pins', [pin('during')], 1)
+            return delete(hash_)
+        self.path.write_bytes(pdf(2))
+        with patch.object(self.catalog, 'delete', saved_meanwhile):
+            new = self.open()
+        state.put(old, 'pins', [pin('after')], 1)
+        self.assertEqual({p['id'] for p in state.get_all(new)['pins']['value']}, {'during', 'after'})
+
+    def test_a_draft_replaced_by_a_document_already_here_leaves_that_one_alone(self):
+        draft = self.open()
+        reference = self.root / 'reference.pdf'
+        reference.write_bytes(pdf(2))
+        known = self.open(reference)
+        state.put(known, 'marks', {'a': {'page': 2, 'ts': 1}}, 1)
+        self.path.write_bytes(pdf(2))
+        self.assertEqual(self.open(), known)
+        state.put(draft, 'marks', {'a': {'page': 1, 'ts': 2}}, 2)
+        self.assertEqual(state.get_all(known)['marks']['value']['a']['page'], 2)
+
+    def test_a_copy_of_the_old_version_keeps_its_state_to_itself(self):
+        def pins(hash_):
+            return [p['id'] for p in state.get_all(hash_)['pins']['value'] if 'id' in p]
+        copy = self.root / 'copy.pdf'
+        copy.write_bytes(self.path.read_bytes())
+        shared = self.open()
+        self.assertEqual(self.open(copy), shared)
+        state.put(shared, 'pins', [{'id': 'a', 'number': 1, 'page': 1, 'ts': 1}], 1)
+        self.path.write_bytes(pdf(2))
+        new = self.open()
+        state.put(shared, 'pins', [{'removed': 'a', 'ts': 2}], 2)
+        self.assertEqual((pins(shared), pins(new)), ([], ['a']))
+        # The last file with those bytes changes as well, and then one has them again.
+        copy.write_bytes(pdf(3))
+        third = self.open(copy)
+        copy.write_bytes(pdf(4))
+        self.assertEqual(self.open(copy), shared)
+        state.put(shared, 'pins', [{'id': 'b', 'number': 1, 'page': 1, 'ts': 3}], 3)
+        self.assertEqual((pins(shared), pins(third)), (['b'], []))
 
     def test_a_new_version_keeps_its_name_and_reading_history(self):
         with patch.object(visits, 'DB_PATH', self.root / 'visits.db'):
@@ -131,6 +176,10 @@ class LocalFiles(unittest.TestCase):
         self.assertEqual(snapshot.read_bytes(), original)
         self.assertEqual(main.local_file_check(str(self.path), stamp)['status'], 'changed')
         self.assertEqual(main.local_file_current(old)['path'], str(self.path))
+        self.open()  # the new version replaces the entry
+        with self.assertRaises(HTTPException) as gone:
+            main.local_file_current(old)
+        self.assertEqual(gone.exception.status_code, 404)
 
     def test_a_touched_or_identically_saved_file_is_not_a_new_version(self):
         old = self.open()

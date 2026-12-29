@@ -9,11 +9,11 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-import main  # noqa: E402
-import pdfium_doc  # noqa: E402
-import reader  # noqa: E402
-from catalog import CacheCatalog  # noqa: E402
-from tests.test_reader import _pdf  # noqa: E402
+import main
+import pdfium_doc
+import markup
+from catalog import CacheCatalog
+from tests.test_reader import _pdf
 
 
 def _page_pdf(content: bytes) -> bytes:
@@ -108,30 +108,30 @@ class TitleTest(unittest.TestCase):
 
 class AddressTest(unittest.TestCase):
     def test_slug(self):
-        self.assertEqual(reader.slug("Scaling Discovery Requires Forgetting"), "scaling-discovery-requires-forgetting")
-        self.assertEqual(reader.slug("Auditable Human–Agent Teams: X-Ray Café"), "auditable-human-agent-teams-x-ray-cafe")
-        self.assertEqual(reader.slug("∑∏"), "")
-        self.assertEqual(reader.slug("OCR"), "ocr-pdf")
+        self.assertEqual(markup.slug("Scaling Discovery Requires Forgetting"), "scaling-discovery-requires-forgetting")
+        self.assertEqual(markup.slug("Auditable Human–Agent Teams: X-Ray Café"), "auditable-human-agent-teams-x-ray-cafe")
+        self.assertEqual(markup.slug("∑∏"), "")
+        self.assertEqual(markup.slug("OCR"), "ocr-pdf")
         for route in main.app.routes:  # a title must not land on a route of its own document
             if name := re.fullmatch(r"/r/\{hash_\}/([a-z]+)", getattr(route, "path", "")):
-                self.assertNotEqual(reader.slug(name[1]), name[1])
+                self.assertNotEqual(markup.slug(name[1]), name[1])
 
     def test_a_long_title_is_cut_at_a_word(self):
-        out = reader.slug("The Optimizer Is the Agent: Reasoning-Driven Search across Prompts, Programs, "
+        out = markup.slug("The Optimizer Is the Agent: Reasoning-Driven Search across Prompts, Programs, "
                           "and ML Workflows")
-        self.assertLessEqual(len(out), reader.SLUG_MAX_LEN)
+        self.assertLessEqual(len(out), markup.SLUG_MAX_LEN)
         self.assertFalse(out.endswith("-"))
         self.assertTrue("reasoning-driven-search-across-prompts".startswith(out[len("the-optimizer-is-the-agent-"):][:5]))
 
     def test_shell_puts_the_titled_address_and_icon_in_the_head(self):
-        markup = reader.shell_html("abcdef0123456789", "Scaling Discovery", [(612, 792)], [], ["<div></div>"])
-        self.assertIn('"/r/abcdef0123456789/scaling-discovery"', markup)
-        self.assertIn('href="/r/abcdef0123456789/icon?v=', markup)
+        html = markup.shell_html("abcdef0123456789", "Scaling Discovery", [(612, 792)], [], ["<div></div>"])
+        self.assertIn('"/r/abcdef0123456789/scaling-discovery"', html)
+        self.assertIn('href="/r/abcdef0123456789/icon?v=', html)
 
     def test_monogram(self):
-        svg = reader.monogram_svg("attention is all you need", "abc")
+        svg = markup.monogram_svg("attention is all you need", "abc")
         self.assertIn(">A</text>", svg)
-        self.assertNotEqual(reader.monogram_svg("A", "abc"), reader.monogram_svg("A", "abd"))
+        self.assertNotEqual(markup.monogram_svg("A", "abc"), markup.monogram_svg("A", "abd"))
 
 
 if __name__ == "__main__":

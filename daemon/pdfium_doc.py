@@ -19,9 +19,11 @@ import concurrent.futures
 import ctypes
 import functools
 import io
+import itertools
+import logging
 import math
-import re
 import os
+import re
 import statistics
 import struct
 import unicodedata
@@ -37,6 +39,12 @@ if cython.compiled:
 import pypdfium2 as pdfium
 import pypdfium2.raw as raw
 
+log = logging.getLogger("pdfv.pdfium")
+
+# What pypdfium2 raises for a damaged object of an otherwise readable PDF: the
+# object is left out. Anything else is a mistake in this code, and shows.
+BAD_OBJECT = (pdfium.PdfiumError, ArithmeticError, LookupError, ValueError)
+
 # A horizontal gap wider than this many line heights starts a new segment
 # (table columns, a running head and its page number). Word spaces in
 # justified text stay well below it.
@@ -45,8 +53,10 @@ SEGMENT_GAP_EM = 1.0
 # belong to another line, even when PDFium reports no line break.
 LINE_DRIFT_EM = 0.7
 GEOMETRIC_TEXT_ORDER = os.environ.get("PDF_VIEWER_GEOMETRIC_TEXT_ORDER") == "1"
-# Experimental and default extraction must never share a text/shell cache.
-TEXT_LAYER_VERSION = 8 if GEOMETRIC_TEXT_ORDER else 6
+# Part of the stamp on stored OCR results, which leave out text the page
+# already has. Redoing them takes minutes per book, so this changes by hand,
+# only when that text changes for scans (tests/test_versions.py asks).
+OCR_TEXT_VERSION = 8 if GEOMETRIC_TEXT_ORDER else 6
 
 # The text layer is laid out in a fallback font and fitted to each segment's
 # width. The closer the fallback's proportions are to the document's font, the
@@ -106,8 +116,8 @@ def warm_standard_fonts():
             font = raw.FPDFText_LoadStandardFont(pdf, b"Times-Roman")
             if font:
                 raw.FPDFFont_Close(font)
-    except Exception:
-        pass  # Optional. A failed warmup must not break the process pool.
+    except Exception:  # optional: a failed warmup must not break the process pool
+        log.warning("font warmup failed", exc_info=True)
 
 
 def _wake_pdf() -> bytes:
@@ -135,8 +145,8 @@ def wake() -> None:
             finally:
                 page.close()
             _render(pdf, 0, 1632, "png", None)
-    except Exception:
-        pass  # Optional, like the font warmup.
+    except Exception:  # optional, like the font warmup
+        log.warning("worker warmup failed", exc_info=True)
 
 
 @functools.lru_cache(maxsize=6)
@@ -179,7 +189,7 @@ def metadata(path: str) -> dict:
     out: dict = {}
     try:
         info = pdf.get_metadata_dict(skip_empty=True)
-    except Exception:
+    except BAD_OBJECT:
         info = {}
     for source, key in (("Title", "title"), ("Author", "author"), ("Subject", "subject"),
                         ("Keywords", "keywords"), ("Producer", "producer"), ("Creator", "creator")):
@@ -347,7 +357,7 @@ def _figure_box(page: pdfium.PdfPage) -> tuple[float, float, float, float] | Non
             continue
         try:
             x, y, w, h = _box(affine, *obj.get_bounds())
-        except Exception:
+        except BAD_OBJECT:
             continue
         x0, y0, x1, y1 = max(0.0, x), max(0.0, y), min(width, x + w), min(height, y + h)
         if x1 - x0 < 3 or y1 - y0 < 3:
@@ -473,7 +483,7 @@ def _outline(pdf: pdfium.PdfDocument, key: tuple[str, int, int] | None = None) -
     out = []
     try:
         items = list(pdf.get_toc(max_depth=12))
-    except Exception:
+    except BAD_OBJECT:
         return out
     named = []
     for item in items:
@@ -485,10 +495,10 @@ def _outline(pdf: pdfium.PdfDocument, key: tuple[str, int, int] | None = None) -
                 continue
             named.append((index, _dest_points(dest)))
             out.append({"level": item.level, "title": title or "", "page": index + 1, "x": None, "y": None})
-        except Exception:
+        except BAD_OBJECT:
             continue
     affines = _outline_affines(pdf, key, [index for index, points in named if points])
-    for entry, (index, points) in zip(out, named):
+    for entry, (index, points) in zip(out, named, strict=True):
         if points:
             entry["x"], entry["y"] = _page_px(affines[index], points)
     return out
@@ -527,7 +537,7 @@ def _outline_affines(pdf: pdfium.PdfDocument, key, indices: list[int]) -> dict[i
         plain = True
         for index in samples:
             exact = _page_affine(key, index)
-            plain = plain and all(abs(a - b) < 0.01 for a, b in zip(exact, affines[index]))
+            plain = plain and all(abs(a - b) < 0.01 for a, b in zip(exact, affines[index], strict=True))
         if not plain:
             for index in group:
                 affines[index] = _page_affine(key, index)
@@ -569,7 +579,7 @@ def _direction(boxed: list[tuple]) -> int:
     if len(boxed) < 2:
         return 0
     votes = [0, 0, 0, 0]
-    for a, b in zip(boxed, boxed[1:]):
+    for a, b in itertools.pairwise(boxed):
         ax0, ay0, ax1, ay1 = a[1:5]
         bx0, by0, bx1, by1 = b[1:5]
         dx = (bx0 + bx1) / 2 - (ax0 + ax1) / 2
@@ -926,7 +936,7 @@ def reading_order(lines: list[dict]) -> list[dict]:
                     return order(left, depth + 1) + order(rest, depth + 1)
             edge = max(edge, right(by_x[i]))
         # At the same y, x-only sorting would scramble tables/equations.
-        if any(b["y"] < a["y"] + a["h"] * .7 for a, b in zip(by_y, by_y[1:])):
+        if any(b["y"] < a["y"] + a["h"] * .7 for a, b in itertools.pairwise(by_y)):
             return sorted(group, key=lambda line: stream_index[id(line)])
         return by_y
 
@@ -946,7 +956,7 @@ def page_text(path: str, index: int) -> list[dict]:
 if cython.compiled:
     @cython.cfunc
     @cython.locals(api=ScanAPI, handle=cython.p_void, start=cython.int, count=cython.int,
-                   i=cython.int, code=cython.uint, n=cython.int, box=ScanRect, lines=list, m=TitleMatrix,
+                   i=cython.int, code=cython.uint, n=cython.int, lines=list,
                    level=cython.double,
                    ox=cython.double, oy=cython.double, gap=cython.double,
                    first=cython.double, x=cython.double, end=cython.double,
@@ -959,6 +969,8 @@ if cython.compiled:
         change or long run restarts that whole line through the general path.
         No Python tuple or intermediate list per character on a hit.
         """
+        box = cython.declare(ScanRect)
+        m = cython.declare(TitleMatrix)
         text = cython.declare(cython.char[1024])
         indices = cython.declare(cython.int[1024])
         n = 0
@@ -1162,48 +1174,33 @@ def _page_lines(page: pdfium.PdfPage, affine: tuple) -> list[dict]:
         textpage.close()
 
 
-def pages_text(path: str, start: int, stop: int) -> list[list[dict]]:
-    """Text of pages [start, stop). A page that fails yields an empty list."""
-    out = []
-    for index in range(start, stop):
-        try:
-            out.append(page_text(path, index))
-        except Exception:
-            out.append([])
-    return out
+class PageLayer(NamedTuple):
+    lines: list[dict]
+    links: list[dict]
+    failed: bool
 
 
-def pages_layer(path: str, start: int, stop: int) -> list[tuple[list[dict], list[dict]]]:
-    """(text lines, links) of pages [start, stop), each page loaded once.
-
-    The same values as pages_text and pages_links; a part that fails
-    yields an empty list."""
+def pages_layer(path: str, start: int, stop: int) -> list[PageLayer]:
+    """Text lines and links of pages [start, stop), each page loaded once. A
+    page whose text or links cannot be read is logged and says so: an empty
+    page and a lost one look the same to a reader who searches."""
     key = _doc_key(path)
     pdf = _open(*key)
     out = []
     for index in range(start, stop):
+        lines, links, failed = [], [], False
         try:
             page = pdf[index]
-        except Exception:
-            out.append(([], []))
-            continue
-        try:
             try:
                 affine = _page_affine(key, index, page)
-            except Exception:
-                out.append(([], []))
-                continue
-            try:
                 lines = _page_lines(page, affine)
-            except Exception:
-                lines = []
-            try:
                 links = _page_links(pdf, key, page, affine)
-            except Exception:
-                links = []
-            out.append((lines, links))
-        finally:
-            page.close()
+            finally:
+                page.close()
+        except Exception:
+            log.exception("reader: could not read the text of page %d of %s", index + 1, os.path.basename(path))
+            failed = True
+        out.append(PageLayer(lines, links, failed))
     return out
 
 
@@ -1334,19 +1331,8 @@ def _page_links(pdf: pdfium.PdfDocument, key: tuple[str, int, int], page: pdfium
                 else:
                     continue
             out.append(item)
-        except Exception:
+        except BAD_OBJECT:
             continue
-    return out
-
-
-def pages_links(path: str, start: int, stop: int) -> list[list[dict]]:
-    """Links of pages [start, stop). A page that fails yields an empty list."""
-    out = []
-    for index in range(start, stop):
-        try:
-            out.append(page_links(path, index))
-        except Exception:
-            out.append([])
     return out
 
 
@@ -1379,7 +1365,7 @@ def page_image_coverage(path: str, index: int) -> float:
                 continue
             try:
                 left, bottom, right, top = obj.get_bounds()
-            except Exception:
+            except BAD_OBJECT:
                 continue
             x, y, w, h = _box(affine, left, bottom, right, top)
             x0, y0 = max(0.0, x), max(0.0, y)
@@ -1389,17 +1375,6 @@ def page_image_coverage(path: str, index: int) -> float:
         return min(1.0, covered / (width * height))
     finally:
         page.close()
-
-
-def pages_image_coverage(path: str, indices: list[int]) -> list[float]:
-    """Image coverage of the given 0-based pages. A page that fails yields 0."""
-    out = []
-    for index in indices:
-        try:
-            out.append(page_image_coverage(path, index))
-        except Exception:
-            out.append(0.0)
-    return out
 
 
 # ----------------------------------------------------------------------------
@@ -1541,8 +1516,8 @@ def _render(pdf, index, width_px, fmt, tile):
     # with the form environment. A page loaded first came out without them.
     try:
         pdf.init_forms()
-    except Exception:
-        pass
+    except pdfium.PdfiumError:
+        log.warning("a form's fields are missing from its pages", exc_info=True)
     page = pdf[index]
     try:
         page_width, page_height = page.get_size()

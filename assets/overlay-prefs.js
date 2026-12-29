@@ -64,7 +64,7 @@ export function createPreferences(storage) {
     function set(name, value) {
         var s = spec(name);
         var before = get(name);
-        try { storage.setItem(s.key, s.format(value)); } catch (e) {}
+        try { storage.setItem(s.key, s.format(value)); } catch (e) { /* storage full or blocked: the caller gets the old value back */ }
         var after = get(name);
         if (after !== before) (listeners[name] || []).forEach(function (fn) { fn(after); });
         return after;
