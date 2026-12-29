@@ -62,7 +62,7 @@ def _bare(node: ast.stmt) -> str:
         body = getattr(inner, "body", None)
         if isinstance(inner, (ast.FunctionDef, ast.ClassDef)) and ast.get_docstring(inner) is not None:
             inner.body = body[1:] or [ast.Pass()]
-    return ast.unparse(node)
+    return ast.dump(node)  # ast.unparse differs between releases of 3.12
 
 
 def digest(entries: tuple[str, ...], files: tuple[str, ...]) -> str:
