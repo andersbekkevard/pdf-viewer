@@ -9,25 +9,25 @@ was used. Work is local on `t3/reader-text-selection-order`; no push or PR.
 
 ## Findings
 
-- **pdfv-yg1.7:** real mouse drags from a line into the left margin, column gap,
+- **Drags into margins and gaps:** real mouse drags from a line into the left margin, column gap,
   paragraph gap and below the final text on single/two-column pages stay local
   on the unmodified reader. The earlier apparent empty-selection failure was a
   test artifact: a fresh press within an existing selection can initiate native
   drag-and-drop. Clear that selection before each independent drag. Experiments
   with an end-of-content hit area, inline spans and `user-select` changes were
   removed; no text-layer CSS/markup workaround is shipped.
-- **pdfv-yg1.10:** real Vimium trusted `j`/`k` cross a page boundary, and `j`
+- **Vimium line motion:** real Vimium trusted `j`/`k` cross a page boundary, and `j`
   crosses a column break and figure gap. No stuck reader boundary reproduced.
   The checks extend the existing real Vimium harness, rather than emulating
   Vimium through page key listeners. Its scratch extension rule-count assertion
   was stale after the extension's content-type rule was added; it now expects
   the two existing daemon origins. `PDFV_PORT` selects an isolated test port.
-- **pdfv-yg1.9:** after `window.find`, scrolling to 800 px and re-announcing the
+- **Scrolling after find:** after `window.find`, scrolling to 800 px and re-announcing the
   same selection following Enter returned to 0 px before the fix. After the
   fix it stays at 800 px. `overlay-scrolloff.js` now requires a changed focus
   node/offset before following. Search's deliberate Enter/n/N moves and Vimium
   visual/caret motion retain their existing scrolling and suppression.
-- **pdfv-yg1.18:** the XY prototype splits horizontal empty bands, then persistent
+- **Reading order:** the XY prototype splits horizontal empty bands, then persistent
   x gutters, and sorts disjoint upright lines in a column vertically. Ambiguous
   overlaps keep stream order; rotated stamps follow the body; RTL pages retain
   their original order. Recursion is bounded. No line's characters, segments,
@@ -181,6 +181,6 @@ copy-mismatch documents still fail the rollout gate. Synthetic two/three-column
 inversions remain 28/84 → 0/0, including independent caption/footnote/stamp
 ordering assertions. Table and RTL pages retain their extracted order.
 
-Beads `.7`, `.10` and `.9` were closed with the scoped reader evidence and
-limitations above. `.18` is open with the corrected prototype's failed gate.
+The first three are done, with the evidence and limitations above. Reading
+order stays open: the corrected prototype fails its gate.
 The scratch daemon on 7449 is stopped. Nothing was pushed.

@@ -3,8 +3,8 @@
 **Status**: Closed (2026-11-11). The raster-plus-transparent-text design (§4)
 became the reader (ADR 0014), then the default engine, and pdf2htmlEX was
 retired (ADR 0015). The text below is the plan as written, with pdf2htmlEX as
-the engine being measured; it is kept as history. Open follow-ups are beads
-under `pdfv-4ye` (zoom sharpness, memory) and `pdfv-yg1.18` (reading order).
+the engine being measured; it is kept as history. Open follow-ups (zoom
+sharpness, memory, reading order) are in `TODO.md`.
 
 This plan defines what "better" means for the viewer, how to measure it, which
 structural change is most likely to move every measure at once, and how to run
@@ -144,7 +144,7 @@ transparent, positioned text layer on top for selection, find, copy and Vimium.
   scale instead of upscaled; doubled letters and font substitution cannot occur
   because no text is painted by the browser.
 - **A2**: reading order comes from PDFium (or MuPDF) structured text rather than
-  pdf2htmlEX's drawing order, which addresses `pdfv-yg1.18`. Highlight geometry
+  pdf2htmlEX's drawing order, which addresses illogical text order. Highlight geometry
   becomes approximate per line, as in pdf.js; the bench must show it is at
   least as good as the current per-glyph spans.
 - **A3**: from 6–30 s plus a manual Raycast step to roughly the time to
@@ -159,7 +159,7 @@ transparent, positioned text layer on top for selection, find, copy and Vimium.
   project is published as open source.
 - **A8**: every PDF can open in the custom viewer, so coverage is limited only
   by what the extension can intercept.
-- Scanned PDFs (the OCR note in `anders.md`, `pdfv-j6j`) become a second text
+- Scanned PDFs (the OCR note in `anders.md`) become a second text
   source in the same text-layer format, for example from macOS Vision, with no
   change to painting.
 
@@ -258,7 +258,7 @@ way.
 
 Every T1 and T2 run writes a contact sheet of the 50 worst pages per axis
 (reference, candidate, difference image). A reviewing agent reads the sheets,
-groups failures by cause, and files beads. This is how corpus-scale problems
+groups failures by cause, and files work items. This is how corpus-scale problems
 become concrete work items instead of an average.
 
 ### What the bench cannot prove
@@ -276,7 +276,7 @@ a short manual checklist Anders runs at each gate (§7).
   result, decision. Reverted attempts are as useful to the next agent as kept
   ones.
 - **Outer loop (daily)**: full T1 on every axis, T2 overnight, gallery review,
-  new beads, and a short daily summary at the top of the experiment log.
+  new work items, and a short daily summary at the top of the experiment log.
 - **Rule against fooling ourselves**: a metric improvement that comes from
   changing the measurement does not count. Bench changes land separately,
   re-score the baseline, and are reviewed before product changes are compared
@@ -330,7 +330,7 @@ ratchet. One integrator agent owns merges and the baseline file.
 - **Bulk indexing and reconversion**: `index-directory*.sh` and
   `upgrade-cache.sh --mode=reconvert` exist because conversion is slow. Under
   on-demand rendering only text extraction is worth precomputing, for
-  cross-document search (`pdfv-yg1.14`).
+  cross-document search.
 - **The fixed-document memory harness**: `measure-viewer-memory.cjs` defaults
   to an AlgDat hash that is no longer cached. Fold its method (fresh browser,
   `footprint`) into the bench instead of maintaining it separately.
@@ -404,16 +404,15 @@ Paste this as the week's goal.
 > running, and are scheduled overnight when Anders is away; keep the Mac awake
 > for them. Record the time and machine state with each run.
 >
-> **Existing beads.** The rewrite makes some open beads obsolete or changes
-> them, notably `pdfv-yg1.1` (Cmd-F on large sections), `pdfv-yg1.7` and
-> `pdfv-yg1.9` (selection and native-find behavior), `pdfv-yg1.18` (logical
-> text order) and `pdfv-j6j` (scanned PDFs). Do not work on them on the old
-> architecture; note on each bead how the rewrite affects it.
+> **Existing work items.** The rewrite makes some of them obsolete or changes
+> them, notably Cmd-F on large sections, selection and native-find behavior,
+> logical text order and scanned PDFs. Do not work on them on the old
+> architecture.
 >
 > **Rules.** Every change goes through the ratchet: no axis may regress beyond
 > its noise band without a recorded trade that Anders accepts. Bench changes
 > land separately from product changes. Log every attempt in
-> `bench/experiments.md`. Use Beads for work items per `docs/ai-production.md`.
+> `bench/experiments.md`.
 > Run parallel streams in separate worktrees along the contracts in §7; one
 > integrator owns merges and `bench/baseline.json`.
 >

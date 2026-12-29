@@ -47,7 +47,7 @@ line's text: 51% of Shannon's text ink disappeared under a full-page selection.
 ## Decision
 
 Carry a small patch queue on the v2 build, in
-[`patches/pdf2htmlEX/`](../../patches/pdf2htmlEX/), applied to
+`patches/pdf2htmlEX/`, applied to
 `~/dev/external/pdf2htmlEX_v2/pdf2htmlEX/src`. A patched build reports
 `0.18.8.rc2+pdfv1` from `--version`, which `write-provenance.py` records in each
 entry's `meta.json`.
@@ -130,8 +130,8 @@ readability without changing the colour on paper.
 
 - [`docs/screenshots/text-fidelity-before-after.png`](../screenshots/text-fidelity-before-after.png) — Shannon page 2 and a page 1 selection, before and after, in the live viewer
 
-- [`patches/pdf2htmlEX/0001-text-fidelity.patch`](../../patches/pdf2htmlEX/0001-text-fidelity.patch)
-- [`scripts/measure-text-fidelity.cjs`](../../scripts/measure-text-fidelity.cjs) — pixel harness
+- `patches/pdf2htmlEX/0001-text-fidelity.patch` (in git history)
+- `scripts/measure-text-fidelity.cjs` (in git history) — pixel harness
 - [`docs/verification.md`](../verification.md) — when to run it
-- [`docs/pdf2htmlex-dom.md`](../pdf2htmlex-dom.md) — `.t` line box semantics
+- `docs/pdf2htmlex-dom.md` (in git history) — `.t` line box semantics
 - ADR 0011 (native build), ADR 0010 (light HTML keeps visible `.t` canonical)

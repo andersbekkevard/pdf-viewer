@@ -163,7 +163,7 @@ Homebrew tap:
   `~/.local/opt/pdf2htmlEX/{bin,share}` contract the pipeline depends on
   is unchanged.
 
-This is the fallback path from bead `pdfv-6el.1`. Encoding the full
+This is the fallback path. Encoding the full
 from-source build as a brew formula (so brew owns deps and arm64 rebuilds
 on any Mac) remains the preferred long-term shape; the relocatable bundle
 ships today and survives a `brew upgrade poppler` because its deps are
@@ -191,9 +191,9 @@ identity of the heavy tool changed (Docker image → native binary).
   engine (still holds; only the packaging changed)
 - [ADR 0004](0004-on-demand-docker-and-daemon-split.md) — Docker-compute
   half superseded here; daemon-independence half stands
-- [`docs/arm64-native-proposals.md`](../arm64-native-proposals.md) —
+- `docs/arm64-native-proposals.md` (in git history) —
   the survey that recommended Option 1; Option 2 shipped instead
-- [`docs/pdf2htmlex-dom.md`](../pdf2htmlex-dom.md) — the DOM contract that
+- `docs/pdf2htmlex-dom.md` (in git history) — the DOM contract that
   is the real parity target
 - `scripts/install-native-pdf2htmlex.sh` — copy-only installer into
   `~/.local/opt/pdf2htmlEX/`

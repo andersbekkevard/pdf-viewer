@@ -1,6 +1,22 @@
-Blocked and open items go here (docs/verification.md). The notes below are from before
-21 May 2026 and are kept as history. The Beads tracker is no longer used; what it held is
-in `.beads/issues.jsonl`.
+# To do
+
+The one list of open work. Take an item out when it is done; git keeps it.
+
+- A line that starts with one character and an exponent (`7⁹ text`, `x² + 1`) is three lines:
+  PDFium ends the line there, and `_join_rows` in `daemon/pdfium_doc.py` joins only pieces of the
+  same height. Joining raised pieces changes text on every page, so score it with `bench/reader/` first.
+- Highlights are about 2 px taller than the glyphs and drift along a line (IoU 0.82 against
+  PDFium's boxes, 0.94 along the line). Fit words near the viewport one by one.
+- A disabled local file opened through a symlink shows Chrome's viewer at a daemon address
+  instead of its own.
+- After a zoom step the page is sharp in about 200 ms; Chrome's viewer needs about 35 ms
+  (`bench/perf`, 11 November 2026).
+- The reader's tab uses about 1.9 times the memory of Chrome's viewer on text documents. The text
+  layer of every page has to stay for ⌘F.
+- Text order on pages with figures or columns: the prototype in
+  `docs/reader-text-selection-report.md` fails its gate and is off.
+
+## Notes from before 21 May 2026
 
 Important:
 Fix. now cmd f doesnt work for large secitions, only small ones
