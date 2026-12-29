@@ -13,6 +13,7 @@ Routes:
     GET    /r/<hash>/text/<k>.json  text and link markup of one range of pages
     GET    /r/<hash>/ocr?pages=1-4&wait=s  recognized text of scanned pages (ocr.py)
     GET    /native?...          the original PDF for a hash, path or url
+    GET    /print?hash=         the original PDF with the print dialog open
     GET    /library             cached docs by frecency (home page; view=finder: ⌘P, ⌘K, :open)
     GET    /cache-urls          redirect rules for the browser extension
     POST   /signal/navigate     queue a tab navigation for the extension
@@ -1507,6 +1508,29 @@ def download_pdf(hash_: str = Query(..., alias="hash")):
     name = sources.filename_for(urllib.parse.quote(title, safe=""))
     return FileResponse(pdf, media_type="application/pdf", filename=name,
                         content_disposition_type="attachment", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/print.pdf")
+def print_pdf(hash_: str = Query(..., alias="hash")):
+    """The stored PDF on this origin. `/native` may redirect to the web address,
+    and a page may only print a frame of its own origin."""
+    _require_cached_entry(hash_)
+    pdf = _reader_source(hash_)
+    return FileResponse(pdf, media_type="application/pdf", filename=pdf.name,
+                        content_disposition_type="inline", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/print")
+def print_page(hash_: str = Query(..., alias="hash")):
+    """The original PDF in the browser's own viewer, with the print dialog open."""
+    _require_cached_entry(hash_)
+    title = html_lib.escape(_reader_title(hash_, _reader_source(hash_)))
+    return Response(
+        f'<!doctype html><meta charset="utf-8"><title>{title}</title>'
+        "<style>html,body,iframe{margin:0;border:0;width:100%;height:100%;display:block}body{overflow:hidden}</style>"
+        f'<iframe title="{title}" src="/print.pdf?hash={urllib.parse.quote(hash_)}" '
+        'onload="this.contentWindow.focus();this.contentWindow.print()"></iframe>',
+        media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/native")

@@ -45,6 +45,20 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(pathlib.Path(response.path), source)
         self.assertIn('Course notes.pdf', unquote(response.headers['content-disposition']))
 
+    def test_print_page_frames_the_stored_pdf_on_its_own_origin(self):
+        hash_ = 'abcdef123456abcd'
+        source = self.root / hash_ / '_source' / 'notes.pdf'
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b'%PDF-1.4 signed-in bytes\n%%EOF')
+        self.catalog.register(hash_, 'https://signed-in.test/notes.pdf', 'Notes')
+        with patch.object(main, '_reader_title', return_value='A <b> & "c"'):
+            page = main.print_page(hash_).body.decode()
+        self.assertIn(f'src="/print.pdf?hash={hash_}"', page)
+        self.assertIn('<title>A &lt;b&gt; &amp; &quot;c&quot;</title>', page)
+        response = main.print_pdf(hash_)
+        self.assertEqual(pathlib.Path(response.path), source)
+        self.assertTrue(response.headers['content-disposition'].startswith('inline;'))
+
     def test_invalid_or_missing_entries_fail(self):
         for hash_, expected in [('invalid', 400), ('aabbccddeeff0011', 404)]:
             with self.subTest(hash=hash_), self.assertRaises(HTTPException) as caught:

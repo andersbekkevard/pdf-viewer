@@ -922,7 +922,7 @@ async function main() {
     await blurToDocument();
     await page.keyboard.press('Meta+b'); await page.waitForTimeout(300);
 
-    // :print opens the source PDF in a new tab, in the browser's own viewer.
+    // :print and ⌥⌘P open the source PDF's print page in a new tab.
     // Headless Chromium does not report a PDF tab as a page, so the check is
     // the call the overlay makes.
     await probe(() => {
@@ -931,9 +931,16 @@ async function main() {
       window.open = function (url, target) { window.__opened.push([url, target]); const w = open.apply(window, arguments); if (w) w.close(); return w; };
     });
     await palette('print');
+    await blurToDocument();
+    await page.keyboard.press('Meta+Alt+KeyP');
     const opened = await probe(() => { const o = window.__opened; window.open = window.__open; return o; });
-    record(':print opens the source PDF in a new tab', opened.length === 1 && /^\/native\?hash=[a-f0-9]+$/.test(opened[0][0]) && opened[0][1] === '_blank',
-      JSON.stringify(opened));
+    record(':print and ⌥⌘P print the source PDF from a new tab', opened.length === 2
+      && opened.every((o) => /^\/print\?hash=[a-f0-9]+$/.test(o[0]) && o[1] === '_blank'), JSON.stringify(opened));
+    await page.emulateMedia({ media: 'print' });
+    const printed = await probe(() => Array.from(document.body.children)
+      .filter((n) => getComputedStyle(n).display !== 'none' && n.getClientRects().length).map((n) => n.id || n.tagName));
+    await page.emulateMedia({ media: null });
+    record('a page printed from the browser menu has no controls', printed.join() === 'page-container', printed.join());
 
     if (other) {
       s = await quick('Meta+p');

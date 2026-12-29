@@ -96,7 +96,10 @@ one `⌘Z` entry like any other.
 
 `⌘O` and `⌘P` are the browser's open-file and print shortcuts; the overlay
 takes them in the capture phase from any focus, as it does `⌘K` and `⌘,`.
-Printing the viewer page would print the overlay; `:print` prints the PDF.
+`⌥⌘P` (Chrome's "Print Using System Dialog") and `:print` open `/print?hash=`
+in a new tab: the original PDF in the browser's viewer, with the print dialog
+open. Printing the viewer page itself, from the browser's menu, leaves the
+controls out but prints only the pages whose images are loaded.
 `⌘` chords are not Vimium keys, so none of this needs an exclusion rule.
 
 ## Home page
@@ -129,7 +132,7 @@ alone highlight `:next` and `:prev`.
 | `:rename <name>` / `:rn`     | Rename this PDF (the name `:open` and quick open show and match). Tab fills current |
 | `:path` / `:link`            | Copy this PDF's recorded source URL or local path to clipboard                   |
 | `:download` | Save the original PDF file, including local and signed-in PDFs |
-| `:print`                     | Open the source PDF in a new tab, in the browser's own viewer, to print it (`⌘P` is quick open) |
+| `:print`                     | Print the original PDF from a new tab (`⌥⌘P`; `⌘P` is quick open) |
 | `:disable` / `:native`       | Open this PDF in the native browser PDF viewer and disable custom-viewer redirects for this entry |
 | `:cursorpin`                 | Toggle cursor pin-to-center                                                             |
 | `:scrolloff 25` / `:so 25`   | Set scrolloff band to 25 % (0–50)                                                |

@@ -280,8 +280,11 @@ body.pdf2html-search-entered #page-container::-moz-selection { background: trans
         content-visibility: auto;
     }
 }
+/* Printed from the browser's own menu: the pages, none of the controls.
+   ⌥⌘P and `:print` print the PDF itself. */
 @media print {
     .pdf2html-pages { display: contents; }
+    body > :not(#page-container):not(#page-container) { display: none !important; }
 }
 
 /* Each page is a full-page raster image under the selectable `.t` text

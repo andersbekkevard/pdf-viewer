@@ -43,6 +43,7 @@ export function createCommandSurface(core) {
             [[['⌘', 'K']], 'Search sections, documents and commands together'],
             [[['⌘', ',']], 'Settings'],
             [[['⌘', 'S'], ['Ctrl', 'S']], 'Save the original PDF file'],
+            [[['⌥', '⌘', 'P']], 'Print the original PDF'],
             [[['/'], ['s']], 'Find in visible pages (Enter jumps, n / N cycle)'],
             [[['Ctrl', 'f']], 'Finger visible URL / DOI / ISBN / ID tokens; hint copies'],
             [[['?']], 'Toggle this cheatsheet'],
@@ -303,12 +304,12 @@ export function createCommandSurface(core) {
               link.click();
               link.remove();
           } },
-        { name: 'print', aliases: [], usage: 'print', help: "Open the PDF in the browser's viewer to print it",
-          desc: "open the PDF in the browser's viewer to print",
+        { name: 'print', aliases: [], usage: 'print', help: 'Print the original PDF (⌥⌘P)',
+          desc: 'print the original PDF',
           handler: function () {
               var hash = core.entryHash && core.entryHash();
               if (!hash) { notify('No PDF recorded for this document', { error: true }); return; }
-              window.open(core.daemon.url('/native?hash=' + encodeURIComponent(hash)), '_blank');
+              window.open(core.daemon.url('/print?hash=' + encodeURIComponent(hash)), '_blank');
           } },
         { name: 'disable', aliases: ['native'], usage: 'disable', help: 'Open the native PDF and stop redirecting this file',
           desc: 'open native PDF and disable viewer for this file',
@@ -726,6 +727,17 @@ export function createCommandSurface(core) {
         }, true);
     }
 
+    // ⌥⌘P is Chrome's "Print Using System Dialog", which would print this
+    // page: the overlay, and only the pages whose images are loaded.
+    // Option changes `key` (π), so the physical key decides.
+    function registerPrintHandler() {
+        document.addEventListener('keydown', function (e) {
+            if (!e.metaKey || !e.altKey || e.ctrlKey || e.shiftKey || e.code !== 'KeyP') return;
+            e.preventDefault(); e.stopPropagation();
+            if (!e.repeat) findCommand('print').handler();
+        }, true);
+    }
+
     function registerFingerShortcutHandler() {
         window.addEventListener('keydown', function (e) {
             if (!e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
@@ -905,6 +917,7 @@ export function createCommandSurface(core) {
             registerQuickOpenHandler();
             registerSettingsHandler();
             registerSaveHandler();
+            registerPrintHandler();
         },
         closeFinderOrPalette: closeFinderOrPalette,
         closeHelp: closeHelp,
