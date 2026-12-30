@@ -59,10 +59,14 @@ export function createPins(core) {
         var lastBottom = {};
         markers.slice().sort(function (a,b) { return Number(a.dataset.page)-Number(b.dataset.page) || Number(a.dataset.y)-Number(b.dataset.y); }).forEach(function (m) {
             var r = model.page(Number(m.dataset.page)).getBoundingClientRect();
+            var place = r.top + Number(m.dataset.y) * r.height;
             var y = r.top + Math.max(0, Math.min(0.98, Number(m.dataset.y))) * r.height;
             y = Math.max(y, lastBottom[m.dataset.page] || -Infinity);
+            // A jump puts the place itself at the top edge, give or take the
+            // rounding of the scroll offset: the marker then stands there.
+            m.hidden = Math.max(place, y) < box.top - 1 || y > box.bottom;
+            if (!m.hidden) y = Math.max(y, box.top);
             lastBottom[m.dataset.page] = y + 25;
-            m.hidden = y < box.top || y > box.bottom;
             var sidebar = doc.body.classList.contains('sidebar-shown') && doc.getElementById('sidebar');
             var edge = sidebar ? sidebar.getBoundingClientRect().right : box.left;
             // The narrowest marker, 12 px, fits in the 14 px beside the sidebar.

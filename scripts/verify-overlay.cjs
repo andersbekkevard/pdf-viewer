@@ -1282,6 +1282,25 @@ async function main() {
     for (const key of ['Control', 'Shift', ...Array(8).fill('KeyP')]) await page.keyboard.down(key);
     for (const key of ['KeyP', 'Shift', 'Control']) await page.keyboard.up(key);
     record('holding the pin chord drops one pin', await page.locator('.pdf2html-pin-marker').count() === 1, `${await page.locator('.pdf2html-pin-marker').count()} pins`);
+    // The last page's end cannot reach the top, so drop on earlier pages.
+    const hidden = [];
+    await palette('unpin 1');
+    for (const [n, place] of [[2, 0.1], [3, 0.333], [4, 0.61], [5, 0.97], [6, 0.985], [7, 0.99], [8, 0.995]]) {
+      await probe(([n, place]) => window.__probe.scrollToPage(n, place), [n, place]);
+      await settle();
+      await page.keyboard.press('Control+Shift+P');
+    }
+    const seen = (n) => probe((n) => { const m = document.querySelector(`.pdf2html-pin-marker[data-page="${n}"]`), r = m.getBoundingClientRect();
+      return !m.hidden && r.top >= 0 && r.bottom <= innerHeight; }, n);
+    for (const zoom of ['auto', '1.13', '1.37', '0.77', '2.09']) {
+      await palette('zoom ' + zoom);
+      if (zoom !== 'auto') await zoomIs(+zoom);
+      for (let i = 1; i <= 7; i++) {
+        await palette('pin ' + i);
+        if (!await seen(i + 1)) hidden.push(`${i} at ${zoom}`);
+      }
+    }
+    record('a pin shows its marker where the reader lands on it', !hidden.length, 'hidden: ' + hidden.join(', '));
   }
   if (run('paint')) {
     await load({ reset: true });
