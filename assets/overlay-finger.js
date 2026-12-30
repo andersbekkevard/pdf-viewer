@@ -300,20 +300,25 @@ export function createFinger(core) {
         });
     }
 
+    var FINGER_OPENERS = { ')': '(', ']': '[', '}': '{' };
+
     function cleanFingerBounds(text, start, end, kind) {
         // What belongs to the sentence around it, in any order: `foo.)`, `foo).`
-        function trailing(s) {
-            return /[.,;:]$/.test(s)
-                || ((kind === 'url' || kind === 'doi') && /[)\]}]$/.test(s) && !hasMatchingFingerOpener(s));
+        // A closing bracket does when more of its kind close than open.
+        var count = {};
+        if (kind === 'url' || kind === 'doi') {
+            for (var i = start; i < end; i++) {
+                var c = text.charAt(i);
+                if (/[()[\]{}]/.test(c)) count[c] = (count[c] || 0) + 1;
+            }
         }
-        while (end > start && trailing(text.slice(start, end))) end -= 1;
+        for (; end > start; end--) {
+            var last = text.charAt(end - 1), opener = FINGER_OPENERS[last];
+            var closing = opener && count[last] > (count[opener] || 0);
+            if (!closing && !/[.,;:]/.test(last)) break;
+            if (closing) count[last]--;
+        }
         return { start: start, end: end };
-    }
-
-    function hasMatchingFingerOpener(s) {
-        var close = s.charAt(s.length - 1);
-        var open = close === ')' ? '(' : (close === ']' ? '[' : '{');
-        return s.indexOf(open) !== -1;
     }
 
     function rangeForFingerRun(run, start, end) {

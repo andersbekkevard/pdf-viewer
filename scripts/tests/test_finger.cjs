@@ -30,4 +30,22 @@ test('an address at the end of a sentence in parentheses is copied without the f
     '(See [https://example.com/bar].).': 'https://example.com/bar',
 }));
 
+test('an address keeps the parentheses that are its own', (page, origin) => copies(page, origin, {
+    '(https://en.wikipedia.org/wiki/A_(b))': 'https://en.wikipedia.org/wiki/A_(b)',
+    'https://en.wikipedia.org/wiki/C_(d)': 'https://en.wikipedia.org/wiki/C_(d)',
+}));
+
+test('a very long row of parentheses does not hold up the hints', async (page, origin) => {
+    const w = await openOverlay(page, origin, { lines: { 1: [['https://example.com/x' + ')'.repeat(16000), 40, 'white-space:nowrap;']] } });
+    const spent = await page.evaluate(() => {
+        const start = performance.now();
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true }));
+        return performance.now() - start;
+    });
+    assert.deepEqual(await hints(page), ['e']);
+    assert(spent < 400, `${Math.round(spent)} ms`);
+    await w.press('e');
+    await w.becomes(w.toast, 'Copied https://example.com/x');
+});
+
 runOverlayTests(tests);
