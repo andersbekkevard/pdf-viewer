@@ -195,4 +195,22 @@ test('one step back undoes a selection or search that scrolled far', async () =>
     assert.equal(w.navigation.back(), null, 'no place on the way was recorded');
 });
 
+test('the last page is the current one when the reader went there', async () => {
+    const w = await openReader({ pages: 20, height: 300 });
+    const seen = [];
+    w.document.addEventListener('pdf2html-page-change', (e) => seen.push(e.detail.page));
+    w.navigation.gotoPage(20);
+    await w.run(400);
+    assert.deepEqual(w.navigation.setMark('a'), { letter: 'a', page: 20 });
+    assert.equal(seen.at(-1), 20, 'the counter agrees');
+    const turned = [];
+    for (const step of [-1, -1, -1, 1]) { w.navigation.stepPage(step); await w.run(100); turned.push(seen.at(-1)); }
+    assert.deepEqual(turned, [19, 18, 17, 18], 'page turns go on from there');
+    w.navigation.gotoPage(20);
+    await w.run(400);
+    w.scrollTo(w.root.scrollTop - 300);
+    await w.run(400);
+    assert.equal(w.navigation.page(), 17, 'a scroll goes by what is on screen again');
+});
+
 runTests(tests);

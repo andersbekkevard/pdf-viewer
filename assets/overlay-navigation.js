@@ -137,7 +137,21 @@ export function createNavigation(core) {
         var target = documentModel.page(n);
         if (!target) return false;
         documentModel.scrollToPage(target, PAGE_LEAD, smooth);
+        var root = documentModel.container();
+        asked = { page: n, top: Math.max(0, Math.min(root.scrollHeight - root.clientHeight,
+            documentModel.pageExtent(target).top - PAGE_LEAD)) };
+        track();
         return true;
+    }
+    // With several pages on screen the document can end before the last ones
+    // reach the top. The page the reader went to is then the current one, until
+    // the page moves.
+    var asked = null;         // {page, top}: where the scroll to it ends
+    function askedPage() {
+        var root = documentModel.container();
+        if (!asked || Math.abs(root.scrollTop - asked.top) >= 1 || window.visualViewport?.scale > 1) return null;
+        var extent = documentModel.pageExtent(documentModel.page(asked.page));
+        return extent.top >= root.scrollTop - 1 && extent.bottom <= root.scrollTop + root.clientHeight + 1 ? asked.page : null;
     }
     function gotoPage(n, smooth) {
         if (!documentModel.page(n)) return false;
@@ -146,7 +160,7 @@ export function createNavigation(core) {
     }
     // The tracker runs once per frame. Several keys can arrive in that frame:
     // a page or chapter turn or a mark goes by the page the one before it has shown.
-    function pageOnScreen() { return documentModel.mostVisiblePage(documentModel.visiblePages()) || currentPage; }
+    function pageOnScreen() { return askedPage() || documentModel.mostVisiblePage(documentModel.visiblePages()) || currentPage; }
     function stepPage(delta) {
         var total = documentModel.totalPages();
         if (!total) return;
@@ -245,6 +259,7 @@ export function createNavigation(core) {
     // The one current-page tracker. An IntersectionObserver keeps the overlap
     // scan to the few pages near the viewport; it falls back to every page if
     // that set is stale.
+    var track = function () {};      // look again on the next frame
     function updateChapter(entry) {
         if (entry === currentChapter) return;
         currentChapter = entry;
@@ -262,7 +277,7 @@ export function createNavigation(core) {
             raf = null;
             // Reuse the binary search for pages on screen. This sees a
             // jump immediately, before any queued intersection callbacks.
-            var n = documentModel.mostVisiblePage();
+            var n = askedPage() || documentModel.mostVisiblePage();
             if (!n) return;
             var left = pickedEntry && !pickHolds(n);
             if (left) pickedEntry = null;
@@ -275,6 +290,7 @@ export function createNavigation(core) {
             updateChapter(entry);
         }
         function sched() { if (!raf) raf = requestAnimationFrame(update); }
+        track = sched;
 
         window.addEventListener('resize', sched);
         // Native pinch and pan can cross a page boundary without moving
@@ -324,7 +340,7 @@ export function createNavigation(core) {
     var previewOrigin = null;
     function readingPosition() {
         var visible = documentModel.visiblePages();
-        var page = documentModel.mostVisiblePage(visible);
+        var page = askedPage() || documentModel.mostVisiblePage(visible);
         var a = documentModel.viewAnchor(visible);
         if (!page || !a) return null;
         return { page: page, anchor: { page: documentModel.pageNumber(a.page), y: a.y, x: a.x } };
