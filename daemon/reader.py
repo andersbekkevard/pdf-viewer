@@ -562,6 +562,10 @@ class Reader:
         stamp_path.write_text(stamp, encoding="utf-8")
         return True
 
+    def shell_ready(self, hash_: str, pdf: pathlib.Path, title: str) -> bool:
+        """Whether all text of this revision is kept."""
+        return self._shell_current(self.shell_path(hash_), self._shell_stamp(pdf, title))
+
     def _shell_current(self, path: pathlib.Path, stamp: str) -> bool:
         try:
             return path.is_file() and path.with_suffix(".stamp").read_text(encoding="utf-8") == stamp

@@ -111,6 +111,19 @@ class InPlace(unittest.TestCase):
         self.assertEqual(stored.read_bytes(), replacement)
         self.assertEqual(len(list(stored.parent.glob('*.pdf'))), 1)
 
+    def test_text_kept_from_an_earlier_revision_does_not_count_as_ready(self):
+        url = 'https://example.org/thesis.pdf'
+
+        def opened(body):
+            request = _Stream(url, body, viewport='1200x2')
+            return asyncio.run(main.extension_stream(request, BackgroundTasks()))['warm']
+        self.assertFalse(opened(pdf(3)))
+        hash_ = url_hash(url)
+        source = self.catalog.source_pdf(hash_)
+        self.reader.shell(hash_, source, main._reader_title(hash_, source))
+        self.assertTrue(opened(pdf(3)))
+        self.assertFalse(opened(pdf(4)))
+
     def test_known_revision_opens_from_its_headers_and_nothing_less_does(self):
         url, body = 'https://example.org/notes.pdf?v=1', pdf(3)
         headers = {'etag': '"one"', 'modified': 'Fri, 12 Apr 2024 23:47:34 GMT'}

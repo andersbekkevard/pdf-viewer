@@ -1779,7 +1779,8 @@ def _located_reader(hash_: str, target: str, body: ExtensionLocateRequest, backg
             log.warning("no shell with the reader address of %s", hash_, exc_info=True)
             return answer
         if len(shell) <= 2_000_000:
-            answer.update(shell=shell, preload=preload, warm=reader.shell_path(hash_).is_file(), state=saved)
+            answer.update(shell=shell, preload=preload, state=saved,
+                          warm=reader.shell_ready(hash_, pdf, _reader_title(hash_, pdf)))
             # Returning a shell closes Chrome's original handler. When it is
             # already rendering the page, race that render against the actual
             # full-source image. Never wait on the event loop or a normal open.
