@@ -67,10 +67,9 @@ export function createFocusRouting(core) {
     function refreshSidebar() {
         if (isSidebarShown()) activateSidebar();
     }
-    function isSidebarScope() {
-        return document.activeElement === document.getElementById('pdf2html-sidebar-body')
-            || body.getAttribute('data-scroll-focus') === 'sidebar';
-    }
+    // Not by document.activeElement: a click on a PDF link hands the keys to
+    // the page and leaves the focus where it was.
+    function isSidebarScope() { return body.getAttribute('data-scroll-focus') === 'sidebar'; }
     function restore(id) {
         var target = stashed[id];
         stashed[id] = null;

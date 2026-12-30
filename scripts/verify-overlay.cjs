@@ -12,6 +12,7 @@
  *               outline jumps land their destination at the viewport top;
  *               marks, resume, e/q, c
  *   sidebar     outline + thumbnail keyboard commits, one active outline row
+ *   focus       who gets the keys: the page, the sidebar or an open modal
  *   commands    palette commands, preferences, settings, cheatsheet, yank
  *   search      `/` search, Enter lands inside the scrolloff band, n cycles
  *   quickopen   ⌘O / ⌘P / ⌘K: preview and Esc restore, one history entry per
@@ -30,7 +31,7 @@
 const { chromium } = require('playwright');
 const { patient, waitFor, browserPath, scrollUntilStill } = require('./lib/scratch.cjs');
 
-const GROUPS = ['interaction', 'smoke', 'geometry', 'navigation', 'sidebar', 'commands', 'selection',
+const GROUPS = ['interaction', 'smoke', 'geometry', 'navigation', 'sidebar', 'focus', 'commands', 'selection',
   'quickopen', 'search', 'pins', 'paint', 'quality', 'hierarchy'];
 
 let BASE = process.env.PDFV_BASE || 'http://localhost:7435';
@@ -679,6 +680,32 @@ async function main() {
     await page.keyboard.press('Escape');
     await page.waitForTimeout(200);
     record('Esc closes the sidebar', !(await probe(() => document.body.classList.contains('sidebar-shown'))));
+  }
+
+  // ======================================================================== focus
+  if (run('focus')) {
+    const now = () => probe(() => ({ top: Math.round(window.__probe.pc.scrollTop),
+      row: document.querySelector('#outline a.pdf2html-selected')?.textContent.trim(), tab: document.body.dataset.sidebarTab }));
+    // The sidebar open and in scope, on the outline, with the page at its top.
+    const start = async () => {
+      await load({ reset: true });
+      await page.keyboard.press('Meta+b');
+      await page.waitForTimeout(500);
+      return now();
+    };
+    {
+      await start();
+      const link = page.locator('#pf1 a.l[data-reader-dest]');
+      if (await link.count()) {
+        await link.first().click();
+        await settle();
+        const before = await now();
+        await page.keyboard.press('ArrowDown');
+        await settle();
+        const after = await now();
+        record('the page has the arrow keys after a click on its link', near(after.top - before.top, 60) && after.row === before.row, JSON.stringify([before, after]));
+      }
+    }
   }
 
   // ===================================================================== commands
