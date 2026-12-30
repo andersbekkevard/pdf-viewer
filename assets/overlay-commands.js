@@ -580,7 +580,7 @@ export function createCommandSurface(core) {
                 // Mousedown (not click) so we fire before the input loses focus.
                 row.addEventListener('mousedown', function (ev) {
                     ev.preventDefault();
-                    if (state.matches[i] === m) acceptMatchOrRun(m);
+                    if (ev.button === 0 && state.matches[i] === m) acceptMatchOrRun(m);
                 });
                 completeRow.appendChild(row);
             });

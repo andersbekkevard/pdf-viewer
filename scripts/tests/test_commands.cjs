@@ -169,4 +169,19 @@ test('find stays with a match that is on screen', async (page, origin) => {
     assert.ok((await place(page, 'zymurgy first')).top > 0);
 });
 
+test('only the main mouse button runs a row', async (page, origin) => {
+    const w = await openOverlay(page, origin, { outline: [['Later', 9]] });
+    for (const button of ['right', 'middle']) {
+        await w.palette('chapter la');
+        await page.locator('.pdf2html-palette-match').click({ button });
+        assert.equal(await w.shows('palette'), true, button);
+        await w.press('Escape');
+        await w.quick('o');
+        await page.locator('.pdf2html-finder-row').first().click({ button });
+        assert.equal(await w.shows('finder'), true, button);
+        await w.press('Escape');
+    }
+    assert.equal(await w.at(), 1);
+});
+
 runOverlayTests(tests);

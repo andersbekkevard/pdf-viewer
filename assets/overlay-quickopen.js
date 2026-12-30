@@ -696,7 +696,7 @@ export function createQuickOpen(core) {
             if (ev.target !== input) ev.preventDefault();
             var rowEl = ev.target.closest && ev.target.closest('.pdf2html-finder-row');
             if (rowEl) {
-                if (p.drawFrame) return;
+                if (p.drawFrame || ev.button !== 0) return;
                 var i = Number(rowEl.getAttribute('data-i'));
                 if (selectable(i)) { setActive(i, false); commit(ev.metaKey || ev.ctrlKey); }
                 return;
