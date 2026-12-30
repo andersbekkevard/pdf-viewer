@@ -16,6 +16,10 @@ export function createTextFit(core) {
     var window = core.window;
     var documentModel = core.documentModel;
 
+    // Characters that make one letter with their neighbour, or take two units
+    // of the string. Spacing is added once per letter.
+    var JOINED = /\p{M}|[\u0e33\u0eb3\u1100-\u11ff\u200d\u{10000}-\u{10ffff}]/u;
+
     var context = null;
     var fitted = new WeakSet();
 
@@ -27,9 +31,8 @@ export function createTextFit(core) {
         for (var i = 0; i < nodes.length; i++) {
             var node = nodes[i];
             var text = node.textContent;
-            var count = /[\uD800-\uDBFF]/.test(text) ? Array.from(text).length : text.length;
             var width = parseFloat(node.getAttribute('data-w'));
-            if (!count || !(width > 0)) continue;
+            if (!text || !(width > 0)) continue;
             var line = node.classList.contains('t') ? node : node.closest('.t');
             var size = line ? parseFloat(line.style.fontSize) : 0;
             if (!(size > 0)) continue;
@@ -41,7 +44,14 @@ export function createTextFit(core) {
             if (wanted !== font) { font = wanted; context.font = font; }
             // Measured with 1px of spacing, as laid out: non-zero spacing
             // turns ligatures off in both the canvas and the page.
-            var natural = context.measureText(text).width - count;
+            var spaced = context.measureText(text).width, count = text.length;
+            if (JOINED.test(text)) {
+                context.letterSpacing = '2px';
+                count = Math.round(context.measureText(text).width - spaced);
+                context.letterSpacing = '1px';
+                if (!count) continue;
+            }
+            var natural = spaced - count;
             node.style.letterSpacing = ((width - natural) / count).toFixed(3) + 'px';
         }
     }

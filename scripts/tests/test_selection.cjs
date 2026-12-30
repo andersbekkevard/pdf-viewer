@@ -75,4 +75,10 @@ test('text of a page that a zoom or a taller window brings on screen fits the pa
     assert.equal(await w.top(), 0);
 });
 
+test('text with accents of their own is as wide as on the page', async (page, origin) => {
+    const texts = ['\u00e9te\u0301 re\u0301pe\u0301te\u0301 a\u0300 l\u2019e\u0301cole', '\u0939\u093f\u0928\u094d\u0926\u0940 \u092e\u0947\u0902', 'plain text', '\ud835\udc65 = \ud835\udc66'];
+    await openOverlay(page, origin, { lines: { 1: texts.map((text, i) => [wide(text), 40 + 40 * i]) } });
+    assert.deepEqual(await widths(page, 1), texts.map(() => 200));
+});
+
 runOverlayTests(tests);
