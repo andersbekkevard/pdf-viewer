@@ -607,6 +607,15 @@ class InPlace(unittest.TestCase):
         self.path.unlink()
         self.assertEqual(main.extension_address(hash_)['url'], copy.as_uri())
 
+    def test_turning_the_reader_off_keeps_the_address_of_a_link(self):
+        link = self.root / 'Course'
+        link.symlink_to(self.root, target_is_directory=True)
+        opened = (link / self.path.name).as_uri()
+        self.assertEqual(main.extension_address(self.locate(opened)['hash'])['url'], opened)
+        answer = main.extension_toggle(main.ExtensionToggleRequest(url=opened), _Request())
+        self.assertTrue(answer['disabled'])
+        self.assertEqual(answer['target_url'], opened)
+
     def test_the_toolbar_button_in_chromes_viewer_never_turns_the_reader_off(self):
         url = 'https://papers.test/pdf/2401.00003'
         hash_ = self.store_remote(url)

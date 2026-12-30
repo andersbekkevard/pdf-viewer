@@ -1522,16 +1522,12 @@ def _viewer_url_for_hash(hash_: str, request: Request) -> str:
     return f"{_reader_base_url(request)}{urllib.parse.quote(_require_cached_entry(hash_), safe='/?=&%')}"
 
 
-def _file_url_for_path(path: str) -> str:
-    return pathlib.Path(path).expanduser().resolve().as_uri()
-
-
 def _native_browser_url_for_hash(hash_: str, request: Request) -> str:
     _require_cached_entry(hash_)
     source_ref = catalog.source_ref(hash_)
     if source_ref and source_ref.startswith("/"):
         path = catalog.local_file(hash_)
-        return _file_url_for_path(str(path)) if path else _native_url_for_hash(hash_, request)
+        return path.as_uri() if path else _native_url_for_hash(hash_, request)
     if source_ref and source_ref.startswith(("http://", "https://")):
         return with_passthrough(source_ref)
     return _native_url_for_hash(hash_, request)
