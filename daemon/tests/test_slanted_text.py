@@ -96,6 +96,14 @@ class SlantedTextTests(unittest.TestCase):
         label = self.lines(show(300, 400, 90, "St"))[0]
         self.assertIn("turned", markup.line_html(label))
 
+    def test_upside_down_text_is_turned(self):
+        # As on a folded name plate. It must not lie over the level text, or
+        # take part in a drag that starts there.
+        name, body = self.lines(show(400, 500, 180, "Ada Lovelace") + show(50, 100, 0, "Body text"))
+        self.assertEqual(name["dir"], 2)
+        self.assertIn('class="t turned"', markup.line_html(name))
+        self.assertIn('class="t"', markup.line_html(body))
+
     def test_a_scan_slightly_askew_stays_level(self):
         lines = self.lines(show(50, 700, 0.6, "A line of a page that lay askew"))
         self.assertEqual(self.texts(lines), ["A line of a page that lay askew"])

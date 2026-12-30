@@ -779,7 +779,7 @@ def _build_line(chars: list[tuple], direction: int | None = None) -> list[dict]:
     stacked = False
     if direction is None:
         direction = 0 if rtl else _direction(boxed)
-        stacked = direction != 0
+        stacked = direction in (1, 3)
 
     out: list[dict] = []
     segments: list[dict] = []
