@@ -10,13 +10,16 @@ const { runPageTests } = require('./asset-page.cjs');
 const HASH = 'feedface01';
 const BASE_CSS = /BASE_CSS = """([\s\S]*?)"""/.exec(fs.readFileSync(path.join(REPO, 'daemon/markup.py'), 'utf8'))[1];
 
+const drawLines = (lines = []) => lines.map(([text, top, style = '']) => `<div class="t" style="left:60px;top:${top}px;font-size:14px;${style}">${text}</div>`).join('');
+
 // lines: {page: [[text, top, style], …]}. outline: [[title, page, y], …]. scans: pages without text.
-function shell({ pages = 40, width = 600, height = 800, lines = {}, outline = [], scans = [], embedded = false }) {
-    const frames = Array.from({ length: pages }, (_, i) => i + 1).map((n) => `<div id="pf${n.toString(16)}" class="pf" data-page-no="${n.toString(16)}" ${scans.includes(n) ? ' data-reader-ocr="pending"' : ''} style="width:${width}px;height:${height}px"><div class="pc">`
+// late: {page: arrives}: pages whose lines come after the page itself, once arrives() has resolved; when it throws, the daemon answers with an error.
+function shell({ pages = 40, width = 600, height = 800, lines = {}, late = {}, outline = [], scans = [], embedded = false }) {
+    const frames = Array.from({ length: pages }, (_, i) => i + 1).map((n) => `<div id="pf${n.toString(16)}" class="pf" data-page-no="${n.toString(16)}" ${scans.includes(n) ? ' data-reader-ocr="pending"' : ''}${late[n] ? ' data-reader-pending' : ''} style="width:${width}px;height:${height}px"><div class="pc">`
         + `<img class="bi" alt="" data-reader-raster="/r/${HASH}/p/${n}/" data-reader-max-width="6000" data-reader-page-size="${width} ${height}">`
-        + (lines[n] || []).map(([text, top, style = '']) => `<div class="t" style="left:60px;top:${top}px;font-size:14px;${style}">${text}</div>`).join('') + '</div></div>');
+        + (late[n] ? '' : drawLines(lines[n])) + '</div></div>');
     const rows = outline.map(([title, page, y = 0]) => `<li><a class="l" href="#pf${page.toString(16)}" data-reader-dest='[${page},"XYZ",0,${y},null]'>${title}</a></li>`);
-    return `<!DOCTYPE html><html data-pdf2html-representation="raster-v1" data-reader-text="complete"><head><meta charset="utf-8"><title>Made up</title>
+    return `<!DOCTYPE html><html data-pdf2html-representation="raster-v1" data-reader-text="${Object.keys(late).length ? 'loading' : 'complete'}" data-reader-text-src="/r/${HASH}/text/" data-reader-text-range="1"><head><meta charset="utf-8"><title>Made up</title>
         <meta name="pdf2html-hash" content="${HASH}"><link rel="icon" href="data:,"><style>${BASE_CSS}</style><link rel="stylesheet" href="/_assets/overlay.css">
         ${embedded ? '' : '<script id="pdf2html-overlay-js" type="module" src="/_assets/overlay.js"></script>'}</head>
         <body><div id="sidebar"><div id="outline"><ul>${rows.join('')}</ul></div></div><div id="page-container">${frames.join('')}</div></body></html>`;
@@ -30,6 +33,11 @@ async function openOverlay(page, origin, { library = [], embedded = null, addres
     await page.addInitScript((kept) => { for (const [key, value] of Object.entries(kept)) if (localStorage.getItem(key) === null) localStorage.setItem(key, value); }, prefs);
     await page.route((asked) => asked.href === url, (route) => route.fulfill({ contentType: 'text/html', body: shell({ ...document, embedded }) }));
     await page.route('**/library?*', (route) => typeof library === 'function' ? library(route) : route.fulfill({ json: library }));
+    await page.route('**/text/*.json', async (route) => {
+        const n = 1 + Number(/(\d+)\.json$/.exec(route.request().url())[1]);
+        try { await document.late[n](); } catch { return route.fulfill({ status: 503 }); }
+        return route.fulfill({ json: { first: n, pages: [drawLines(document.lines[n])] } });
+    });
     await page.goto(url);
     if (embedded) await page.evaluate(async (known) => {
         const { mountOverlay } = await import('/_assets/overlay.js');
@@ -76,5 +84,5 @@ function answer(pathname) {
     if (image) return { type: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" width="${image[1]}" height="${2 * image[1]}"/>` };
 }
 
-module.exports = { HASH, openOverlay, runOverlayTests: (tests) => runPageTests(tests, answer)
+module.exports = { HASH, drawLines, openOverlay, runOverlayTests: (tests) => runPageTests(tests, answer)
     .catch((error) => { console.error(error); process.exitCode = 1; }) };

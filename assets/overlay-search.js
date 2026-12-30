@@ -49,12 +49,8 @@ export function createSearch(core) {
     // input-level listener (Vimium and friends hook those and can otherwise
     // swallow Enter / Esc before we see them).
     function mount() {
-        document.addEventListener('pdf2html-text-ready', function (e) {
-            e.detail.pages.forEach(function (n) { pageText.delete(documentModel.page(n)); });
-        });
-        document.addEventListener('pdf2html-text-added', function (e) {
-            pageText.delete(documentModel.page(e.detail.page));
-        });
+        document.addEventListener('pdf2html-text-ready', function (e) { textArrived(e.detail.pages); });
+        document.addEventListener('pdf2html-text-added', function (e) { textArrived([e.detail.page]); });
         prefs.onChange('searchCaseSensitive', function () {
             var input = document.getElementById('pdf2html-search-input');
             if (input) { cancelPending(); refresh(input.value); }
@@ -169,6 +165,16 @@ export function createSearch(core) {
                 document.body.classList.remove('pdf2html-search-entered');
             }
         });
+    }
+
+    function textArrived(numbers) {
+        var arrived = numbers.map(documentModel.page);
+        arrived.forEach(function (pf) { pageText.delete(pf); });
+        // The bar was opened before the text on screen was there.
+        var input = document.getElementById('pdf2html-search-input');
+        if (!input || !documentModel.visiblePages().some(function (pf) { return arrived.indexOf(pf) >= 0; })) return;
+        updateSearchHits(input.value);
+        if (!pending) updateSearchCount();
     }
 
     function openSearch() {
