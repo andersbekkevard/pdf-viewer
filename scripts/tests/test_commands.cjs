@@ -252,4 +252,15 @@ test('what is opened over Settings is seen, and Escape closes that first', async
     }
 });
 
+const dial = (page) => page.evaluate(() => { const input = document.querySelector('#pdf2html-settings input[type=range]'); return [Number(input.value), input.nextElementSibling.textContent]; });
+test('open Settings follow the keys that change them', async (page, origin) => {
+    const w = await openOverlay(page, origin, { prefs: { ['pdf2html-zoom:' + HASH]: '1' } });
+    const state = (label) => page.locator('.pdf2html-settings-row', { hasText: label }).locator('.pdf2html-switch').getAttribute('aria-checked');
+    await w.press('Meta+Comma');
+    assert.deepEqual([await state('Dark pages'), await state('Always show page counter'), await dial(page)], ['false', 'false', [1, '1.0×']]);
+    await w.press('Alt+KeyN', 'Meta+Shift+Period', 'Meta+Equal');
+    await w.becomes(() => dial(page), [1.1, '1.1×']);
+    assert.deepEqual([await state('Dark pages'), await state('Always show page counter')], ['true', 'true']);
+});
+
 runOverlayTests(tests);
