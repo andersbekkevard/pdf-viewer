@@ -1256,6 +1256,13 @@ async function main() {
     record('Pins third tab shows thumbnail and remove control', await page.locator('.pdf2html-pin-jump img').count()===1 && await page.locator('.pdf2html-pin-remove').count()===1);
     if (process.env.PDFV_SCREENSHOTS) { await page.locator('.pdf2html-pin-jump').click(); await settle(); await page.waitForTimeout(500); await page.screenshot({path:process.env.PDFV_SCREENSHOTS+'/pins.png'}); }
     await palette('page 8');
+    await page.keyboard.press('Control+Shift+O');
+    await page.setViewportSize({ width: 900, height: VIEWPORT.height }); await settle();
+    const marker = await until(() => probe(() => { window.__probe.pc.scrollLeft = 0; const m = document.querySelector('.pdf2html-pin-marker').getBoundingClientRect();
+      return { shifted: document.body.classList.contains('pdf2html-page-shifted'), left: m.left, right: m.right,
+        sidebar: document.getElementById('sidebar').getBoundingClientRect().right, page: window.__probe.pages[0].getBoundingClientRect().left }; }), (m) => m.shifted && m.right > 0, 3000);
+    record('a pin keeps its marker between the sidebar and a shifted page', marker.shifted && marker.left >= marker.sidebar && marker.right > marker.left && marker.right <= marker.page, JSON.stringify(marker));
+    await page.setViewportSize(VIEWPORT); await palette('page 8');
     await page.locator('.pdf2html-pin-remove').focus();
     await page.keyboard.press('Enter'); await settle();
     record('Enter on the remove control removes the pin', await page.locator('.pdf2html-pin-row').count()===0 && await probe(() => window.__probe.mostVisible())===8);

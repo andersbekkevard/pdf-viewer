@@ -65,7 +65,8 @@ export function createPins(core) {
             m.hidden = y < box.top || y > box.bottom;
             var sidebar = doc.body.classList.contains('sidebar-shown') && doc.getElementById('sidebar');
             var edge = sidebar ? sidebar.getBoundingClientRect().right : box.left;
-            m.hidden = m.hidden || r.left < edge + 16;
+            // The narrowest marker, 12 px, fits in the 14 px beside the sidebar.
+            m.hidden = m.hidden || r.left < edge + 13;
             var width = Math.max(12, Math.min(21, r.left - edge - 4));
             m.style.width = width + 'px';
             m.style.top = y + 'px'; m.style.left = Math.max(edge + 1, r.left - width - 3) + 'px';
