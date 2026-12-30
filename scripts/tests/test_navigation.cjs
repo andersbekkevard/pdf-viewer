@@ -17,4 +17,12 @@ test('an outline entry for an early page after the chapters does not name the la
     assert.equal(w.navigation.chapterAt(4).label, 'List of figures');
 });
 
+const early = chapters(['A', 5], ['B', 20], ['C', 30]);
+test('3c on the cover goes three chapters on', async () => {
+    const w = await openReader({ outline: early });
+    w.navigation.gotoChapterBy(3);
+    await w.run(100);
+    assert.equal(w.navigation.page(), 30);
+});
+
 runTests(tests);

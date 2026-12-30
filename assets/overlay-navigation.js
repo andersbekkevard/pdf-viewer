@@ -178,7 +178,7 @@ export function createNavigation(core) {
         var idx = -1;
         for (var i = 0; i < starts.length; i++) { if (starts[i].page <= currentPage) idx = i; else break; }
         var target;
-        if (delta > 0) target = idx === -1 ? 0 : idx + delta;
+        if (delta > 0) target = idx + delta;
         else if (delta === -1) {
             if (idx === -1) return;
             target = currentPage - starts[idx].page >= CHAPTER_NEAR_THRESHOLD ? idx : idx - 1;
