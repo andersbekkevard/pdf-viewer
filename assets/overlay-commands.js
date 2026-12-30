@@ -907,6 +907,7 @@ export function createCommandSurface(core) {
             var mode = QUICK_KEYS[key];
             if (!mode) return;
             e.preventDefault(); e.stopPropagation();
+            if (e.repeat) return;
             var palette = document.getElementById('pdf2html-palette');
             if (palette) closePalette(palette);
             quickOpen.toggle(mode);
@@ -924,7 +925,7 @@ export function createCommandSurface(core) {
             if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
             if (e.key !== ',' && e.code !== 'Comma') return;
             e.preventDefault(); e.stopPropagation();
-            settings.toggle();
+            if (!e.repeat) settings.toggle();
         }, true);
     }
 

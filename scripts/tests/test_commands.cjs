@@ -199,4 +199,16 @@ test('Enter that ends an input method word does not run the command', async (pag
     }
 });
 
+test('a panel stays open while its chord is held', async (page, origin) => {
+    const w = await openOverlay(page, origin);
+    for (const [key, panel] of [['k', 'finder'], ['o', 'finder'], ['p', 'finder'], [',', 'settings']]) {
+        await page.keyboard.down('Meta');
+        for (let i = 0; i < 2; i++) await page.keyboard.down(key);
+        await page.keyboard.up(key);
+        await page.keyboard.up('Meta');
+        assert.equal(await w.shows(panel), true, key);
+        await w.press('Escape');
+    }
+});
+
 runOverlayTests(tests);
