@@ -30,9 +30,10 @@ export function createLiveReload(core) {
                 var opened = await core.fetch('/read?' + new URLSearchParams({ path: path }),
                     { cache: 'no-store', redirect: 'follow', signal: controller.signal });
                 if (run === epoch && opened.ok && !stopped && prefs.get('liveReload')) {
-                    // At the PDF's own address a reload opens the new bytes.
-                    if (daemon && daemon.embedded) window.location.reload();
-                    else window.location.replace(opened.url);
+                    // At the PDF's own address a reload opens the new bytes. The
+                    // extension that shows them there may be older than reopen().
+                    if (daemon.reopen) daemon.reopen(opened.url, core.place());
+                    else window.location.reload();
                     return;
                 }
             }

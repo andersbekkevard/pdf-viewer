@@ -162,7 +162,7 @@ export let mountOverlay;
         sidebar.mount();
         pageCounter.mount();
         createLiveReload({ window: window, daemon: daemon, prefs: prefs, fetch: daemon.fetch,
-            documentState: documentState, entryHash: entryHash });
+            documentState: documentState, entryHash: entryHash, place: navigation.place });
         focus.mount();
         commands.init();
         registerEscapeHandler(commands, finger, settings, sidebar, prefs);

@@ -345,6 +345,7 @@ export function createNavigation(core) {
         if (!page || !a) return null;
         return { page: page, anchor: { page: documentModel.pageNumber(a.page), y: a.y, x: a.x } };
     }
+    function place() { return previewOrigin || readingPosition(); }
     function preview(active) {
         if (!active) previewOrigin = null;
         else if (!previewOrigin) previewOrigin = readingPosition();
@@ -377,7 +378,8 @@ export function createNavigation(core) {
         var section = hashPage ? null : sectionName(location.hash);
         // A tab that was loaded again returns to its own place. That is not
         // reading: the shared position stays until the reader moves.
-        var own = !hashPage && core.ownPlace && documentModel.page(core.ownPlace.page) ? core.ownPlace : null;
+        var own = hashPage ? null : core.ownPlace;
+        if (own && !documentModel.page(own.page)) own = { page: documentModel.totalPages() };
         function stripHash() {
             history.replaceState(null, '', location.pathname + location.search);
         }
@@ -469,7 +471,7 @@ export function createNavigation(core) {
             // Nor is an open that waits for the daemon's place: saved now, the
             // old place would count as the newer one.
             if ((own || (resumed && !documentState.answered())) && !moved && !leftLanding()) return;
-            var value = previewOrigin || readingPosition();
+            var value = place();
             if (!value) return;
             dirty = false;
             savedTop = root.scrollTop;
@@ -528,6 +530,7 @@ export function createNavigation(core) {
     return {
         init: init,
         page: pageOnScreen,
+        place: place,
         chapter: function () { return currentChapter; },
         entries: entries,
         chapterAt: chapterAt,

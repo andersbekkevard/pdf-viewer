@@ -177,6 +177,13 @@ test('resizing a tab that was read earlier does not make its place the newest', 
     assert.equal(kept(w).length, before);
 });
 
+test('a tab whose place the new version no longer has opens at its last page', async () => {
+    const w = await openReader({ ownPlace: place(90), daemon: { row: { value: place(5), ts: 2000 } } });
+    await w.run(1000);
+    assert.equal(w.navigation.page(), 60);
+    assert.deepEqual(kept(w), []);
+});
+
 test('the true page sizes of a streamed document are not reading', async () => {
     const w = await openReader({ pages: 160, ownPlace: place(100), daemon: { row: { value: place(120), ts: 2000 } } });
     await w.run(1000);

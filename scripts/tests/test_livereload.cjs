@@ -4,22 +4,29 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-async function main() {
-    const src = fs.readFileSync(path.resolve(__dirname, '../../assets/overlay-livereload.js'));
-    const { createLiveReload } = await import('data:text/javascript;base64,' + src.toString('base64'));
+// `older`: at the PDF's own address, with an extension that has no reopen().
+async function run(older) {
+    const load = (name) => import('data:text/javascript;base64,'
+        + fs.readFileSync(path.resolve(__dirname, '../../assets', name)).toString('base64') + (older ? '#older' : ''));
+    globalThis.window = { location: new URL('file:///draft.pdf') };
+    const { daemon, connect } = await load('overlay-daemon.js');
+    const { createLiveReload } = await load('overlay-livereload.js');
     const later = globalThis.setTimeout;
     globalThis.setTimeout = (fn, ms) => later(fn, ms / 100);
     const file = { stamp: 'saved', hash: 'feedface' };
-    const opened = [], checks = [];
+    const opened = [], checks = [], reopened = [];
     let reloads = 0, synced = 0;
     const window = Object.assign(new EventTarget(), {
         location: { href: 'file:///draft.pdf', reload() { reloads++; } },
     });
+    connect({ query: new URLSearchParams({ local: '/draft.pdf', stamp: 'saved' }), location: window.location,
+        ...(older ? {} : { reopen(_url, place) { reopened.push(place); } }) });
     createLiveReload({
         window, entryHash: () => 'feedface',
         prefs: { get: () => true, onChange() {} },
         documentState: { sync: async () => { synced++; } },
-        daemon: { embedded: true, query: new URLSearchParams({ local: '/draft.pdf', stamp: 'saved' }), location: window.location },
+        daemon,
+        place: () => 'here',
         fetch: async (url) => {
             const query = new URLSearchParams(url.split('?')[1]);
             if (url.startsWith('/read?')) { opened.push(url); return new Response('shell'); }
@@ -37,8 +44,14 @@ async function main() {
     assert.deepEqual([opened.length, reloads], [0, 0], 'the same bytes never reload the tab');
     Object.assign(file, { stamp: 'rebuilt', hash: 'cafebabe' });
     await settle();
-    assert.deepEqual([opened.length, reloads, synced], [1, 1, 1], 'new bytes reload it once, after saving');
+    assert.deepEqual([opened.length, reloads, synced], [1, older ? 1 : 0, 1], 'new bytes reload it once, after saving');
+    assert.deepEqual(reopened, older ? [] : ['here'], 'at the place of this tab');
     window.dispatchEvent(new Event('pagehide'));
+    globalThis.setTimeout = later;
+}
+async function main() {
+    await run(false);
+    await run(true);
     console.log('PASS: a touched local file keeps its tab, new bytes reload it once');
 }
-main().catch(e => { console.error(e); process.exitCode = 1; });
+main().catch(e => { console.error(e); process.exit(1); });

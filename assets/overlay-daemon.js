@@ -24,12 +24,25 @@
 //   setImage(img, url)  show a daemon image in <img> (honours loading=lazy)
 //   open(href, newTab)  go to another daemon address (a document, the library)
 //   leave(url)        replace this tab with an address outside the reader
+//   reopen(url, place)  show the new version of this file, which the daemon
+//                     has at `url`, at this tab's own place (null with an extension that has none)
 //   url(path)         the absolute address of a daemon path, for window.open
 //   post(url, body)   fire-and-forget POST that survives the page closing
 //   viewport(width, dpr)  remember the page width for the next open
 
 function safeStorage() {
     try { return window.localStorage; } catch (_) { return null; }
+}
+
+// The place reopen() left for the document this tab now shows. Read once: a
+// later load starts at the shared position again.
+var OWN_PLACE = 'pdf2html-own-place';
+function takePlace() {
+    try {
+        var kept = JSON.parse(window.sessionStorage.getItem(OWN_PLACE));
+        window.sessionStorage.removeItem(OWN_PLACE);
+        return kept && window.location.pathname.indexOf(kept.path) === 0 ? kept.place : null;
+    } catch (_) { return null; }
 }
 
 var memory = {};
@@ -41,6 +54,7 @@ var fallbackStorage = {
 
 export var daemon = {
     embedded: false,
+    ownPlace: takePlace(),
     fetch: function (url, init) { return window.fetch(url, init); },
     storage: safeStorage() || fallbackStorage,
     query: new URLSearchParams(window.location.search),
@@ -54,6 +68,11 @@ export var daemon = {
         else window.location.href = href;
     },
     leave: function (url) { window.location.replace(url); },
+    reopen: function (url, place) {
+        var path = new URL(url, window.location.href).pathname.match(/^\/r\/[^/]+\//);
+        try { if (path) window.sessionStorage.setItem(OWN_PLACE, JSON.stringify({ path: path[0], place: place })); } catch (_) { /* blocked: it opens at the shared position */ }
+        window.location.replace(url);
+    },
     url: function (path) { return path; },
     post: function (url, body) {
         if (!(navigator.sendBeacon && navigator.sendBeacon(url, body))) {
@@ -104,6 +123,8 @@ function lazyImages(transport) {
 
 // Called once by the extension's page script, before the overlay mounts.
 export function connect(transport) {
-    Object.assign(daemon, transport, { embedded: true });
+    // What an older extension does not offer must not fall back to the versions
+    // above: those are for the daemon's own page.
+    Object.assign(daemon, { reopen: null, ownPlace: null }, transport, { embedded: true });
     if (!transport.setImage) daemon.setImage = lazyImages(daemon);
 }

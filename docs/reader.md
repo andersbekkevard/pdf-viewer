@@ -605,7 +605,7 @@ watcher). A new stamp over the same bytes (the file was opened in another app,
 tagged or saved again unchanged) is not a new version: the daemon compares the
 content hash and the tab carries on with the new stamp. Changed bytes must keep
 one stamp across two polls before a validated `/read` open. Current position, marks and zoom are saved before transferring to the new
-hash and replacing the tab's URL. Invalid/incomplete saves and missing files leave
+hash and replacing the tab's URL. Each tab opens the new version at its own place. Invalid/incomplete saves and missing files leave
 the last good view intact and retry. Page numbers clamp when the document shrinks.
 No focus calls or new keyboard handlers are installed. Polling aborts on pagehide,
 resumes on pageshow, and stops entirely when the tab closes. `:livereload off`

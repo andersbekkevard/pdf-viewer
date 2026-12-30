@@ -11,7 +11,7 @@ const { sleep, patient, waitFor, scratchDir, browserPath, freePort, startDaemon 
 const FIXTURES = `
 import sys
 from reportlab.pdfgen.canvas import Canvas
-for pages in (4, 3, 2):
+for pages in (5, 4, 3, 2):
     c = Canvas(f"{sys.argv[1]}/{pages}.pdf")
     for i in range(pages):
         c.drawString(50, 700, f"Page {i + 1} of {pages}")
@@ -31,7 +31,8 @@ async function main() {
     execFileSync('uv', ['run', '--no-project', '--with', 'reportlab', 'python', '-c', FIXTURES, dir]);
     daemon = await startDaemon(dir, await freePort());
     browser = await chromium.launch({ executablePath: browserPath() });
-    const page = await browser.newPage();
+    const context = await browser.newContext();
+    const page = await context.newPage();
     // Frames as late as on a busy machine: what is saved right after a jump
     // is the page on screen, whether or not a frame has told the overlay.
     await page.addInitScript(() => {
@@ -108,6 +109,31 @@ async function main() {
 
     await command('livereload on');
     check(':livereload on follows the file again', Boolean(await reloaded(second)), page.url());
+
+    // Two tabs of the file, the other one read last.
+    const other = await context.newPage();
+    const place = (tab) => tab.evaluate(() => document.getElementById('pdf2html-pageno-current').textContent
+      + ' at ' + Math.round(document.getElementById('page-container').scrollTop));
+    await command('page 3');
+    await page.evaluate(() => document.getElementById('page-container').scrollBy(0, 137));
+    await waitFor(async () => (await state('position'))?.anchor?.y > 0.1, 30000);
+    await other.goto(page.url());
+    await other.waitForSelector('#pdf2html-pageno-current', { state: 'attached' });
+    await other.keyboard.press('Home');
+    await waitFor(async () => (await state('position'))?.page === 1, 30000);
+    const third = hash(), placed = [await place(page), await place(other)];
+    save(5);
+    await reloaded(third);
+    await waitFor(async () => !other.url().includes(third), 60000);
+    await other.waitForSelector('#pdf2html-pageno-current', { state: 'attached' });
+    const after = await waitFor(async () => {
+      const now = [await place(page), await place(other)];
+      return now.join() === placed.join() && now;
+    }, 5000) || [await place(page), await place(other)];
+    check('two tabs of a file that changes each stay at their own place; the last one read stays the shared one',
+      after.join() === placed.join() && /^3 at /.test(after[0]) && (await state('position')).page === 1,
+      JSON.stringify({ before: placed, after, shared: await state('position') }));
+    await other.close();
 
     await page.close();
     const closed = polls;
