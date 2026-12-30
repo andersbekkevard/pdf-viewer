@@ -302,7 +302,7 @@ export function createFinger(core) {
 
     function cleanFingerBounds(text, start, end, kind) {
         while (end > start && /[.,;:]$/.test(text.slice(start, end))) end -= 1;
-        if (kind === 'url') {
+        if (kind === 'url' || kind === 'doi') {
             while (end > start && /[)\]}]$/.test(text.slice(start, end))
                    && !hasMatchingFingerOpener(text.slice(start, end))) {
                 end -= 1;

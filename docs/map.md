@@ -22,7 +22,7 @@ page, the extension suite at the PDF's own address.
 | Browser find, `⌘F` | | `readertext`; text in `daemon/markup.py` | smoke; `scripts/tests/test_reader_text.cjs` |
 | Selecting and copying | drag, `:yank` | `text`, `drag`, `textfit` | selection; `scripts/verify-reader-selection.cjs` |
 | Text order and lines | | `daemon/pdfium_doc.py`, `daemon/markup.py` | `daemon/tests/test_text_order.py`, `daemon/tests/test_text_properties.py` |
-| Copying URLs, DOIs, long IDs | `Ctrl-f`, `:finger` | `finger` | navigation |
+| Copying URLs, DOIs, long IDs | `Ctrl-f`, `:finger` | `finger` | navigation; `scripts/tests/test_finger.cjs` |
 | Links, references | click, Vimium `f` | `links` | navigation, Vimium |
 | Scanned pages | | `ocr`; `daemon/ocr.py` | `daemon/tests/test_ocr.py` |
 | Save, print | `⌘S`, `⌥⌘P` | `commands`; `daemon/main.py` | extension, commands |
