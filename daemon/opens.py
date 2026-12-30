@@ -207,7 +207,7 @@ class OpenMiddleware:
                 headers = dict(message.get('headers', []))
                 location = headers.get(b'location', b'').decode('latin1')
                 target = re.fullmatch(r'/r/([a-f0-9]{6,64})/(\?.*)?', location)  # a local file's has a query
-                outcome, failure = ('error', 'pdfium-failed' if shell else 'not-found' if status==404 else 'invalid-input' if status<500 else 'internal-error') if status>=400 else ('reader' if shell else 'home' if path=='/' else 'converted', None)
+                outcome, failure = ('error', 'not-found' if status==404 else 'pdfium-failed' if shell else 'invalid-input' if status<500 else 'internal-error') if status>=400 else ('reader' if shell else 'home' if path=='/' else 'converted', None)
                 if target:
                     hash_ = target[1]
                     outcome = 'pending'

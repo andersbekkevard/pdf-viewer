@@ -93,3 +93,8 @@ class OpensTests(unittest.TestCase):
         s=opens.summary()['1']
         self.assertEqual(s['opens'],2)
         self.assertEqual(s['reader_share'],1)
+
+    def test_a_document_that_is_gone_is_not_a_failure_of_pdfium(self):
+        for status,class_ in ((404,'not-found'),(502,'pdfium-failed')):
+            self.request('/r/abcdef/',status=status)
+            self.assertEqual(self.rows()[-1],('cached reopen','error',class_,'abcdef'))
