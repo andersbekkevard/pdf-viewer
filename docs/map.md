@@ -14,7 +14,7 @@ page, the extension suite at the PDF's own address.
 | Place kept between visits | | `navigation`, `state`; `daemon/state.py` | interaction, navigation; `scripts/tests/test_navigation.cjs`, `scripts/tests/test_state_sync.cjs` |
 | Marks and pins | `:mark a`, `Ctrl-Shift-P`, `Ctrl-Shift-O` | `navigation` (marks), `pins` | pins; `scripts/tests/test_state_sync.cjs` |
 | Page counter | `⌘⇧.`, `:counter` | `pageno` | interaction |
-| Sidebar: outline, pages, pins | `⌘.`, `Ctrl-j` `Ctrl-k` | `sidebar` | sidebar, hierarchy, pins |
+| Sidebar: outline, pages, pins | `⌘.`, `Ctrl-j` `Ctrl-k` | `sidebar` | sidebar, hierarchy, pins; `scripts/tests/test_inplace_sidebar.cjs` |
 | Palette, cheatsheet | `:`, `?` | `commands` | commands |
 | Settings, dark pages | `⌘,`, `⌥N` | `settings`, `prefs` | commands, interaction |
 | Quick open | `⌘O` `⌘P` `⌘K` | `quickopen`, `matcher`, `library` | quickopen |

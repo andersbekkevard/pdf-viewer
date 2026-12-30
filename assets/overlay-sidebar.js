@@ -394,20 +394,31 @@ export function createSidebar(core) {
 
     function mountPinsPanel() {
         var host = document.getElementById('pdf2html-pins'), selected = 0;
-        function pinImage(src) {
-            var img = el('img', { loading: 'lazy', alt: '' });
-            core.daemon.setImage(img, src);
+        var images = new Map();   // one per pin, kept while the rows are drawn anew
+        function pinImage(key, src) {
+            var img = images.get(key);
+            if (!img) {
+                images.set(key, img = el('img', { loading: 'lazy', alt: '' }));
+                core.daemon.setImage(img, src);
+            }
             return img;
         }
+        function pinKey(p) { return (p.id || p.ts) + ' ' + p.page; }
         function render() {
             var pins = core.pins.list(); host.replaceChildren();
+            var keys = pins.map(pinKey);
+            images.forEach(function (img, key) {
+                if (keys.indexOf(key) >= 0) return;
+                images.delete(key);
+                core.daemon.release(img.src);
+            });
             selected = Math.max(0, Math.min(selected, pins.length - 1));
             if (!pins.length) host.appendChild(el('p', { class: 'pdf2html-pins-empty' }, 'No pins yet. Type :pin or press Ctrl-Shift-P to save this spot.'));
             pins.forEach(function (p, idx) {
                 var hash = entryHash(), src = '/r/' + hash + '/p/' + p.page + '/240.png';
                 var jump = el('button', { class: 'pdf2html-pin-jump', title: 'Pin ' + p.number + ' · ' + p.title,
                     onClick: function () { core.pins.jump(p.number); } }, [
-                    pinImage(src),
+                    pinImage(pinKey(p), src),
                     el('span', { class: 'pdf2html-pin-copy' }, [
                         el('strong', {}, p.number + ' · ' + p.title),
                         el('span', {}, (p.section ? p.section + ' · ' : '') + 'p. ' + p.page),

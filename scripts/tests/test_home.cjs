@@ -3,28 +3,26 @@
 // from this file instead of a daemon.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const http = require('node:http');
 const path = require('node:path');
-const { chromium } = require('playwright');
-const { REPO, browserPath, patient } = require('../lib/scratch.cjs');
+const { REPO, patient } = require('../lib/scratch.cjs');
+const { runPageTests } = require('../lib/asset-page.cjs');
 
 const tests = [];
 const test = (name, run) => tests.push([name, run]);
-const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript' };
 const document = (i, more) => ({ hash: 'h' + i, name: `Document ${i}`, search_text: `document ${i}`, href: `/r/h${i}/`,
     source_ref: `/papers/${i}.pdf`, count: 1, last_seen: 1e9 - i, ...more });
 const many = Array.from({ length: 60 }, (_, i) => document(i));
 
-let library, page, origin;       // library: the rows, or a status to fail with
-async function open(rows) {
+let library;                     // the rows, or a status to fail with
+async function open(page, origin, rows) {
     library = rows;
     await page.goto(origin + '/');
     await page.waitForFunction(() => document.querySelector('.row') || !document.getElementById('state').hidden);
 }
-const shown = () => page.locator('.row:not([hidden]) .name').allInnerTexts();
+const shown = (page) => page.locator('.row:not([hidden]) .name').allInnerTexts();
 
-test('Back from a document keeps the place and the selected row', async () => {
-    await open(many);
+test('Back from a document keeps the place and the selected row', async (page, origin) => {
+    await open(page, origin, many);
     await page.locator('#doc-40').scrollIntoViewIfNeeded();
     await page.locator('#doc-40').focus();
     const top = await page.evaluate(() => scrollY);
@@ -42,8 +40,8 @@ test('Back from a document keeps the place and the selected row', async () => {
     assert.equal(await page.locator('.row.selected .name').innerText(), 'Document 40');
 });
 
-test('a click on a row partly under the footer opens it', async () => {
-    await open(many);
+test('a click on a row partly under the footer opens it', async (page, origin) => {
+    await open(page, origin, many);
     const place = await page.evaluate(() => {
         const footer = document.querySelector('.foot').getBoundingClientRect().top;
         const row = [...document.querySelectorAll('.row')].find((each) => each.getBoundingClientRect().bottom > footer + 8);
@@ -58,8 +56,8 @@ test('a click on a row partly under the footer opens it', async () => {
     await page.waitForURL(place.href, { timeout: patient(2000) });
 });
 
-test('Tab to a row under the footer brings it into view', async () => {
-    await open(many);
+test('Tab to a row under the footer brings it into view', async (page, origin) => {
+    await open(page, origin, many);
     const under = await page.evaluate(() => {
         const footer = document.querySelector('.foot').getBoundingClientRect().top;
         const rows = [...document.querySelectorAll('.row')];
@@ -72,20 +70,20 @@ test('Tab to a row under the footer brings it into view', async () => {
         && document.activeElement.getBoundingClientRect().bottom <= document.querySelector('.foot').getBoundingClientRect().top, under));
 });
 
-test('typing after a failed load keeps the reason on screen', async () => {
-    await open(500);
+test('typing after a failed load keeps the reason on screen', async (page, origin) => {
+    await open(page, origin, 500);
     const state = page.locator('#state');
     const reason = await state.innerText();
     assert.match(reason, /Could not load the library/);
     await page.locator('#q').fill('a');
     assert.equal(await state.innerText(), reason);
     await page.locator('#q').fill('/papers/new.pdf');
-    assert.deepEqual([await shown(), await state.isVisible()], [['Open /papers/new.pdf in the reader'], false]);
+    assert.deepEqual([await shown(page), await state.isVisible()], [['Open /papers/new.pdf in the reader'], false]);
 });
 
-test('the copy button gets its own label back after two clicks', async () => {
+test('the copy button gets its own label back after two clicks', async (page, origin) => {
     await page.clock.install();
-    await open([document(1)]);
+    await open(page, origin, [document(1)]);
     const copy = page.locator('.act').first();
     for (const wait of [300, 2000]) {
         await page.evaluate(() => { document.getElementById('status').textContent = ''; });
@@ -97,43 +95,18 @@ test('the copy button gets its own label back after two clicks', async () => {
     assert.equal(await copy.innerText(), 'Copy path');
 });
 
-test('the ages of the documents', async () => {
+test('the ages of the documents', async (page, origin) => {
     const now = new Date(2026, 5, 10, 10, 0, 0);
     await page.clock.setFixedTime(now);
     const ages = [[30, 'just now'], [3580, '59 min ago'], [3600, '1 h ago'], [85500, '23 h ago'],
         [33 * 3600, 'yesterday'], [35 * 3600, '2 days ago'], [29 * 86400, '29 days ago']];
-    await open(ages.map(([seconds], i) => document(i, { last_seen: now / 1000 - seconds, count: 0 })));
+    await open(page, origin, ages.map(([seconds], i) => document(i, { last_seen: now / 1000 - seconds, count: 0 })));
     assert.deepEqual(await page.locator('.meta').allInnerTexts(), ages.map(([, text]) => text));
 });
 
-async function main() {
-    const server = http.createServer((request, response) => {
-        const { pathname } = new URL(request.url, 'http://home');
-        if (pathname === '/library') {
-            response.writeHead(Array.isArray(library) ? 200 : library, { 'Content-Type': 'application/json' });
-            return response.end(JSON.stringify(library));
-        }
-        if (pathname === '/healthz') return response.end('{}');
-        if (pathname.startsWith('/r/')) {
-            response.writeHead(200, { 'Content-Type': 'text/html' });
-            return response.end('<link rel="icon" href="data:,">A document');
-        }
-        const file = path.join(REPO, 'assets', pathname === '/' ? 'home.html' : pathname.replace('/_assets/', ''));
-        response.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'font/woff2', 'Cache-Control': 'no-cache' });
-        response.end(fs.readFileSync(file));
-    });
-    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-    origin = 'http://127.0.0.1:' + server.address().port;
-    const browser = await chromium.launch({ executablePath: browserPath(), ignoreDefaultArgs: ['--disable-back-forward-cache'] });
-    try {
-        page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
-        page.setDefaultTimeout(patient(10000));
-        for (const [name, run] of tests) {
-            try { await run(); console.log('PASS: ' + name); } catch (error) { process.exitCode = 1; console.error('FAIL: ' + name + '\n' + error.stack); }
-        }
-    } finally {
-        await browser.close();
-        server.close();
-    }
-}
-main().catch((error) => { console.error(error); process.exitCode = 1; });
+runPageTests(tests, (pathname) => {
+    if (pathname === '/') return { type: 'text/html; charset=utf-8', body: fs.readFileSync(path.join(REPO, 'assets/home.html')) };
+    if (pathname === '/library') return { status: Array.isArray(library) ? 200 : library, body: JSON.stringify(library) };
+    if (pathname === '/healthz') return { body: '{}' };
+    if (pathname.startsWith('/r/')) return { type: 'text/html', body: '<link rel="icon" href="data:,">A document' };
+}).catch((error) => { console.error(error); process.exitCode = 1; });
