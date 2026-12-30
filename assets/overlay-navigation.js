@@ -133,7 +133,7 @@ export function createNavigation(core) {
         return landPage(n, smooth);
     }
     // The tracker runs once per frame. Several keys can arrive in that frame:
-    // a page turn or a mark goes by the page the one before it has shown.
+    // a page or chapter turn or a mark goes by the page the one before it has shown.
     function pageOnScreen() { return documentModel.mostVisiblePage(documentModel.visiblePages()) || currentPage; }
     function stepPage(delta) {
         var total = documentModel.totalPages();
@@ -175,13 +175,13 @@ export function createNavigation(core) {
     function gotoChapterBy(delta) {
         var starts = chapterStarts();
         if (!starts.length || !delta) return;
-        var idx = -1;
-        for (var i = 0; i < starts.length; i++) { if (starts[i].page <= currentPage) idx = i; else break; }
+        var idx = -1, page = pageOnScreen();
+        for (var i = 0; i < starts.length; i++) { if (starts[i].page <= page) idx = i; else break; }
         var target;
         if (delta > 0) target = idx + delta;
         else if (delta === -1) {
             if (idx === -1) return;
-            target = currentPage - starts[idx].page >= CHAPTER_NEAR_THRESHOLD ? idx : idx - 1;
+            target = page - starts[idx].page >= CHAPTER_NEAR_THRESHOLD ? idx : idx - 1;
         } else {
             if (idx === -1) return;
             target = idx + delta;

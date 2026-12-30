@@ -25,4 +25,13 @@ test('3c on the cover goes three chapters on', async () => {
     assert.equal(w.navigation.page(), 30);
 });
 
+test('two chapter keys within one frame move two chapters', async () => {
+    const w = await openReader({ outline: early });
+    await w.run(100);
+    w.navigation.gotoChapterBy(1);
+    w.navigation.gotoChapterBy(1);
+    await w.run(100);
+    assert.equal(w.navigation.page(), 20);
+});
+
 runTests(tests);
