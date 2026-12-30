@@ -81,4 +81,35 @@ test('text with accents of their own is as wide as on the page', async (page, or
     assert.deepEqual(await widths(page, 1), texts.map(() => 200));
 });
 
+const long = 'words that fill the column from its left edge to its right edge, line after line';
+// Drags from the third letter of a line to a point given as x and y from the
+// top left corner of the page, in its px. Returns the selected lines.
+async function drag(page, start, [x, y], n = 1) {
+    const [from, to] = await page.evaluate(([text, left, top, id]) => {
+        const line = Array.from(document.querySelectorAll('.t')).find((t) => t.textContent.startsWith(text));
+        const range = document.createRange(), box = document.getElementById('pf' + id).getBoundingClientRect(), zoom = box.width / 600;
+        range.setStart(line.firstChild, 2);
+        range.setEnd(line.firstChild, 3);
+        const letter = range.getBoundingClientRect();
+        return [[letter.left + 1, letter.top + letter.height / 2], [box.left + left * zoom, box.top + top * zoom]];
+    }, [start, x, y, n]);
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move((from[0] + to[0]) / 2, (from[1] + to[1]) / 2, { steps: 4 });
+    await page.mouse.move(...to, { steps: 4 });
+    await page.mouse.up();
+    return (await page.evaluate(() => String(getSelection()))).split('\n').filter(Boolean);
+}
+test('a drag into the right margin beside a short last line keeps that line', async (page, origin) => {
+    const w = await openOverlay(page, origin, { lines: { 1: [['1 ' + long, 100], ['2 ' + long, 118], ['3 short line.', 136], ['4 ' + long, 190]] } });
+    const edge = await page.evaluate(() => { const line = document.querySelector('.t'); return 60 + line.offsetWidth; });
+    for (const beside of [-20, 5, 25]) {
+        const lines = await drag(page, '1 ', [edge + beside, 143]);
+        assert.deepEqual([lines.length, lines.at(-1)], [3, '3 short line.'], `${beside} px beside the column`);
+        await w.press('Escape');
+    }
+    // Level with a full line it ends there.
+    assert.equal((await drag(page, '1 ', [edge + 25, 125])).length, 2);
+});
+
 runOverlayTests(tests);

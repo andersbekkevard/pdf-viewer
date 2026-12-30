@@ -69,7 +69,7 @@ export function createDragEnd(core) {
         var best = null;
         lines.forEach(function (l) {
             if (l === near || !l.beside || l.off > near.off || l.off > l.height / 2) return;
-            if (near.beside || l.left < near.left - 2 * l.height || l.left > near.left + near.width) return;
+            if (l.left < near.left - 2 * l.height || l.left > near.left + near.width) return;
             if (Math.abs(parseFloat(l.line.style.top) - parseFloat(near.line.style.top)) > 2.5 * l.height) return;
             if (!best || l.beside < best.beside) best = l;
         });
