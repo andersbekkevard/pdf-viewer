@@ -16,15 +16,19 @@ from catalog import CacheCatalog
 from tests.test_reader import _pdf
 
 
-def _page_pdf(content: bytes) -> bytes:
-    """One US-letter page drawing `content` with Helvetica as /F1."""
+def _page_pdf(content: bytes, box: bytes = b"0 0 612 792", rotate: int = 0) -> bytes:
+    """One US-letter page drawing `content` with Helvetica as /F1. In /F2 the
+    letter A stands for an italic A of mathematics."""
+    italic = b"1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfchar <41> <D835DC34> endbfchar"
     return _pdf([
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
-        b"/Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [" + box + b"] /Rotate %d /Contents 4 0 R " % rotate +
+        b"/Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>",
         b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 7 0 R >>",
+        b"<< /Length %d >>\nstream\n" % len(italic) + italic + b"\nendstream",
     ])
 
 
@@ -63,6 +67,14 @@ class HeadingTest(_Files):
 
     def test_a_page_in_one_size_has_no_heading(self):
         self.assertIsNone(pdfium_doc.heading(self.write(_page_pdf(SHEET))))
+
+    def test_the_title_is_found_wherever_the_page_has_its_origin(self):
+        banner = _text(24, 40, "Footer Banner")
+        for low in (0, 1000, -792):
+            with self.subTest(low):
+                moved = b"1 0 0 1 0 %d cm\n" % low + PAPER + banner
+                page = _page_pdf(moved, b"0 %d 612 %d" % (low, low + 792))
+                self.assertEqual(pdfium_doc.heading(self.write(page)), "Scaling Discovery Requires Forgetting")
 
     def test_metadata_carries_the_heading(self):
         self.assertEqual(pdfium_doc.metadata(self.write(_page_pdf(PAPER)))["heading"],

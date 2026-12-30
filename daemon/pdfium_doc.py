@@ -212,12 +212,14 @@ _SMALL_WORDS = {"a", "an", "and", "as", "at", "but", "by", "for", "from", "in", 
                 "or", "the", "to", "via", "vs", "with"}
 
 
-@cython.locals(i=cython.int, count=cython.int, code=cython.uint, scale=cython.double)
+@cython.locals(i=cython.int, count=cython.int, code=cython.uint, scale=cython.double,
+               a=cython.double, b=cython.double, c=cython.double,
+               d=cython.double, e=cython.double, f=cython.double)
 def _sized_lines(page: pdfium.PdfPage) -> list[tuple[float, float, str]]:
     """Upright text lines of a page as (font size, top in page px, text).
     The size is the font size times the text matrix's scale, so a title set
     with a scaled matrix counts at the size it is drawn."""
-    height = page.get_height()
+    a, b, c, d, e, f = _device_affine(page, *page.get_size())
     textpage = page.get_textpage()
     try:
         handle = textpage.raw
@@ -272,7 +274,7 @@ def _sized_lines(page: pdfium.PdfPage) -> list[tuple[float, float, str]]:
                     scale = math.sqrt(abs(cython.cast(cython.double, transform.a) * transform.d))
                 sizes.append(round(api.size(ptr, i) * scale, 1))
                 if api.box(ptr, i, cython.address(x0), cython.address(x1), cython.address(y0), cython.address(y1)):
-                    tops.append(height - y1)
+                    tops.append(min(b * x0, b * x1) + min(d * y0, d * y1) + f)
                 continue
             if raw.FPDFText_GetMatrix(handle, i, matrix):
                 if abs(matrix.b) > 1e-3 or abs(matrix.c) > 1e-3:
@@ -280,7 +282,7 @@ def _sized_lines(page: pdfium.PdfPage) -> list[tuple[float, float, str]]:
                 scale = math.sqrt(abs(matrix.a * matrix.d))
             sizes.append(round(raw.FPDFText_GetFontSize(handle, i) * scale, 1))
             if raw.FPDFText_GetCharBox(handle, i, left, right, bottom, top):
-                tops.append(height - top.value)
+                tops.append(min(b * left.value, b * right.value) + min(d * bottom.value, d * top.value) + f)
         flush()
         return out
     finally:
