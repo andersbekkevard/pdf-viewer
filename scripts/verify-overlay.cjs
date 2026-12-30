@@ -487,6 +487,17 @@ async function main() {
     if (!shift.shown) record('sidebar shift leaves 14 px gutter', false, 'sidebar did not open');
     else if (!shift.shifted) record('sidebar shift leaves 14 px gutter', shift.gap >= 14 - TOL, `no shift needed, gap ${shift.gap.toFixed(1)} px`);
     else record('sidebar shift leaves 14 px gutter', near(shift.gap, 14), `gap ${shift.gap.toFixed(1)} px`);
+    await palette('zoom 3');
+    await zoomIs(3);
+    await settle();
+    const wide = await probe(async () => {
+      const { pc, pages, frames } = window.__probe;
+      pc.scrollLeft = 0;
+      for (let i = 0; i < 6; i++) await frames();
+      return { page: pages[0].getBoundingClientRect().width, room: pc.clientWidth,
+        gap: pages[0].getBoundingClientRect().left - document.getElementById('sidebar').getBoundingClientRect().right };
+    });
+    record('a page wider than the window starts beside the sidebar', wide.page > wide.room && near(wide.gap, 14), JSON.stringify(wide));
   }
 
   // =================================================================== navigation

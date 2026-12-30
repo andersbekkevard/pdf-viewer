@@ -492,7 +492,8 @@ export function createSidebar(core) {
                 if (!widest) widest = pages.reduce(function (w, p) {
                     return parseFloat(p.style.width) > parseFloat(w.style.width) ? p : w;
                 }, pages[0]);
-                var naturalLeft = (root.getBoundingClientRect().width - widest.getBoundingClientRect().width) / 2;
+                // A page wider than the window starts at its left edge.
+                var naturalLeft = Math.max(0, (root.getBoundingClientRect().width - widest.getBoundingClientRect().width) / 2);
                 // Panning the magnified view must not shift the PDF.
                 var width = sidebar.getBoundingClientRect().width * (window.visualViewport?.scale || 1);
                 shift = Math.max(0, Math.round(width + GUTTER - naturalLeft));
