@@ -92,4 +92,10 @@ test('find looks in the document only, not in the controls of the reader', async
     await w.becomes(() => page.evaluate(() => { const box = document.querySelector('#pf2 .t').getBoundingClientRect(); return box.bottom > 0 && box.top < innerHeight; }), true);
 });
 
+test('Space after :pa takes the command that goes to a page', async (page, origin) => {
+    const w = await openOverlay(page, origin);
+    await w.palette('pa 4', 'Enter');
+    await w.becomes(w.at, 4);
+});
+
 runOverlayTests(tests);

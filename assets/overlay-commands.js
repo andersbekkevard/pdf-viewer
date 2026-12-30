@@ -690,7 +690,7 @@ export function createCommandSurface(core) {
                 var pick = typed && typed.name;
                 for (var i = 0; !pick && i < state.matches.length; i++) {
                     var c = findCommand(state.matches[i].value);
-                    if (c && c.argCompleter) pick = c.name;
+                    if (commandTakesArg(c)) pick = c.name;
                 }
                 if (!pick && state.idx >= 0) pick = state.matches[state.idx].value;
                 if (pick) {
