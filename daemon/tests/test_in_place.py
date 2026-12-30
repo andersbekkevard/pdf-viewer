@@ -629,6 +629,14 @@ class InPlace(unittest.TestCase):
         self.assertEqual(answer, {'reader': f'/r/{hash_}/', 'hash': hash_})
         self.assertEqual(main.extension_address(hash_)['url'], url + '?download=1')
 
+    def test_a_document_the_browser_hands_over_later_opens_on_the_usual_origin(self):
+        # The extension calls the daemon on 127.0.0.1; preferences and fonts are localhost's.
+        url = 'https://gated.test/notes.pdf'
+        with patch.object(main.sources, 'download', side_effect=sources.SourceError('sign-in page')), \
+                patch.object(main, '_request_relay') as relay:
+            self.assertEqual(self.locate(url), {'native': url + '?_pdfvw=passthrough'})
+        self.assertEqual(relay.call_args.args[-1], 'http://localhost:7435')
+
     def test_disabled_remote_document_is_left_to_the_browser(self):
         url = 'https://papers.test/pdf/2401.00002'
         self.catalog.set_disabled(self.store_remote(url), True)

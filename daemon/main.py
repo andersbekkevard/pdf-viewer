@@ -1480,13 +1480,16 @@ def _base_url(request: Request) -> str:
     return str(request.base_url).rstrip("/")
 
 
-def _viewer_url_for_hash(hash_: str, request: Request) -> str:
-    """Where a tab reads the entry. Always on the `localhost` origin, the one
+def _reader_base_url(request: Request) -> str:
+    """Where a tab reads. Always on the `localhost` origin, the one
     the extension's redirects use: the extension itself calls the daemon on
     127.0.0.1, and a viewer opened there is a second origin with its own
     localStorage (preferences) and, in Chrome, without the overlay's fonts."""
-    base = _base_url(request).replace("://127.0.0.1", "://localhost", 1)
-    return f"{base}{urllib.parse.quote(_require_cached_entry(hash_), safe='/?=&%')}"
+    return _base_url(request).replace("://127.0.0.1", "://localhost", 1)
+
+
+def _viewer_url_for_hash(hash_: str, request: Request) -> str:
+    return f"{_reader_base_url(request)}{urllib.parse.quote(_require_cached_entry(hash_), safe='/?=&%')}"
 
 
 def _file_url_for_path(path: str) -> str:
@@ -1725,7 +1728,7 @@ def extension_locate(body: ExtensionLocateRequest, request: Request, background:
         url = strip_passthrough(url.split("#", 1)[0])
         native = with_passthrough(url)
         try:
-            response = _view_url(url, base_url=_base_url(request), page=False)
+            response = _view_url(url, base_url=_reader_base_url(request), page=False)
         except HTTPException as error:
             return {"native": native, "error": str(error.detail)}
     if isinstance(response, JSONResponse):
