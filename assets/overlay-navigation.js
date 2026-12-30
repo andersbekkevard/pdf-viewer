@@ -30,8 +30,16 @@ export function createNavigation(core) {
     var currentChapter = null;
     // The entry the reader last jumped to. Several entries can share a page;
     // the explicit pick wins over the "deepest entry on this page" rule until
-    // the reader leaves that page.
-    var pickedEntry = null;
+    // the reader leaves that page. When its heading is low on the page, the
+    // landing shows mostly the next one (`pickedOn`): the pick then lasts while
+    // its own page is still on screen.
+    var pickedEntry = null, pickedOn = null;
+    function pickHolds(page) {
+        return !!pickedEntry && (page === pickedEntry.page || (page === pickedOn
+            && documentModel.visiblePages().indexOf(documentModel.page(pickedEntry.page)) >= 0));
+    }
+    // The page that says which chapter the reader is in, with `page` on screen.
+    function chapterPage(page) { return pickHolds(page) ? pickedEntry.page : page; }
 
     // ---------------------------------------------------------------- chapters
     function entries() { return documentModel.outline(); }
@@ -69,7 +77,7 @@ export function createNavigation(core) {
         };
     }
     function chapterLabel(page) {
-        var entry = chapterAt(page);
+        var entry = chapterAt(chapterPage(page));
         return entry ? entry.label : '';
     }
 
@@ -159,7 +167,8 @@ export function createNavigation(core) {
         remember();
         pickedEntry = entry;
         if (!gotoPoint(entry)) landPage(entry.page, false);
-        updateChapter();
+        pickedOn = pageOnScreen();
+        updateChapter(chapterAt(chapterPage(pickedOn)));
     }
     function gotoChapter(needle) {
         if (!needle) return;
@@ -232,8 +241,7 @@ export function createNavigation(core) {
     // The one current-page tracker. An IntersectionObserver keeps the overlap
     // scan to the few pages near the viewport; it falls back to every page if
     // that set is stale.
-    function updateChapter() {
-        var entry = chapterAt(currentPage);
+    function updateChapter(entry) {
         if (entry === currentChapter) return;
         currentChapter = entry;
         document.dispatchEvent(new CustomEvent('pdf2html-chapter-change', { detail: { entry: entry } }));
@@ -244,18 +252,23 @@ export function createNavigation(core) {
         if (!container || !pages.length) return;
         var lastPage = -1;
         var raf = null;
-        document.addEventListener('pdf2html-outline-ready', updateChapter, { once: true });
+        document.addEventListener('pdf2html-outline-ready', function () { updateChapter(chapterAt(currentPage)); }, { once: true });
 
         function update() {
             raf = null;
             // Reuse the binary search for pages on screen. This sees a
             // jump immediately, before any queued intersection callbacks.
             var n = documentModel.mostVisiblePage();
-            if (!n || n === lastPage) return;
-            lastPage = currentPage = n;
-            if (pickedEntry && pickedEntry.page !== n) pickedEntry = null;
-            document.dispatchEvent(new CustomEvent('pdf2html-page-change', { detail: { page: n } }));
-            updateChapter();
+            if (!n) return;
+            var left = pickedEntry && !pickHolds(n);
+            if (left) pickedEntry = null;
+            if (n === lastPage && !left) return;
+            var entry = pickedEntry || chapterAt(n);
+            if (n !== lastPage) {
+                lastPage = currentPage = n;
+                document.dispatchEvent(new CustomEvent('pdf2html-page-change', { detail: { page: n } }));
+            }
+            updateChapter(entry);
         }
         function sched() { if (!raf) raf = requestAnimationFrame(update); }
 
@@ -479,6 +492,7 @@ export function createNavigation(core) {
         chapterStarts: chapterStarts,
         chapterRange: chapterRange,
         chapterLabel: chapterLabel,
+        chapterPage: function () { return chapterPage(pageOnScreen()); },
         gotoPage: gotoPage,
         stepPage: stepPage,
         gotoEntry: gotoEntry,

@@ -34,4 +34,24 @@ test('two chapter keys within one frame move two chapters', async () => {
     assert.equal(w.navigation.page(), 20);
 });
 
+const low = chapters(['A', 2], ['B', 10, 800], ['C', 11, 500], ['D', 20]);
+test('the section picked in the outline stays the current one after the jump', async () => {
+    const w = await openReader({ outline: low });
+    const b = w.navigation.entries()[1];
+    const seen = [];
+    w.document.addEventListener('pdf2html-chapter-change', (e) => seen.push(e.detail.entry?.label));
+    w.navigation.gotoEntry(b);
+    await w.run(400);
+    assert.equal(w.navigation.page(), 11, 'page 11 fills most of the screen');
+    assert.equal(w.navigation.chapter(), b);
+    assert.deepEqual(seen, ['B']);
+    w.navigation.setMark('a');
+    assert.equal(w.navigation.marks().a.label, 'B');
+    assert.deepEqual(w.navigation.chapterRange(w.navigation.chapterPage()), { start: 10, end: 11, label: 'B' });
+    // Read on until the picked heading's page has gone.
+    w.scrollTo(10300);
+    await w.run(400);
+    assert.equal(w.navigation.chapter().label, 'C');
+});
+
 runTests(tests);

@@ -131,7 +131,7 @@ export function createTextInteraction(core) {
         pageRangeText(page, page + 1).then(function (body) { copy(body, 'page ' + page, page, page + 1); });
     }
     function yankChapter() {
-        var r = navigation.chapterRange(navigation.page());
+        var r = navigation.chapterRange(navigation.chapterPage());
         if (!r) { notify('This document has no chapters', { error: true }); return; }
         pageRangeText(r.start, r.end).then(function (body) {
             copy(body ? (r.label ? r.label + '\n\n' : '') + body : '', 'chapter (' + plural(r.end - r.start, 'page') + ')', r.start, r.end);
