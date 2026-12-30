@@ -605,6 +605,9 @@ export function createDocumentModel(core) {
                 } else {
                     surface.failed = true;
                     drop(job);
+                    // An image loads outside the document, so its own error
+                    // event reaches nobody there.
+                    entry.page.dispatchEvent(new window.Event('pdf2html-raster-failed', { bubbles: true }));
                 }
                 updateState(entry);
                 schedule();

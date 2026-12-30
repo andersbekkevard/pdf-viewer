@@ -32,4 +32,4 @@ page, the extension suite at the PDF's own address.
 | Large arXiv papers during transfer | | `extension/arxiv.js` | extension `--landing`; `scripts/tests/test_arxiv.cjs` |
 | `j` `k` and other Vimium keys | | `focus`, `scrolloff` | focus, search, Vimium |
 | Library page | `/`, arrows | `assets/home.js`; `daemon/catalog.py` | `daemon/tests/test_home.py`; `scripts/tests/test_library_search.cjs` |
-| Open times, visits | `/stats` | `timing`; `daemon/opens.py`, `daemon/visits.py` | `daemon/tests/test_opens.py` |
+| Open times, visits | `/stats` | `timing`; `daemon/opens.py`, `daemon/visits.py` | `scripts/tests/test_timing.cjs`, `daemon/tests/test_opens.py` |

@@ -79,6 +79,7 @@ async function main(embedded = false, preload = false) {
             // mount-time kick finds nothing and the observers drive this test.
             getBoundingClientRect: () => ({ left: 0, top: i * 1000, bottom: i * 1000 + 990, width: 600, height: 900 }),
             querySelector(sel) { return sel.startsWith('img.bi') ? this.img : null; },
+            dispatchEvent(e) { assert.equal(e.type, 'pdf2html-raster-failed'); },
         };
     });
     let zoom = '1';
