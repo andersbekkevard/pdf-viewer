@@ -54,7 +54,7 @@ under `/r/<hash>/`. Nothing else in the cache is reachable over HTTP.
 ## Entries
 
 An entry's identity is `<hash>/entry.json`, `{"name": ..., "source_ref": ...}`
-(plus `source_refs`, `local_stamps` for local files), written by
+(plus `renamed` after `:rename`, and `source_refs`, `local_stamps` for local files), written by
 `CacheCatalog.register` when a PDF is first opened. The daemon is the only
 writer. It keeps them in memory and, when an entry comes or goes, reads again
 only the files whose inode, time or size changed.
@@ -137,8 +137,9 @@ order: a name chosen with `:rename`, a usable metadata `title`, the
 `heading`, the entry name (`CacheCatalog.display_title`). A name counts as
 chosen when it is neither the source URL's file stem nor that of the stored
 PDF: arXiv serves `/pdf/2610.20563` as `2610.20563v1.pdf`. A local file that was
-moved, renamed or copied goes by the path it was last opened at; a name that is
-the stem of any of its paths was never chosen.
+moved, renamed or copied goes by the path it was last opened at, unless its name
+was chosen: `:rename` records that as `renamed` in `entry.json`. Without that
+record, a name that is the stem of any of its paths was never chosen.
 
 ## Opening a document that is not stored yet
 

@@ -182,6 +182,20 @@ class LocalFiles(unittest.TestCase):
             self.assertEqual(self.catalog.entry_name(old), old)
             self.assertEqual(titles(), ('A Study of Invented Things',) * 2)
 
+    def test_a_file_can_be_given_the_name_it_had_before_it_moved(self):
+        old = self.open()
+        moved = self.root / 'final.pdf'; self.path.rename(moved)
+        self.assertEqual(self.open(moved), old)
+        self.assertTrue(main.rename_entry(old, main.RenameRequest(name='draft'))['renamed'])
+        self.assertEqual(self.catalog.entry_name(old), 'draft')
+        moved.write_bytes(pdf(2))
+        new = self.open(moved)
+        self.assertEqual(self.catalog.entry_name(new), 'draft')
+        # The name of the file itself is no choice: it follows the file again.
+        main.rename_entry(new, main.RenameRequest(name='final'))
+        submitted = self.root / 'submitted.pdf'; moved.rename(submitted)
+        self.assertEqual(self.catalog.entry_name(self.open(submitted)), 'submitted')
+
     def test_a_copy_is_called_after_itself_once_the_first_file_has_a_new_version(self):
         old = self.open()
         copy = self.root / 'submitted.pdf'; copy.write_bytes(self.path.read_bytes())

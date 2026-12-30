@@ -408,7 +408,10 @@ class CacheCatalog:
 
     @classmethod
     def _chosen_name(cls, manifest: dict) -> Optional[str]:
-        """An entry's name when it is not just the stem of one of its files."""
+        """An entry's name when it was given with :rename, or (entries from
+        before that was recorded) is not just the stem of one of its files."""
+        if manifest.get("renamed"):
+            return manifest.get("name")
         refs = manifest.get("source_refs", [manifest.get("source_ref")])
         name = manifest.get("name")
         return None if name in {cls._sanitize_name(cls._source_stem(ref)) for ref in refs if ref} else name
@@ -774,7 +777,10 @@ class CacheCatalog:
                 self._rewrite_mapping_html(hash_, row.html_path.with_name(name + ".html"))
             else:
                 manifest = self.manifests().get(hash_) or {"source_ref": self.source_ref(hash_) or ""}
-                self._write_manifest(hash_, {**manifest, "name": name})
+                # Said, not guessed: it may be the name of a path the file once
+                # had. The file's own name now is no choice, and follows the file.
+                chosen = name != self._sanitize_name(self._source_stem(manifest.get("source_ref") or ""))
+                self._write_manifest(hash_, {**manifest, "name": name, "renamed": chosen})
         result = {"hash": hash_, "old_name": old_name, "new_name": name, "renamed": renamed,
                   "href": self.viewer_href(hash_)}
         if renamed:
