@@ -63,13 +63,13 @@ OCR_TEXT_VERSION = 9 if GEOMETRIC_TEXT_ORDER else 7
 # closer a highlight sits to the glyphs inside a line, so each line names a
 # generic family and style. PDF font flags are unreliable (TeX fonts rarely
 # set "serif"), so the font's name decides first.
-_MONO_RE = re.compile(r"mono|courier|cmtt|sftt|lmtt|consol|menlo|typewriter|inconsolata|firacode|sourcecode", re.I)
+_MONO_RE = re.compile(r"mono(?!type)|courier|cm(i|sl)?tt|sftt|lmtt|consol|menlo|typewriter|inconsolata|firacode|sourcecode", re.I)
 _SERIF_RE = re.compile(
-    r"times|nimbusrom|cmr\d|cmbx|cmti|cmsl|cmmi|cmsy|cmex|sfrm|sfbx|sfti|sfrb|sfsl|lmroman|lmr\d|serif|georgia|garamond"
+    r"times|nimbusrom|cmr\d|cmbx|cmti|cmsl|cmmi|cmsy|cmex|cmcsc|sfrm|sfbx|sfti|sfrb|sfsl|lmroman|lmr\d|serif|georgia|garamond"
     r"|minion|palatin|bookman|charter|utopia|cambria|caslon|baskerv|libertine|stix|century|didot|bodoni|mtsy|mtmi", re.I)
 _SANS_RE = re.compile(r"sans|helvet|arial|myriad|calibri|verdana|tahoma|gothic|grotesk|roboto|inter\b|cmss|sfss|lmsans", re.I)
 _BOLD_RE = re.compile(r"bold|black|heavy|cmbx|sfbx|sfrb|demi|medi$", re.I)
-_ITALIC_RE = re.compile(r"ital|obli|cmti|cmsl|cmmi|sfti|sfsl|-it$", re.I)
+_ITALIC_RE = re.compile(r"(?<!dig)(?<!cap)ital|obli|cmti|cmitt|cmsl|cmmi|sfti|sfsl|-it$", re.I)
 
 
 def font_style(name: str, flags: int, weight: int) -> str:

@@ -77,5 +77,21 @@ class TextLinesTest(unittest.TestCase):
         self.assertEqual(line["segs"][0]["t"], text)
 
 
+class FontStyleTest(unittest.TestCase):
+    """The fallback font of a line. PDF font flags (0 here) seldom say it."""
+
+    def test_a_style_is_not_read_out_of_the_middle_of_another_word(self):
+        for name, style in (("DigitalSans-Regular", ""), ("DigitalSans-Italic", "i"), ("Capitals", ""), ("Calibri-Italic", "i"),
+                            ("MonotypeCorsiva", ""), ("DejaVuSansMono", "m"), ("SFMono-Regular", "m")):
+            with self.subTest(name):
+                self.assertEqual(pdfium_doc.font_style(name, 0, 400), style)
+
+    def test_the_fonts_of_tex_are_known_in_each_shape(self):
+        for name, style in (("CMTT10", "m"), ("CMITT10", "mi"), ("CMSLTT10", "mi"), ("CMCSC10", "s"),
+                            ("CMR10", "s"), ("CMSL10", "si"), ("CMSS10", "")):
+            with self.subTest(name):
+                self.assertEqual(pdfium_doc.font_style(name, 0, 400), style)
+
+
 if __name__ == "__main__":
     unittest.main()
