@@ -21,10 +21,11 @@ including home, relay and pending rows; it is not a user-session conversion rate
 and root text-completion events trigger bounded beacons to
 `POST /entry/<hash>/timing`. Updates replace one UUID-keyed row per page load.
 First page is a loaded, visible raster followed by two animation frames; this
-is a browser paint opportunity, not proof from the compositor. Text completion
+is a browser paint opportunity, not proof from the compositor. A tab that was
+in the background before its first page has no first-page time. Text completion
 is PDFium completion (`data-reader-text=complete`), independently of OCR.
 Failures count image errors; after 60 seconds a missing raster or text result
-counts as a timeout. Later load errors and uncaught exceptions send only
+counts as a timeout, except a first page in such a background tab. Later load errors and uncaught exceptions send only
 allowlisted classes. It never sends exception messages or stacks. The endpoint
 limits bodies to 4 KB and validates numbers and classes. Telemetry is best-effort:
 closed tabs, crashes, blocked beacons and errors before module execution can

@@ -34,4 +34,19 @@ test('a page image that fails is counted', async () => {
     assert.equal(last()?.raster_failures, 1);
 });
 
+test('the first page is timed from the open to its picture', async () => {
+    const { w, last } = await timed();
+    await w.run(300);
+    assert(last().first_page_ms > 0 && last().first_page_ms < 200, JSON.stringify(last()));
+});
+test('a tab opened in the background reports no time and no timeout for its first page', async () => {
+    const { w, posts } = await timed({ hidden: true });
+    await w.run(100);
+    await w.frame(600000);
+    w.show();
+    await w.run(200);
+    assert(posts.every((sent) => sent.first_page_ms === null), JSON.stringify(posts));
+    assert.equal(posts.at(-1)?.timeouts || 0, 0);
+});
+
 runTests(tests);
