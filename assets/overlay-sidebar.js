@@ -425,7 +425,10 @@ export function createSidebar(core) {
     }
 
     // ------------------------------------------------------------------- keys
+    // After the arrow keys or the mouse, Enter means the selection again.
+    function listFocus() { bodyEl.focus({ preventScroll: true }); }
     function mountKeys() {
+        bodyEl.addEventListener('click', function (e) { if (e.detail) listFocus(); }, true);
         document.addEventListener('keydown', function (e) {
             if (isInputTarget(e.target)) return;
             // `!e.shiftKey` matters: ⌘⇧. is the page-counter toggle and on
@@ -441,7 +444,7 @@ export function createSidebar(core) {
             var right = e.key === 'ArrowRight' || e.key === 'l';
             if ((left || right) && !e.metaKey && !e.altKey && !e.shiftKey && isShown() && !focus.isModalScope()) {
                 e.preventDefault();
-                if (!e.ctrlKey && currentTab() === 'outline' && focus.isSidebarScope() && panels.outline) panels.outline.branch(left ? -1 : 1);
+                if (!e.ctrlKey && currentTab() === 'outline' && focus.isSidebarScope() && panels.outline) { panels.outline.branch(left ? -1 : 1); listFocus(); }
                 else {
                     var names = ['outline', 'thumbs', 'pins'], idx = names.indexOf(currentTab());
                     setTab(names[(idx + (left ? 2 : 1)) % 3]);
@@ -459,8 +462,9 @@ export function createSidebar(core) {
             var down = (e.ctrlKey && (e.key === 'j' || e.key === 'J')) || (!e.ctrlKey && e.key === 'ArrowDown');
             var up = (e.ctrlKey && (e.key === 'k' || e.key === 'K')) || (!e.ctrlKey && e.key === 'ArrowUp');
             var handled = false;
-            if (down || up) { panel.move(down ? 1 : -1); handled = true; }
-            else if (!e.ctrlKey && e.key === 'Enter') handled = panel.commit();
+            if (down || up) { panel.move(down ? 1 : -1); listFocus(); handled = true; }
+            // A button or row that has the focus gets its own Enter.
+            else if (!e.ctrlKey && e.key === 'Enter' && !e.target.closest?.('a, button')) handled = panel.commit();
             if (handled) {
                 e.preventDefault();
                 e.stopImmediatePropagation();

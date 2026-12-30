@@ -1244,6 +1244,11 @@ async function main() {
     await palette('pins');
     record('Pins third tab shows thumbnail and remove control', await page.locator('.pdf2html-pin-jump img').count()===1 && await page.locator('.pdf2html-pin-remove').count()===1);
     if (process.env.PDFV_SCREENSHOTS) { await page.locator('.pdf2html-pin-jump').click(); await settle(); await page.waitForTimeout(500); await page.screenshot({path:process.env.PDFV_SCREENSHOTS+'/pins.png'}); }
+    await palette('page 8');
+    await page.locator('.pdf2html-pin-remove').focus();
+    await page.keyboard.press('Enter'); await settle();
+    record('Enter on the remove control removes the pin', await page.locator('.pdf2html-pin-row').count()===0 && await probe(() => window.__probe.mostVisible())===8);
+    await page.keyboard.press('Meta+b'); await page.keyboard.press('Control+Shift+P'); await palette('pins');
     await page.locator('.pdf2html-pin-remove').click();
     record('remove leaves an explanatory empty state', /:pin/.test(await page.locator('#pdf2html-pins').innerText()));
     if (process.env.PDFV_SCREENSHOTS) await page.screenshot({path:process.env.PDFV_SCREENSHOTS+'/pins-empty.png'});
@@ -1645,6 +1650,36 @@ async function main() {
       await load();
       record('a branch the reader closed opens for reading and is closed the next time', byHand === '1,2,4' && again === '1,2' && await closedNow() === '1,2,3,4',
         JSON.stringify([byHand, again, await closedNow()]));
+
+      // Enter belongs to a button or link with the focus, and else to the selection.
+      await open(40);
+      const pressed = async (selector, before = async () => {}) => {
+        await palette('40');
+        await probe(() => { if (!document.body.classList.contains('sidebar-shown')) document.getElementById('pdf2html-toggle').click(); });
+        await settle();
+        await page.locator(selector).focus();
+        await before();
+        await page.keyboard.press('Enter');
+        await settle();
+        return probe(() => ({ page: window.__probe.mostVisible(), tab: document.body.dataset.sidebarTab,
+          shown: document.body.classList.contains('sidebar-shown') }));
+      };
+      const enters = {
+        close: await pressed('.pdf2html-sidebar-close'),
+        link: await pressed('#outline > ul > li:nth-child(16) > a'),
+        moved: await pressed('#outline > ul > li:nth-child(16) > a', () => page.keyboard.press('Control+j')),
+        tab: await pressed('[data-tab=thumbs]'),
+      };
+      record('Enter on a button or row with the focus works that one', JSON.stringify(enters) === JSON.stringify({
+        close: { page: 40, tab: 'outline', shown: false }, link: { page: 46, tab: 'outline', shown: true },
+        moved: { page: 41, tab: 'outline', shown: true }, tab: { page: 40, tab: 'thumbs', shown: true } }), JSON.stringify(enters));
+      await page.locator('[data-tab=outline]').click();
+      await palette('40');
+      await page.locator('#outline > ul > li:nth-child(13) > .pdf2html-disclosure').click();
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('Enter');
+      await settle();
+      record('after a click on a branch the arrow keys and Enter work the list', await probe(() => window.__probe.mostVisible()) === 41);
       await page.unroute(shellUrl);
     }
   }
