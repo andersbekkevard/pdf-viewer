@@ -140,4 +140,24 @@ test('the page list shows text that was recognized since', async (page, origin) 
     assert.equal(await w.active(), 'Recognized heading');
 });
 
+test('a pin is previewed at its own place on the page', async (page, origin) => {
+    await page.setViewportSize({ width: 1000, height: 1200 });
+    const w = await openOverlay(page, origin, { outline: sections(10, 4) });
+    const pages = () => page.evaluate(() => { const box = document.getElementById('pf6').getBoundingClientRect(); return [box.top, box.height]; });
+    await w.palette('6', 'Enter');
+    const [, height] = await pages();
+    await w.scroll(await w.top() + 0.7 * height);
+    await w.palette('pin', 'Enter');
+    await w.palette('20', 'Enter');
+    await w.becomes(w.at, 20);
+    await w.quick('o');
+    await w.press('ArrowUp');
+    while (!/^Section 2/.test(await w.active()) || await page.locator('.pdf2html-finder-row.active .letter').count() === 0) await w.press('ArrowUp');
+    await w.drawn();
+    const panel = await page.evaluate(() => document.querySelector('.pdf2html-finder').getBoundingClientRect().bottom);
+    const [top] = await pages();
+    const at = top + 0.7 * height - 8;       // a page jump leaves 8 px above the page
+    assert.ok(at > panel && at < panel + 20, `the pin is at ${at}, the panel ends at ${panel}`);
+});
+
 runOverlayTests(tests);

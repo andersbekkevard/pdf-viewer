@@ -197,9 +197,10 @@ export function createQuickOpen(core) {
     // Pins (overlay-pins.js): numbered return points of this document.
     function pinItems() { return core.pins ? core.pins.list() : []; }
     function pinRow(pin) {
+        var pf = documentModel.page(pin.page);
         return { kind: 'mark', key: 'pin' + pin.number, primary: prepare(pin.title || 'Page ' + pin.page),
             hits: null, secondary: pin.section || '', marker: '<span class="letter">' + pin.number + '</span>',
-            hint: 'p. ' + pin.page, place: { page: pin.page }, alt: 'New tab',
+            hint: 'p. ' + pin.page, place: { page: pin.page, point: pf && { y: pin.y * parseFloat(pf.style.height) } }, alt: 'New tab',
             commit: function (alt) {
                 if (alt) return window.open(newTabHref(pin.page), '_blank');
                 core.pins.jump(pin.number);
