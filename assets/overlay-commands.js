@@ -273,7 +273,8 @@ export function createCommandSurface(core) {
           desc: 'open another cached doc',
           argCompleter: function (tail) {
               return library.complete(tail).map(function (e) {
-                  return { value: 'open ' + e.name, display: e.name, alias: library.recencyLabel(e), rawDisplay: true };
+                  return { value: 'open ' + e.name, display: e.name, alias: library.recencyLabel(e), rawDisplay: true,
+                      run: function () { library.openEntry(e); } };
               });
           },
           handler: function (a) { library.open(a); } },

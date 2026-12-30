@@ -86,9 +86,9 @@ export function createLibrary(core) {
             if (name === n) { exact = entries[i]; break; }
             if (!sub && name.indexOf(n) !== -1) sub = entries[i];
         }
-        var pick = exact || sub || complete(needle).slice(-1)[0];
-        if (pick && pick.href) daemon.open(pick.href);
+        openEntry(exact || sub || complete(needle).slice(-1)[0]);
     }
+    function openEntry(entry) { if (entry && entry.href) daemon.open(entry.href); }
     function currentName() {
         var hash = entryHash();
         if (hash && entries) for (var i = 0; i < entries.length; i++) {
@@ -168,7 +168,7 @@ export function createLibrary(core) {
 
     return { load: load, refresh: refresh, loaded: loaded, onChange: onChange, all: all,
         recencyLabel: recencyLabel, searchText: searchText,
-        isCurrent: isCurrent, complete: complete, open: open,
+        isCurrent: isCurrent, complete: complete, open: open, openEntry: openEntry,
         currentName: currentName, currentSourceRef: currentSourceRef, disableCurrent: disableCurrent,
         renameCurrent: renameCurrent, deleteCurrent: deleteCurrent };
 }

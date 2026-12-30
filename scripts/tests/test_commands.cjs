@@ -40,4 +40,15 @@ test('a :chapter row goes to its own page when titles repeat', async (page, orig
     await w.becomes(w.at, 3);
 });
 
+const row = (n, more = {}) => ({ hash: 'abcdef0' + n, href: '/r/abcdef0' + n + '/x', name: 'paper', title: 'Paper ' + n, source_ref: '/docs/' + n + '/paper.pdf', count: 1, ...more });
+test('an :open row opens its own document when names repeat', async (page, origin) => {
+    const w = await openOverlay(page, origin, { library: [row(1), row(2)] });
+    await page.route('**/r/abcdef*/x', (route) => route.fulfill({ contentType: 'text/html', body: 'another document' }));
+    await w.palette('open paper');
+    // The best match is the last row.
+    await page.locator('.pdf2html-palette-match').first().click();
+    await page.waitForURL('**/r/abcdef*/x');
+    assert.equal(new URL(page.url()).pathname, '/r/abcdef02/x');
+});
+
 runOverlayTests(tests);
