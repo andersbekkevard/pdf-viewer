@@ -292,6 +292,32 @@ class LocalFiles(unittest.TestCase):
         self.assertEqual(navigate.call_args.args[1], alias.as_uri())
         self.assertIn(str(alias), [e['path'] for e in self.catalog.extension_entries()])
 
+    def test_a_path_or_address_that_cannot_be_is_refused(self):
+        closed = self.root / 'closed'
+        closed.mkdir(mode=0)
+        bad = 'http://[::1/x.pdf'
+        body = Request({'type': 'http', 'method': 'POST', 'headers': []}, unittest.mock.AsyncMock(
+            return_value={'type': 'http.request', 'body': b'{no json', 'more_body': False}))
+        paths = {'below a file': f'{self.path}/x.pdf', 'no such user': '~nouser-here/x.pdf', 'NUL': 'a\0b.pdf',
+                 'closed folder': str(closed / 'x.pdf')}
+        for name, visit in {
+            **{f'native, {name}': lambda path=path: main.native_pdf(None, path, None) for name, path in paths.items()},
+            **{f'view, {name}': lambda path=path: main.view(path, None) for name, path in paths.items()},
+            **{f'check, {name}': lambda path=path: main.local_file_check(path) for name, path in paths.items()},
+            'native address': lambda: main.native_pdf(None, None, bad),
+            'raw file address': lambda: main.view_file_raw(
+                Request({'type': 'http', 'method': 'GET', 'headers': [], 'query_string': b'file://[x/a.pdf'})),
+            'locate': lambda: main.extension_locate(main.ExtensionLocateRequest(url=bad), None),
+            'locate file': lambda: main.extension_locate(main.ExtensionLocateRequest(url='file://[x/a.pdf'), None),
+            'claim': lambda: main.extension_open(main.ExtensionOpenRequest(url=bad)),
+            'toggle': lambda: main.extension_toggle(main.ExtensionToggleRequest(url=bad), None),
+            'file access': lambda: asyncio.run(main.extension_file_access(body)),
+        }.items():
+            with self.subTest(name):
+                with self.assertRaises(HTTPException) as refused:
+                    visit()
+                self.assertIn(refused.exception.status_code, (400, 404))
+
     def test_a_pdf_left_to_chrome_stays_there_when_it_is_renamed(self):
         old = self.open()
         self.catalog.set_disabled(old, True)

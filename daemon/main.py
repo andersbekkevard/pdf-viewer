@@ -549,7 +549,10 @@ _FILE_ACCESS_HINT = 'Enable “Allow access to file URLs” in the PDF viewer ex
 @app.post("/extension/file-access", dependencies=[Depends(_own_origin)])
 async def extension_file_access(request: Request):
     global _file_scheme_access
-    body = await request.json()
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
     if not isinstance(body, dict) or type(body.get("allowed")) is not bool:
         raise HTTPException(400, "allowed must be a boolean")
     _file_scheme_access = body["allowed"]
@@ -833,10 +836,8 @@ def extension_open(body: ExtensionOpenRequest):
     the daemon wants the browser's bytes. Waits until that open has decided:
     {"fetch": true, "id": n} claims it, {"fetch": false} means the daemon has
     the source, is not opening it, or another tab already claimed it."""
+    _require_web_url(body.url)
     url = strip_passthrough(body.url)
-    parsed = urllib.parse.urlparse(url)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise HTTPException(400, "only http(s) URLs can be opened")
     hash_ = url_hash(url)
     if catalog.is_disabled(hash_):
         return {"fetch": False}
@@ -1037,13 +1038,17 @@ def _raw_url(request: Request) -> str:
         url = raw_query.decode("ascii")
     except UnicodeDecodeError:
         raise HTTPException(400, "raw URL must be ASCII / percent-encoded") from None
+    _require_web_url(url)
+    return url
+
+
+def _require_web_url(url: str) -> None:
     try:
         parsed = urllib.parse.urlparse(url)
     except ValueError as error:
         raise HTTPException(400, str(error)) from None
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise HTTPException(400, "raw URL must be an absolute http(s) URL")
-    return url
+        raise HTTPException(400, "not an absolute http(s) URL")
 
 
 def _raw_file_path(request: Request) -> str:
@@ -1061,7 +1066,10 @@ def _raw_file_path(request: Request) -> str:
         url = raw_query.decode("ascii")
     except UnicodeDecodeError:
         raise HTTPException(400, "raw file URL must be ASCII / percent-encoded") from None
-    parsed = urllib.parse.urlsplit(url)
+    try:
+        parsed = urllib.parse.urlsplit(url)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
     if parsed.scheme != "file" or parsed.netloc not in {"", "localhost"}:
         raise HTTPException(400, "raw URL must be a local file:// URL")
     try:
@@ -1138,7 +1146,11 @@ def local_file_current(hash: str):
 def local_file_check(path: str, stamp: str = "", hash: str = ""):
     # No watcher or retained subscription: closing the tab stops all work.
     p = pathlib.Path(path)
-    if not catalog.local_entry(p):
+    try:
+        known = catalog.local_entry(p)
+    except _NO_SUCH_PATH:
+        known = None
+    if not known:
         raise HTTPException(404, "local path is not registered")
     try:
         current = catalog.local_stamp(p)
@@ -1150,11 +1162,15 @@ def local_file_check(path: str, stamp: str = "", hash: str = ""):
         return {"status": "missing", "stamp": None}
 
 
+# A path under a file, in a closed folder, of an unknown `~user`, or with a NUL.
+_NO_SUCH_PATH = (OSError, RuntimeError, ValueError)
+
+
 def _view_path(path: str):
     try:
         p = pathlib.Path(catalog.local_path(pathlib.Path(path)))
         p.stat()
-    except (OSError, ValueError):
+    except _NO_SUCH_PATH:
         raise HTTPException(404, f"file not found: {path}") from None
     if not p.is_file():
         raise HTTPException(400, f"not a regular file: {path}")
@@ -1588,13 +1604,14 @@ def native_pdf(
     if path is not None:
         try:
             p = pathlib.Path(path).expanduser().resolve(strict=True)
-        except FileNotFoundError:
+        except _NO_SUCH_PATH:
             raise HTTPException(404, f"file not found: {path}") from None
         if not p.is_file():
             raise HTTPException(400, f"not a regular file: {path}")
         return _original_pdf(p)
 
     assert url is not None
+    _require_web_url(url)
     hash_for_url = url_hash(url)
     cached_pdf = catalog.cached_source(hash_for_url)
     if cached_pdf is not None:
@@ -1638,7 +1655,10 @@ class ExtensionToggleRequest(BaseModel):
 
 @app.post("/extension/toggle")
 def extension_toggle(body: ExtensionToggleRequest, request: Request):
-    hash_ = catalog.hash_for_browser_url(body.url)
+    try:
+        hash_ = catalog.hash_for_browser_url(body.url)
+    except _NO_SUCH_PATH:
+        hash_ = None
     if not hash_:
         raise HTTPException(404, "could not resolve current tab to a cached PDF")
     _require_cached_entry(hash_)
@@ -1675,7 +1695,10 @@ class ExtensionLocateRequest(BaseModel):
 
 
 def _local_path_of_file_url(url: str) -> pathlib.Path:
-    parsed = urllib.parse.urlsplit(url)
+    try:
+        parsed = urllib.parse.urlsplit(url)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
     if parsed.scheme != "file" or parsed.netloc not in {"", "localhost"}:
         raise HTTPException(400, "not a local file URL")
     try:
@@ -1715,7 +1738,7 @@ def extension_locate(body: ExtensionLocateRequest, request: Request, background:
     """
     url = body.url
     if url.startswith("file:"):
-        path = _local_path_of_file_url(strip_passthrough(url.split("#", 1)[0]))
+        path = _local_path_of_file_url(url.split("#", 1)[0])
         native = _native_file_url(path)
         try:
             # _view_path already checks disabled aliases. Its inline file
@@ -1724,9 +1747,7 @@ def extension_locate(body: ExtensionLocateRequest, request: Request, background:
         except HTTPException as error:
             return {"native": native, "error": str(error.detail)}
     else:
-        parsed = urllib.parse.urlparse(url)
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            raise HTTPException(400, "only http(s) and file URLs can be opened")
+        _require_web_url(url)
         url = strip_passthrough(url.split("#", 1)[0])
         native = with_passthrough(url)
         try:
