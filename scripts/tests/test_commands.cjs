@@ -279,4 +279,20 @@ test('the zoom slider starts from the zoom of the page', async (page, origin) =>
     await w.becomes(() => dial(page), [3.9, '3.9×']);
 });
 
+test('a library that did not answer is not an empty library', async (page, origin) => {
+    let answers = 0;
+    const library = (route) => answers++ ? route.fulfill({ json: [row(1)] }) : route.fulfill({ status: 500, json: {} });
+    const w = await openOverlay(page, origin, { library, embedded: { sourceRef: 'https://example.org/a.pdf' } });
+    await w.becomes(() => answers, 1);
+    await w.palette('path', 'Enter');
+    await w.becomes(w.toast, 'Copied https://example.org/a.pdf');
+    await w.quick('p');
+    await w.becomes(w.rows, ['Paper 1']);
+});
+test('⌘P says that the library could not be loaded', async (page, origin) => {
+    const w = await openOverlay(page, origin, { library: (route) => route.fulfill({ status: 500, json: {} }) });
+    await w.quick('p');
+    await w.becomes(() => page.locator('.pdf2html-finder-list').innerText(), 'Could not load the documents. The PDF service did not answer.');
+});
+
 runOverlayTests(tests);

@@ -9,7 +9,8 @@ export function createLibrary(core) {
     var notify = core.notify || function () {};
     var completionLimit = 30;
     var currentHash = entryHash();
-    var entries = null;
+    var entries = null;          // null until the daemon has answered
+    var failed = false;          // it did not, the last time
 
     // Rows of /library?view=finder (catalog.finder_entries): frecency order,
     // each document's saved page, and the previous document relative to this
@@ -20,12 +21,14 @@ export function createLibrary(core) {
     function fetchRows() {
         if (inflight) return inflight;
         var url = '/library?view=finder' + (currentHash ? '&current=' + encodeURIComponent(currentHash) : '');
+        failed = false;
         inflight = fetch(url, { cache: 'no-store' })
             .then(function (r) { return r.ok ? r.json() : null; })
             .catch(function () { return null; })
             .then(function (d) {
                 inflight = null;
-                if (!Array.isArray(d)) { if (entries === null) entries = []; }
+                failed = !Array.isArray(d);
+                if (failed) { if (entries !== null) return entries; }
                 else if (entries === null || JSON.stringify(d) !== JSON.stringify(entries)) entries = d;
                 else return entries;
                 listeners.forEach(function (fn) { try { fn(entries); } catch (error) { console.error(error); } });
@@ -36,6 +39,7 @@ export function createLibrary(core) {
     function load() { if (entries === null) fetchRows(); }
     function refresh() { return fetchRows(); }
     function loaded() { return entries !== null; }
+    function unanswered() { return failed && !loaded(); }
     function onChange(fn) { listeners.push(fn); }
 
     function recencyLabel(entry) {
@@ -173,7 +177,7 @@ export function createLibrary(core) {
     }
     function all() { return entries || []; }
 
-    return { load: load, refresh: refresh, loaded: loaded, onChange: onChange, all: all,
+    return { load: load, refresh: refresh, loaded: loaded, unanswered: unanswered, onChange: onChange, all: all,
         recencyLabel: recencyLabel, searchText: searchText,
         isCurrent: isCurrent, complete: complete, open: open, openEntry: openEntry,
         currentName: currentName, currentSourceRef: currentSourceRef, disableCurrent: disableCurrent,

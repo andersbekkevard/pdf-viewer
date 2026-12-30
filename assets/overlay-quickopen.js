@@ -321,6 +321,7 @@ export function createQuickOpen(core) {
     }
     function documentsList(q) {
         var items = docs(), tokens = parseQuery(q), rows = [];
+        if (library.unanswered()) return { rows: [], empty: 'Could not load the documents. The PDF service did not answer.' };
         if (!library.loaded()) return { rows: [], empty: 'Loading documents…' };
         if (!items.length) return { rows: [], empty: 'No other documents yet. Documents you open appear here.' };
         if (!tokens.length) {
