@@ -48,4 +48,9 @@ test('a very long row of parentheses does not hold up the hints', async (page, o
     await w.becomes(w.toast, 'Copied https://example.com/x');
 });
 
+test('a newer kind of UUID is one ID', (page, origin) => copies(page, origin, {
+    '018f3c1e-7b2a-7c3d-9e4f-0123456789ab': '018f3c1e-7b2a-7c3d-9e4f-0123456789ab',
+    '6ba7b810-9dad-41d1-80b4-00c04fd430c8': '6ba7b810-9dad-41d1-80b4-00c04fd430c8',
+}));
+
 runOverlayTests(tests);
