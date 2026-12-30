@@ -53,4 +53,17 @@ test('a newer kind of UUID is one ID', (page, origin) => copies(page, origin, {
     '6ba7b810-9dad-41d1-80b4-00c04fd430c8': '6ba7b810-9dad-41d1-80b4-00c04fd430c8',
 }));
 
+test('what is typed into a panel is not taken by the hints under it', async (page, origin) => {
+    const w = await openOverlay(page, origin, { lines: { 1: [['https://example.com/a', 40]] } });
+    for (const [key, input] of [[':', 'palette'], ['Meta+k', 'finder']]) {
+        await w.press('Control+f', key);
+        await page.waitForSelector(`#pdf2html-${input}-input`);
+        assert.deepEqual(await hints(page), []);
+        await page.keyboard.type('sequel');
+        assert.equal(await page.inputValue(`#pdf2html-${input}-input`), 'sequel');
+        assert.equal(await w.toast(), '');
+        await w.press('Escape');
+    }
+});
+
 runOverlayTests(tests);

@@ -1,3 +1,4 @@
+import { isInputTarget } from './overlay-dom.js';
 // ============================================================================
 // pdf_viewer overlay — finger ("hint") mode.
 //
@@ -103,9 +104,12 @@ export function createFinger(core) {
             keydown: handleFingerKeydown,
             closeOnScroll: function () { closeFingerMode(); },
             closeOnGeometryChange: function () { closeFingerMode(); },
+            // A panel opened over the hints: its letters are not hints.
+            closeOnTyping: function (e) { if (isInputTarget(e.target)) closeFingerMode(); },
         };
         document.body.classList.add('pdf2html-fingers-active');
         window.addEventListener('keydown', fingerState.keydown, true);
+        window.addEventListener('focusin', fingerState.closeOnTyping);
         window.addEventListener('resize', fingerState.closeOnGeometryChange);
         if (window.visualViewport) {
             window.visualViewport.addEventListener('resize', fingerState.closeOnGeometryChange);
@@ -121,6 +125,7 @@ export function createFinger(core) {
         var pc = document.getElementById('page-container');
         fingerState = null;
         window.removeEventListener('keydown', state.keydown, true);
+        window.removeEventListener('focusin', state.closeOnTyping);
         window.removeEventListener('resize', state.closeOnGeometryChange);
         if (window.visualViewport) {
             window.visualViewport.removeEventListener('resize', state.closeOnGeometryChange);
