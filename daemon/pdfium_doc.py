@@ -206,8 +206,8 @@ def metadata(path: str) -> dict:
 # ----------------------------------------------------------------------------
 
 # A first-page heading that is a section, a caption or a running head, not the
-# work's title.
-_NOT_A_TITLE = re.compile(r"^(\d+(\.\d+)*\.?\s|\([a-z]\)\s|(abstract|contents|introduction|preface)$)", re.I)
+# work's title. A year before the words is part of the title.
+_NOT_A_TITLE = re.compile(r"^(?!(19|20)\d\d\s)(\d+(\.\d+)*\.?\s|\([a-z]\)\s|(abstract|contents|introduction|preface)$)", re.I)
 _SMALL_WORDS = {"a", "an", "and", "as", "at", "but", "by", "for", "from", "in", "into", "of", "on",
                 "or", "the", "to", "via", "vs", "with"}
 
