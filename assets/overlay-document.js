@@ -1298,7 +1298,7 @@ export function createDocumentModel(core) {
             }
             if (anchor) {
                 restoreViewAnchor(anchor);
-                document.dispatchEvent(new CustomEvent('pdf2html-rescaled'));
+                document.dispatchEvent(new CustomEvent('pdf2html-rescaled', { detail: { refit: true } }));
                 schedule();
             }
             var pending = document.querySelector('#outline[aria-busy="true"]');

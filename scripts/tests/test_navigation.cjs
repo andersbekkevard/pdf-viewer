@@ -151,4 +151,38 @@ test('reading before a slow answer arrives is kept', async () => {
     assert.equal(kept(w).at(-1), 8);
 });
 
+test('resizing the window of a tab that is only open keeps the shared position', async () => {
+    const w = await openReader({ zoom: 'auto', ownPlace: place(20), daemon: { row: { value: place(50), ts: 2000 } } });
+    await w.run(1000);
+    w.resize({ width: 600 });
+    await w.run(1500);
+    assert.equal(w.zoom.current(), 0.85, 'the page fits the new width');
+    assert.equal(w.navigation.page(), 20);
+    assert.deepEqual(kept(w), []);
+    w.scrollTo(w.root.scrollTop + 400);
+    await w.run(1000);
+    assert.equal(kept(w).at(-1), 21, 'reading in it does count');
+});
+test('resizing a tab that was read earlier does not make its place the newest', async () => {
+    const w = await openReader({ zoom: 'auto' });
+    await w.run(500);
+    w.navigation.gotoPage(20);
+    await w.run(1500);
+    const before = kept(w).length;
+    w.resize({ width: 600 });
+    await w.run(1500);
+    assert.equal(w.zoom.current(), 0.85);
+    w.document.visibilityState = 'hidden';
+    w.document.dispatchEvent(new Event('visibilitychange'));
+    assert.equal(kept(w).length, before);
+});
+
+test('the true page sizes of a streamed document are not reading', async () => {
+    const w = await openReader({ pages: 160, ownPlace: place(100), daemon: { row: { value: place(120), ts: 2000 } } });
+    await w.run(1000);
+    w.resolvePageSizes(complete(w, 1050));
+    await w.run(1500);
+    assert.deepEqual(kept(w), []);
+});
+
 runTests(tests);

@@ -5,7 +5,8 @@
 //   pdf2html-chapter-change  {entry}  the outline entry the reader is in, or null
 // Listen for `pdf2html-viewport-change` to re-measure after zoom or restore.
 // `pdf2html-rescaled` is sent at once when pages change size and the scroll
-// offset with them: same place in the document, other pixels.
+// offset with them: same place in the document, other pixels. `refit` says the
+// reader did not ask for it (a resized window).
 //
 // Two jump kinds, so every entry point lands the same way:
 //   - page jumps put the page top PAGE_LEAD px below the viewport top;
@@ -436,6 +437,16 @@ export function createNavigation(core) {
 
         var timer = null, dirty = false;
         var savedTop = initialTop, savedLeft = initialLeft;
+        // Where a refit left the page. Neither its scroll event nor a page
+        // change that follows from it is reading.
+        var refit = null;
+        function refitted() { return !!refit && root.scrollTop === refit.top && root.scrollLeft === refit.left; }
+        document.addEventListener('pdf2html-rescaled', function (e) {
+            if (!e.detail.refit) return;
+            refit = { top: root.scrollTop, left: root.scrollLeft };
+            if (!moved) { initialTop = refit.top; initialLeft = refit.left; }
+            if (!dirty) { savedTop = refit.top; savedLeft = refit.left; }
+        });
         function flush() {
             if (timer) { clearTimeout(timer); timer = null; }
             if (pending || section || (!dirty && root.scrollTop === savedTop && root.scrollLeft === savedLeft)) return;
@@ -460,12 +471,13 @@ export function createNavigation(core) {
             }, 120);
         }
         root.addEventListener('scroll', function () {
-            if (previewOrigin) return;
+            if (previewOrigin || refitted()) return;
+            refit = null;
             if (leftLanding()) moved = true;
             schedule();
         }, { passive: true });
         document.addEventListener('pdf2html-page-change', function () {
-            if (!previewOrigin) schedule();
+            if (!previewOrigin && !refitted()) schedule();
         });
         // A tab switch, reload or close can beat both the debounce and the
         // scroll event itself. Document state sends this with keepalive.

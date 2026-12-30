@@ -604,6 +604,16 @@ async function main() {
     await load();
     await page.waitForTimeout(300);
     record('reload resumes the saved page at the lead', near(await pageTop(p3), PAGE_LEAD), `p.${p3} top ${(await pageTop(p3)).toFixed(1)} px`);
+
+    // A new fit moves the page and not the reader: another tab may have read on.
+    const savedAt = () => probe(() => JSON.parse(Object.entries(localStorage).find(([k]) => k.startsWith('pdf2html-position:'))[1]).ts);
+    await page.waitForTimeout(500);
+    const [readAt, wide] = [await savedAt(), await probe(() => window.__probe.zoomVar())];
+    await page.setViewportSize({ width: 700, height: VIEWPORT.height });
+    const fitted = await until(() => probe(() => window.__probe.zoomVar()), (z) => z < wide - 0.01);
+    await page.waitForTimeout(600);
+    record('resizing the window is not saved as reading', fitted < wide - 0.01 && await savedAt() === readAt, `zoom ${wide.toFixed(3)} -> ${fitted.toFixed(3)}`);
+    await page.setViewportSize(VIEWPORT);
   }
 
   // ====================================================================== sidebar

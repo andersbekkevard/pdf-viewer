@@ -54,7 +54,7 @@ export function createZoom(core) {
         return Math.min(MAX_AUTO, Math.max(MIN_AUTO, 0.85 * vw / pageWidth));
     }
 
-    function rescaled() { document.dispatchEvent(new CustomEvent('pdf2html-rescaled')); }
+    function rescaled(refit) { document.dispatchEvent(new CustomEvent('pdf2html-rescaled', { detail: { refit: refit } })); }
 
     // Rescaling pages moves every scroll offset, so carry the reading
     // position across the change explicitly.
@@ -76,13 +76,13 @@ export function createZoom(core) {
             if (!gesture && anchor && anchor.y < 0) anchor.y *= parseFloat(previous) / value;
             root.style.setProperty(property, String(value));
             documentModel.restoreViewAnchor(anchor, true);
-            rescaled();
+            rescaled(!save);
             // Absolute changes and jumps without coverage can roll back
             // before paint. Relative keys can immediately reuse the paper.
             return function () {
                 root.style.setProperty(property, previous);
                 documentModel.scrollTo(top, left);
-                rescaled();
+                rescaled(!save);
             };
         }, function complete(ok) {
             savingFit = false;
