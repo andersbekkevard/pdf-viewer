@@ -36,11 +36,13 @@ export function createNavigation(core) {
     // ---------------------------------------------------------------- chapters
     function entries() { return documentModel.outline(); }
 
-    // Deepest entry at or before `page` in document order, or null.
+    // The entry on the last page at or before `page`, the deepest one there,
+    // or null. An outline can end with an entry for an early page (a list of
+    // figures), so its own order does not decide.
     function chapterAt(page) {
         if (pickedEntry && pickedEntry.page === page) return pickedEntry;
         var list = entries(), found = null;
-        for (var i = 0; i < list.length; i++) if (list[i].page <= page) found = list[i];
+        for (var i = 0; i < list.length; i++) if (list[i].page <= page && !(found && found.page > list[i].page)) found = list[i];
         return found;
     }
     // One entry per page, in page order: the chapter boundaries for c/C,
