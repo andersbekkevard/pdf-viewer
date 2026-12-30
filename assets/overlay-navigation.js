@@ -4,6 +4,8 @@
 //   pdf2html-page-change     {page}   the page covering most of the viewport
 //   pdf2html-chapter-change  {entry}  the outline entry the reader is in, or null
 // Listen for `pdf2html-viewport-change` to re-measure after zoom or restore.
+// `pdf2html-rescaled` is sent at once when pages change size and the scroll
+// offset with them: same place in the document, other pixels.
 //
 // Two jump kinds, so every entry point lands the same way:
 //   - page jumps put the page top PAGE_LEAD px below the viewport top;
@@ -298,6 +300,12 @@ export function createNavigation(core) {
             lastLeft = container.scrollLeft;
             sched();
         }, { passive: true });
+        // A zoom can move the page well before it is complete, and its scroll
+        // event is not a jump.
+        document.addEventListener('pdf2html-rescaled', function () {
+            lastTop = container.scrollTop;
+            lastLeft = container.scrollLeft;
+        });
         // Zoom and restores move content without a reliable scroll event.
         document.addEventListener('pdf2html-viewport-change', function () {
             quiet();

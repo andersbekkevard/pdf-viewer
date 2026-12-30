@@ -93,4 +93,25 @@ test('undoing gg returns to the column that was read', async () => {
     assert.deepEqual([Math.round(w.root.scrollTop), Math.round(w.root.scrollLeft)], [30000, 500]);
 });
 
+test('zooming deep in a long document leaves the jump history alone', async () => {
+    const w = await openReader({ pages: 160 });
+    w.navigation.gotoPage(100);
+    await w.run(600);
+    w.zoom.scaleBy(1 / 0.9);                 // ⌘+: the page moves before its new image is there
+    await w.run(200, { hold: true });
+    assert.equal(w.navigation.back()?.page, 1, 'back goes to where the reader was before :100');
+});
+
+test('a zoom that cannot be drawn leaves the jump history alone', async () => {
+    const w = await openReader({ pages: 160 });
+    w.navigation.gotoPage(100);
+    await w.run(600);
+    w.zoom.scaleBy(1 / 0.9);
+    await w.run(400, { hold: true });
+    w.deliver(false);                        // the page goes back to its old size
+    await w.run(200);
+    assert.equal(w.zoom.current(), 1);
+    assert.equal(w.navigation.back()?.page, 1);
+});
+
 runTests(tests);
