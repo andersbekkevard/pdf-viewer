@@ -488,6 +488,9 @@ def _outline(pdf: pdfium.PdfDocument, key: tuple[str, int, int] | None = None) -
     named = []
     for item in items:
         try:
+            action = raw.FPDFBookmark_GetAction(item)
+            if action and raw.FPDFAction_GetType(action) in _ELSEWHERE:
+                continue
             title = item.get_title()
             dest = item.get_dest()
             index = dest.get_index() if dest is not None else None
@@ -1211,6 +1214,8 @@ def pages_layer(path: str, start: int, stop: int) -> list[PageLayer]:
 # External link schemes the shell may emit. Anything else (javascript:,
 # file:, data:, launch and remote-goto actions) is dropped.
 LINK_SCHEMES = ("http", "https", "mailto")
+# PDFium gives the destination of these too: a page of another file.
+_ELSEWHERE = (raw.PDFACTION_REMOTEGOTO, raw.PDFACTION_EMBEDDEDGOTO)
 _URI_MAX = 8192
 
 
@@ -1306,6 +1311,9 @@ def _page_links(pdf: pdfium.PdfDocument, key: tuple[str, int, int], page: pdfium
             if not (w > 0.5 and h > 0.5) or not all(map(math.isfinite, (x, y, w, h))):
                 continue
             item: dict = {"x": x, "y": y, "w": w, "h": h}
+            action = raw.FPDFLink_GetAction(link)
+            if action and raw.FPDFAction_GetType(action) in _ELSEWHERE:
+                continue
             dest = raw.FPDFLink_GetDest(pdf, link)
             if dest:
                 target = _dest_target(pdf, dest, key)
@@ -1313,7 +1321,6 @@ def _page_links(pdf: pdfium.PdfDocument, key: tuple[str, int, int], page: pdfium
                     continue
                 item["dest"] = target
             else:
-                action = raw.FPDFLink_GetAction(link)
                 if not action:
                     continue
                 kind = raw.FPDFAction_GetType(action)

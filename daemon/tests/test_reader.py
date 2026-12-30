@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import itertools
 import json
 import os
 import pathlib
@@ -88,6 +89,19 @@ class LinkExtractionTest(unittest.TestCase):
         uris = [link["uri"] for link in self.links if "uri" in link]
         self.assertEqual(uris, ['https://example.com/a?b=1&c="2"', "mailto:someone@example.com"])
         self.assertEqual(len(self.links), 4)
+
+    def test_a_link_into_another_pdf_does_not_jump_inside_this_one(self):
+        for kind in (b"/GoToR", b"/GoToE"):
+            target = b"/A << /S %s /F (other.pdf) /D [0 /XYZ 0 700 0] >>" % kind
+            with self.subTest(kind), tempfile.TemporaryDirectory() as tmp:
+                path = pathlib.Path(tmp) / "remote.pdf"
+                path.write_bytes(_pdf([
+                    b"<< /Type /Catalog /Pages 2 0 R /Outlines 5 0 R >>",
+                    b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                    b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>",
+                    _link(b"100 700 150 712", target), *_bookmarks((b"Part 2", target, []))]))
+                self.assertEqual(pdfium_doc.page_links(str(path), 0), [])
+                self.assertEqual(pdfium_doc.outline(str(path)), [])
 
     def test_page_without_links(self):
         self.assertEqual(pdfium_doc.page_links(self.path, 1), [])
@@ -182,6 +196,29 @@ class DestinationTest(unittest.TestCase):
         named, open_height = pdfium_doc.page_links(self.path, 0)
         self.assertEqual((named["dest"]["page"], round(named["dest"]["y"])), (2, 247))
         self.assertEqual(open_height["dest"], {"page": 2, "x": None, "y": None})
+
+
+def _bookmarks(*tree, first=5) -> list[bytes]:
+    """The /Outlines object, which gets number `first`, and those of its
+    bookmarks. A bookmark is (title, target, children), its target the PDF
+    source that says where it leads."""
+    out = [b""]
+
+    def add(items, parent) -> bytes:
+        numbers = []
+        for title, target, children in items:
+            number = first + len(out)
+            numbers.append(number)
+            out.append(b"")
+            out[number - first] = b"<< /Title (%s) /Parent %d 0 R %s %s" % (title, parent, target, add(children, number))
+        for number, following in itertools.pairwise(numbers):
+            out[number - first] += b"/Next %d 0 R" % following
+        for number in numbers:
+            out[number - first] += b" >>"
+        return b"/First %d 0 R /Last %d 0 R /Count %d " % (numbers[0], numbers[-1], len(numbers)) if numbers else b""
+
+    out[0] = b"<< /Type /Outlines %s>>" % add(tree, first)
+    return out
 
 
 class LinkHtmlTest(unittest.TestCase):
