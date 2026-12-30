@@ -206,12 +206,12 @@ class OpenMiddleware:
                 status = message['status']
                 headers = dict(message.get('headers', []))
                 location = headers.get(b'location', b'').decode('latin1')
-                target = re.fullmatch(r'/r/([a-f0-9]{6,64})/', location)
+                target = re.fullmatch(r'/r/([a-f0-9]{6,64})/(\?.*)?', location)  # a local file's has a query
                 outcome, failure = ('error', 'pdfium-failed' if shell else 'not-found' if status==404 else 'invalid-input' if status<500 else 'internal-error') if status>=400 else ('reader' if shell else 'home' if path=='/' else 'converted', None)
                 if target:
                     hash_ = target[1]
                     outcome = 'pending'
-                    message['headers'] = [(k,v) for k,v in message['headers'] if k!=b'location']+[(b'location', (location+'?_open='+id_).encode())]
+                    message['headers'] = [(k,v) for k,v in message['headers'] if k!=b'location']+[(b'location', (location+('&' if target[2] else '?')+'_open='+id_).encode())]
                 elif location or b'application/pdf' in headers.get(b'content-type', b''):
                     outcome, failure = 'fallback', _hint.get().get('failure') or ('disabled' if _hint.get().get('disabled') else 'cache-miss')
                 pages, size = None, _hint.get().get('size')

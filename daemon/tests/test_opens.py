@@ -58,27 +58,38 @@ class OpensTests(unittest.TestCase):
         with patch.object(opens,'connect',side_effect=sqlite3.OperationalError):
             opens.record('a',None,'url','error')
 
+    def request(self,path,query='',status=200,location=''):
+        """Answer one GET behind the middleware; the Location the browser gets."""
+        class Catalog:
+            root=Path(self.temp.name)
+            def source_pdf(self,hash_):return None
+        async def app(scope,receive,send):
+            await send(dict(type='http.response.start',status=status,
+                            headers=[(b'location',location.encode())] if location else []))
+            await send(dict(type='http.response.body',body=b''))
+        messages=[]
+        async def send(m):messages.append(m)
+        async def receive():return {}
+        asyncio.run(opens.OpenMiddleware(app,Catalog())(
+            dict(type='http',method='GET',path=path,query_string=query.encode()),receive,send))
+        return dict(messages[0]['headers']).get(b'location',b'').decode()
+
+    def rows(self):
+        with opens.connect() as db:
+            return db.execute('SELECT route,outcome,class,hash FROM opens ORDER BY ts').fetchall()
+
     def test_redirect_then_shell_is_one_attempt(self):
-        async def run():
-            class Catalog:
-                root=Path(self.temp.name)
-                def source_pdf(self,hash_):return None
-            async def app(scope,receive,send):
-                redirect=scope['path']=='/read'
-                await send(dict(type='http.response.start',status=307 if redirect else 200,
-                                headers=[(b'location',b'/r/abcdef/')] if redirect else []))
-                await send(dict(type='http.response.body',body=b''))
-            middleware=opens.OpenMiddleware(app,Catalog())
-            messages=[]
-            async def send(m):messages.append(m)
-            async def receive():return {}
-            await middleware(dict(type='http',method='GET',path='/read',query_string=b'url=https://private.invalid/x.pdf'),receive,send)
-            location=dict(messages[0]['headers'])[b'location'].decode()
-            await middleware(dict(type='http',method='GET',path='/r/abcdef/',query_string=location.split('?')[1].encode()),receive,send)
-            # What the open reader then asks for is not another open.
-            for part in ('ocr','icon','dest'):
-                await middleware(dict(type='http',method='GET',path='/r/abcdef/'+part,query_string=b''),receive,send)
-            s=opens.summary()['1']
-            self.assertEqual(s['opens'],1)
-            self.assertEqual(s['reader_share'],1)
-        asyncio.run(run())
+        for query,target,route in (('url=https://private.invalid/x.pdf','/r/abcdef/','url'),
+                                   ('path=/private/x.pdf','/r/abcdef/?local=%2Fprivate%2Fx.pdf&stamp=1%3A2','file')):
+            with self.subTest(route):
+                location=self.request('/read',query,307,target)
+                self.assertTrue(location.startswith(target))
+                self.assertEqual(self.rows()[-1],(route,'pending',None,'abcdef'))
+                self.request('/r/abcdef/',location.split('?')[1])
+                # What the open reader then asks for is not another open.
+                for part in ('ocr','icon','dest'):
+                    self.request('/r/abcdef/'+part)
+                self.assertEqual(self.rows()[-1],(route,'reader',None,'abcdef'))
+        s=opens.summary()['1']
+        self.assertEqual(s['opens'],2)
+        self.assertEqual(s['reader_share'],1)
