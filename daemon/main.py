@@ -736,7 +736,7 @@ _HOLDING_PAGE = """<!doctype html>
       const resp = await fetch(`/extension/open/${{id}}?wait=20`, {{ cache: 'no-store' }});
       if (resp.status === 404) {{ location.replace(fallback); return; }}
       const body = await resp.json();
-      if (body.target) {{ location.replace(body.target); return; }}
+      if (body.target) {{ location.replace(body.target.startsWith('/r/') ? body.target : fallback); return; }}
       failures = 0;
     }} catch (_) {{
       if (++failures >= 3) {{ location.replace(fallback); return; }}
@@ -808,7 +808,8 @@ def _open_through_browser(url: str, hash_: str, source_ref: str, base_url: Optio
         _opens_cond.wait_for(lambda: op.state == "done",
                              timeout=max(0.0, arrived + _OPEN_HOLD_SEC - time.monotonic()))
         if op.state == "done":
-            return RedirectResponse(op.target, status_code=307)
+            # The tab that asked first may have had an older signature.
+            return RedirectResponse(op.target if op.target.startswith("/r/") else fallback, status_code=307)
     if not page:
         return JSONResponse({"wait": op.id, "native": fallback})
     return _holding_page(op, fallback)

@@ -334,6 +334,18 @@ class BrowserOpenTests(unittest.IsolatedAsyncioTestCase):
         for response in await asyncio.wait_for(asyncio.gather(tab, other), 3):
             self.assertEqual(response.headers["location"], f"/r/{self.hash}/")
 
+    async def test_when_a_shared_open_fails_each_tab_goes_to_its_own_address(self):
+        main._remember_gated_host(SOURCE)
+        expired, fresh = SOURCE + "?sig=old", SOURCE + "?sig=new"
+        tab = self.tab(expired)
+        got = await asyncio.wait_for(self.claim(expired), 3)
+        other = self.tab(fresh)
+        await asyncio.sleep(0.05)
+        await self.answer(got, b"", {"X-Fetch-Error": "HTTP 401"})
+        for each, url in ((tab, expired), (other, fresh)):
+            response = await asyncio.wait_for(each, 3)
+            self.assertEqual(response.headers["location"], url + "&_pdfvw=passthrough")
+
     async def test_claimed_open_without_upload_expires_to_the_original_url(self):
         main._remember_gated_host(SOURCE)
         with patch.object(main, "_OPEN_STALL_SEC", 0.2), patch.object(main, "_OPEN_HOLD_SEC", 2.0):
