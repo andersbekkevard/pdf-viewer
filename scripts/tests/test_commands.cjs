@@ -323,4 +323,12 @@ test('a renamed document keeps the query of its address', async (page, origin) =
     await w.becomes(() => page.url(), `${origin}/r/${HASH}/other?_pdfvw=local`);
 });
 
+const styleOf = (page, selector, name) => page.evaluate(([where, property]) => getComputedStyle(document.querySelector(where))[property], [selector, name]);
+test('dark pages are printed as they are in the PDF', async (page, origin) => {
+    await openOverlay(page, origin, { prefs: { 'pdf2html-dark-pages': '1' } });
+    assert.match(await styleOf(page, '.pf', 'filter'), /invert/);
+    await page.emulateMedia({ media: 'print' });
+    assert.equal(await styleOf(page, '.pf', 'filter'), 'none');
+});
+
 runOverlayTests(tests);
