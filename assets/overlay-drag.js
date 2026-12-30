@@ -18,7 +18,7 @@ export function createDragEnd(core) {
     // Pointer travel (px) that makes a press a drag.
     var DRAG_THRESHOLD = 4;
 
-    var press = null;   // {page, transform, from, start, x, y, moved} while the button is down
+    var press = null;   // {page, home, transform, from, start, x, y, moved} while the button is down
     var frame = 0;
 
     function closest(node, selector) {
@@ -106,8 +106,8 @@ export function createDragEnd(core) {
         return last;
     }
 
-    // The page level with the pointer. Between two pages, the drag has left
-    // the one it came from.
+    // The page level with the pointer. Between two pages, the one the
+    // selection comes from.
     function pageAt(target, y) {
         var page = documentModel.pageFromNode(target);
         if (page) return { page: page, y: y, gap: false };
@@ -119,7 +119,7 @@ export function createDragEnd(core) {
             else level = { page: pf, y: y, gap: false };
         });
         if (level || !above || !below) return level;
-        return documentModel.pageNumber(press.page) >= documentModel.pageNumber(below.page) ? below : above;
+        return documentModel.pageNumber(press.home) >= documentModel.pageNumber(below.page) ? below : above;
     }
 
     // The place in the text meant by a screen point, or null where
@@ -166,7 +166,8 @@ export function createDragEnd(core) {
         var turned = closest(event.target, '.turned');
         if (!page) return;
         press = {
-            page: page, transform: turned ? turned.style.transform : '',
+            page: page, home: event.shiftKey && documentModel.pageFromNode(window.getSelection().anchorNode) || page,
+            transform: turned ? turned.style.transform : '',
             // A Shift-click extends from where the selection started.
             from: event.shiftKey ? null : { x: event.clientX, y: event.clientY },
             x: event.clientX, y: event.clientY, moved: false,

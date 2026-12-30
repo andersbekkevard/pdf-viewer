@@ -126,4 +126,27 @@ test('beside a short line of a scan that lies askew, a drag keeps that line', as
     }
 });
 
+test('a Shift-drag into the gap between two pages ends on the page where the selection started', async (page, origin) => {
+    const w = await openOverlay(page, origin, { lines: { 2: [['two ' + long, 700]], 3: [['three ' + long, 60]] }, prefs: { ['pdf2html-zoom:' + HASH]: '1' } });
+    await w.scroll(1200);
+    // Points on the two lines, and the middle of the gap.
+    const at = await page.evaluate(() => {
+        const [two, three] = ['#pf2 .t', '#pf3 .t'].map((line) => document.querySelector(line).getBoundingClientRect());
+        const gap = (document.getElementById('pf2').getBoundingClientRect().bottom + document.getElementById('pf3').getBoundingClientRect().top) / 2;
+        return { 2: [two.left + 100, two.top + 7], 3: [three.left + 200, three.top + 7], gap: [two.left + 150, gap] };
+    });
+    for (const [from, other] of [[2, 3], [3, 2]]) {
+        await page.mouse.click(...at[from]);
+        await page.keyboard.down('Shift');
+        await page.mouse.move(...at[other]);
+        await page.mouse.down();
+        await page.mouse.move(...at.gap, { steps: 8 });
+        await page.mouse.up();
+        await page.keyboard.up('Shift');
+        const pages = await page.evaluate(() => { const range = getSelection().getRangeAt(0); return [range.startContainer, range.endContainer].map((node) => node.parentElement.closest('.pf').id); });
+        assert.deepEqual(pages, ['pf' + from, 'pf' + from]);
+        await w.press('Escape');
+    }
+});
+
 runOverlayTests(tests);
