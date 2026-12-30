@@ -283,17 +283,19 @@ export function createNavigation(core) {
         // A scroll of several screens in one event is a jump made outside
         // this module; record where it left from. `currentPage` is still the
         // page before the jump here, because the tracker runs a frame later.
-        var lastTop = container.scrollTop;
+        var lastTop = container.scrollTop, lastLeft = container.scrollLeft;
         container.addEventListener('scroll', function () {
             var top = container.scrollTop;
             if (Math.abs(top - lastTop) > 2.5 * container.clientHeight && Date.now() > quietUntil) {
                 var extent = documentModel.pageExtent(documentModel.page(currentPage));
                 if (extent && extent.height) {
-                    remember({ page: currentPage, y: (lastTop - extent.top) / extent.height, x: 0 });
+                    remember({ page: currentPage, y: (lastTop - extent.top) / extent.height,
+                        x: (lastLeft - extent.left) / extent.width });
                     quietUntil = 0;
                 }
             }
             lastTop = top;
+            lastLeft = container.scrollLeft;
             sched();
         }, { passive: true });
         // Zoom and restores move content without a reliable scroll event.

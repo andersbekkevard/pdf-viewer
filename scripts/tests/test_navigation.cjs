@@ -83,4 +83,14 @@ test('a new jump leaves nothing to go forward to', async () => {
     assert.equal(w.navigation.forward(), null);
 });
 
+test('undoing gg returns to the column that was read', async () => {
+    const w = await openReader({ zoom: '3' });
+    w.scrollTo(30000, 500);
+    await w.run(600);
+    w.scrollTo(0, 500);
+    await w.run(600);
+    w.navigation.back();
+    assert.deepEqual([Math.round(w.root.scrollTop), Math.round(w.root.scrollLeft)], [30000, 500]);
+});
+
 runTests(tests);
