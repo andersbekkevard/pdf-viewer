@@ -112,7 +112,7 @@ function lazyImages(transport) {
                     observer.unobserve(change.target);
                     load(change.target);
                 });
-            }, { rootMargin: '600px 0px' });
+            }, { rootMargin: '600px 0px', scrollMargin: '600px 0px' });
         }
         // The browser must not also try the address itself.
         img.loading = 'eager';

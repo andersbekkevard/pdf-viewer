@@ -58,6 +58,20 @@ test('moving through the pins loads each page image once, and a removed pin free
     assert.deepEqual(await page.evaluate(() => window.freed), [second]);
 });
 
+test('page thumbnails load before they are scrolled into view', async (page, origin) => {
+    await open(page, origin, { stored: { 'pdf2html-sidebar-tab': 'thumbs' } });
+    await page.keyboard.press('Meta+b');
+    await page.waitForFunction(() => window.asked.some((url) => url.endsWith('/p/1/240.png')));
+    await page.evaluate(() => window.frames2());
+    const asked = (await thumbnails(page)).map((url) => Number(url.split('/')[4]));
+    const below = await page.evaluate(() => {
+        const bottom = document.getElementById('pdf2html-sidebar-body').getBoundingClientRect().bottom;
+        return [...document.querySelectorAll('.pdf2html-thumb')].map((card) => card.getBoundingClientRect().top - bottom);
+    });
+    assert.deepEqual(asked.sort((a, b) => a - b), below.flatMap((distance, i) => distance < 600 ? [i + 1] : []));
+    assert.ok(below[asked.at(-1) - 1] > 300 && asked.length < 40);
+});
+
 runPageTests(tests, (pathname) => {
     if (pathname === '/') return { type: 'text/html', body: `<!DOCTYPE html><html data-pdf2html-representation="raster-v1" data-reader-text="complete"><head>
         <meta name="pdf2html-hash" content="feedface"><link rel="icon" href="data:,"><link rel="stylesheet" href="/_assets/overlay.css"></head>
