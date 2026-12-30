@@ -466,7 +466,7 @@ export function createCommandSurface(core) {
         var state = { matches: [], idx: -1, typed: false, cycled: false, asked: false };
 
         function computeMatches() {
-            var v = input.value, cmd = null, tail = '';
+            var v = input.value, cmd = null;
             state.cycled = false;
             state.typed = false;
             // Empty input → no suggestions: the palette opens clean and
@@ -503,7 +503,7 @@ export function createCommandSurface(core) {
                 // Arg completion — completer owns the filter so `chapter` can
                 // substring-match while numeric completers prefix-match.
                 var head = v.slice(0, firstSpace);
-                tail = v.slice(firstSpace + 1);
+                var tail = v.slice(firstSpace + 1);
                 cmd = findCommand(head);
                 // Ask once for documents opened in other tabs meanwhile.
                 if (cmd && cmd.name === 'open' && !state.asked) {
@@ -543,7 +543,7 @@ export function createCommandSurface(core) {
             // list is right next to the caret). Enter runs the highlighted
             // match, so a prefix + Enter completes without Tab.
             state.idx = state.matches.length - 1;
-            if (cmd && cmd.typed && !tail.trim()) state.idx = -1;
+            if (cmd && cmd.typed) state.idx = -1;
         }
 
         // Match synchronously so Enter and Tab always see the latest edit.

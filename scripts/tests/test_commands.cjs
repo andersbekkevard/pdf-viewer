@@ -58,7 +58,16 @@ test(':d and Enter again and again does not delete the document', async (page, o
     await w.palette('d', 'Enter', 'Enter', 'Enter');
     await w.palette('delete ', 'Enter');
     await w.becomes(w.toast, 'To delete this PDF, type :delete confirm');
+    await w.palette('9', 'Enter');
+    for (const part of ['c', 'confir']) {
+        await w.palette('delete ' + part, 'Enter');
+        await w.becomes(w.toast, 'To delete this PDF, type :delete confirm');
+        await w.palette('9', 'Enter');
+    }
     assert.deepEqual(deleted, []);
+    await w.palette('delete c', 'Tab');
+    assert.equal(await page.inputValue('#pdf2html-palette-input'), 'delete confirm');
+    await w.press('Escape');
     await w.palette('delete confirm', 'Enter');
     await w.becomes(() => deleted, ['DELETE']);
 });
