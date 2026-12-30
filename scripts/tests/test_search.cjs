@@ -1,7 +1,7 @@
 'use strict';
 // Find in the visible pages: the `/` bar, Enter, n and N.
 const assert = require('node:assert/strict');
-const { drawLines, openOverlay, runOverlayTests } = require('../lib/overlay-page.cjs');
+const { HASH, drawLines, openOverlay, runOverlayTests } = require('../lib/overlay-page.cjs');
 
 const tests = [];
 const test = (name, run) => tests.push([name, run]);
@@ -33,6 +33,23 @@ test('a word typed before the text has arrived is found when it does', async (pa
     assert.equal(await count(page), '');
     recognize();
     await w.becomes(() => count(page), '– / 1');
+});
+
+// The box of the selected match, and the window it should be in.
+const match = (page) => page.evaluate(() => { const { left, right } = getSelection().getRangeAt(0).getBoundingClientRect(); return { left, right, width: innerWidth }; });
+test('a match beside the window is scrolled into view', async (page, origin) => {
+    const w = await openOverlay(page, origin, { prefs: { ['pdf2html-zoom:' + HASH]: '4' },
+        lines: { 1: [['zymurgy at the left', 40], ['zymurgy at the right', 60, 'left:440px']] } });
+    await slash(w, 'zymurgy');
+    await w.press('Enter');
+    for (const key of ['n', 'n', 'N']) {
+        await w.press(key);
+        await w.drawn();
+        const { left, right, width } = await match(page);
+        assert.ok(left >= 0 && right <= width, `${key}: the match is at ${left} to ${right} of ${width}`);
+    }
+    await w.press('N', 'Meta+b', 'n');
+    await w.becomes(async () => (await match(page)).left >= await page.evaluate(() => document.getElementById('sidebar').getBoundingClientRect().right), true, 'not under the sidebar');
 });
 
 runOverlayTests(tests);

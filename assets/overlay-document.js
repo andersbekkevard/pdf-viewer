@@ -194,6 +194,16 @@ export function createDocumentModel(core) {
         if (smooth && isNear(root, delta)) glideTo(root, to);
         else jumpTo(root, to);
     }
+    // Bring a box beside the window, or under the open sidebar, a little way inside.
+    var INSIDE = 40;
+    function scrollAcrossTo(rect) {
+        var root = container(), box = root.getBoundingClientRect();
+        var sidebar = document.getElementById('sidebar');
+        var left = Math.max(box.left, sidebar ? sidebar.getBoundingClientRect().right : 0);
+        var toLeft = rect.left - left, toRight = rect.right - box.left - root.clientWidth;
+        if (toLeft < 0) root.scrollLeft += toLeft - INSIDE;
+        else if (toRight > 0) root.scrollLeft += Math.min(toRight + INSIDE, toLeft - INSIDE);
+    }
     // A screen from where the page is going: Space again before it is there.
     function scrollOn(delta) {
         var root = container(), end = root.scrollHeight - root.clientHeight;
@@ -1342,7 +1352,7 @@ export function createDocumentModel(core) {
         visiblePages: visiblePages,
         pageExtent: pageExtent,
         scrollTo: function (top, left) { jumpTo(container(), top, left); },
-        scrollBy: scrollBy,
+        scrollBy: scrollBy, scrollAcrossTo: scrollAcrossTo,
         scrollOn: scrollOn,
         scrollToPage: scrollToPage,
         scrollToPagePoint: scrollToPagePoint,
