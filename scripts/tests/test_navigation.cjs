@@ -54,4 +54,19 @@ test('the section picked in the outline stays the current one after the jump', a
     assert.equal(w.navigation.chapter().label, 'C');
 });
 
+test('C goes on back past a heading low on its page, and c skips no chapter', async () => {
+    const w = await openReader({ outline: low });
+    const [a, b, c] = w.navigation.entries();
+    w.navigation.gotoEntry(c);
+    await w.run(400);
+    const visited = [];
+    for (const step of [-1, -1, 1, 1]) {
+        w.navigation.gotoChapterBy(step);
+        await w.run(400);
+        visited.push(w.root.scrollTop);
+    }
+    const top = (entry) => (entry.page - 1) * 1000 + entry.point.y;
+    assert.deepEqual(visited, [b, a, b, c].map(top));
+});
+
 runTests(tests);

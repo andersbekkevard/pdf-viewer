@@ -184,7 +184,7 @@ export function createNavigation(core) {
     function gotoChapterBy(delta) {
         var starts = chapterStarts();
         if (!starts.length || !delta) return;
-        var idx = -1, page = pageOnScreen();
+        var idx = -1, page = chapterPage(pageOnScreen());
         for (var i = 0; i < starts.length; i++) { if (starts[i].page <= page) idx = i; else break; }
         var target;
         if (delta > 0) target = idx + delta;
