@@ -10,6 +10,7 @@ import hashlib
 import json
 import filecmp
 import email.message
+import http.client
 import os
 import pathlib
 import re
@@ -179,7 +180,7 @@ def download(url: str, target_dir: pathlib.Path) -> str:
                             response.headers.get("Last-Modified", ""))
         stored = True
         return name
-    except (urllib.error.URLError, OSError, ValueError) as error:
+    except (http.client.HTTPException, OSError, ValueError) as error:
         raise SourceError(str(error)) from error
     finally:
         if tmp.exists():

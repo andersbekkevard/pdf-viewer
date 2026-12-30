@@ -218,6 +218,16 @@ class DownloadTest(unittest.TestCase):
         self.assertEqual([path.name for path in self.target.iterdir()], ["report.pdf"])
         self.assertEqual(sources.conditional_headers(self.target, url), {})
 
+    def test_a_broken_answer_and_an_impossible_address_are_failed_downloads(self):
+        for name, url in {
+            "cut off in a chunk": answer_once(self, b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nfff\r\n" + PDF_BYTES),
+            "no HTTP": answer_once(self, b"hello\r\n\r\n"),
+            "a space": self.url("/My File.pdf"),
+        }.items():
+            with self.subTest(name), self.assertRaises(SourceError):
+                download(url, self.target)
+        self.assertEqual(list(self.target.iterdir()), [])
+
     def test_non_http_url_raises_without_making_a_request(self):
         with mock.patch.object(sources.urllib.request, "urlopen") as urlopen:
             with self.assertRaises(SourceError):

@@ -111,6 +111,13 @@ class BrowserOpenTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.gated_hosts(), ["gated.test"])
         self.relay.assert_not_called()
 
+    async def test_an_address_with_a_space_goes_to_the_browser_and_can_be_opened_again(self):
+        with patch.object(main, "_extension_open_seen", 0.0):  # no extension
+            for _ in range(2):
+                response = await asyncio.wait_for(self.tab("http://127.0.0.1:9/My File.pdf"), 3)
+                self.assertEqual(response.headers["location"], "http://127.0.0.1:9/My%20File.pdf?_pdfvw=passthrough")
+        self.assertEqual(main._opens, {})
+
     async def test_known_gated_host_skips_the_cookieless_download(self):
         main._remember_gated_host(SOURCE)
         with patch.object(sources, "download", side_effect=AssertionError("no download")):
