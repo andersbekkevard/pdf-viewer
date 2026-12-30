@@ -185,7 +185,8 @@ class OpenMiddleware:
             return await self.app(scope, receive, send)
         started = time.perf_counter()
         token = _hint.set({})
-        query = parse_qs(scope.get('query_string', b'').decode('ascii', 'replace'))
+        # The query of a `*-raw` route is the address itself.
+        query = {} if path.endswith('-raw') else parse_qs(scope.get('query_string', b'').decode('ascii', 'replace'))
         id_ = uuid.uuid4().hex
         hash_ = (shell or cached)[1] if shell or cached else None
         route = 'home' if path=='/' else 'cached reopen' if shell or cached else 'file' if 'path' in query or 'file' in path else 'url'

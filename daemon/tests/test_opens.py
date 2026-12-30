@@ -98,3 +98,7 @@ class OpensTests(unittest.TestCase):
         for status,class_ in ((404,'not-found'),(502,'pdfium-failed')):
             self.request('/r/abcdef/',status=status)
             self.assertEqual(self.rows()[-1],('cached reopen','error',class_,'abcdef'))
+
+    def test_a_web_address_with_an_item_called_path_is_not_a_local_file(self):
+        self.request('/view-raw','https://private.invalid/dl?id=3&path=foo',307,'/r/abcdef/')
+        self.assertEqual(self.rows()[-1][0],'url')
