@@ -17,16 +17,21 @@ let loaded = false;
 
 // ---- search (same rule as overlay-library.js `matches`) ----
 function normalize(s) { return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+// A file name can hold å as an a and a ring: it is found by both, å and a.
+function withComposed(s) {
+    const composed = s.normalize('NFC');
+    return composed === s ? s : s + ' ' + composed;
+}
 function searchText(entry) {
     const base = entry.search_text
         ? normalize(entry.search_text)
         : normalize([entry.name, entry.source_ref].filter(Boolean).join(' '));
-    return normalize([base, entry.title, entry.author].filter(Boolean).join(' '));
+    return withComposed(normalize([base, entry.title, entry.author].filter(Boolean).join(' ')));
 }
 function matches(entry, query) {
     const q = normalize(query);
     if (!q) return true;
-    return q.split(' ').every((token) => entry._text.indexOf(token) !== -1);
+    return q.split(' ').every((token) => entry._text.includes(token) || entry._text.includes(token.normalize('NFC')));
 }
 
 // A pasted http(s) URL or absolute/~ path opens through /read.

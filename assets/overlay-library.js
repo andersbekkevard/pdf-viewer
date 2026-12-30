@@ -61,8 +61,10 @@ export function createLibrary(core) {
     function matches(entry, query) {
         var q = normalize(query);
         if (!q) return true;
+        // A file name can hold å as an a and a ring: it is found by both, å and a.
         var text = searchText(entry);
-        return q.split(' ').every(function (token) { return text.indexOf(token) !== -1; });
+        text += ' ' + text.normalize('NFC');
+        return q.split(' ').every(function (token) { return text.includes(token) || text.includes(token.normalize('NFC')); });
     }
     function isCurrent(entry) { return !!(currentHash && entry && entry.hash === currentHash); }
     function complete(tail) {

@@ -31,5 +31,5 @@ page, the extension suite at the PDF's own address.
 | Sign-in, single-use links, sessions | | `extension/background.js`; `daemon/sources.py` | extension |
 | Large arXiv papers during transfer | | `extension/arxiv.js` | extension `--landing`; `scripts/tests/test_arxiv.cjs` |
 | `j` `k` and other Vimium keys | | `focus`, `scrolloff` | Vimium |
-| Library page | `/`, arrows | `assets/home.js`; `daemon/catalog.py` | `daemon/tests/test_home.py` |
+| Library page | `/`, arrows | `assets/home.js`; `daemon/catalog.py` | `daemon/tests/test_home.py`; `scripts/tests/test_library_search.cjs` |
 | Open times, visits | `/stats` | `timing`; `daemon/opens.py`, `daemon/visits.py` | `daemon/tests/test_opens.py` |
