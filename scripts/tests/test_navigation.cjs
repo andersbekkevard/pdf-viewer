@@ -185,4 +185,14 @@ test('the true page sizes of a streamed document are not reading', async () => {
     assert.deepEqual(kept(w), []);
 });
 
+test('one step back undoes a selection or search that scrolled far', async () => {
+    const w = await openReader({ pages: 160 });
+    await w.run(600);
+    w.model.scrollBy(50000, true);           // what 50e with a selection and n do
+    await w.run(1000);
+    assert.equal(w.root.scrollTop, 50000);
+    assert.equal(w.navigation.back()?.page, 1);
+    assert.equal(w.navigation.back(), null, 'no place on the way was recorded');
+});
+
 runTests(tests);

@@ -185,9 +185,13 @@ export function createDocumentModel(core) {
             else glide = null;
         });
     }
+    // A smooth scroll across many pages mounts and renders every page it
+    // passes, and each of its steps looks like a jump of its own; past a few
+    // screens, jump.
+    function isNear(root, delta) { return Math.abs(delta) <= 3 * root.clientHeight; }
     function scrollBy(delta, smooth) {
         var root = container(), to = root.scrollTop + delta;
-        if (smooth) glideTo(root, to);
+        if (smooth && isNear(root, delta)) glideTo(root, to);
         else jumpTo(root, to);
     }
     // A screen from where the page is going: Space again before it is there.
@@ -203,9 +207,7 @@ export function createDocumentModel(core) {
         var extent = pageExtent(pf);
         if (!root || !extent) return false;
         var top = Math.max(0, extent.top - (lead || 0));
-        // A smooth scroll across many pages mounts and renders every page it
-        // passes; past a few screens, jump.
-        var near = Math.abs(top - root.scrollTop) <= 3 * root.clientHeight;
+        var near = isNear(root, top - root.scrollTop);
         if (smooth && near) scrollBy(top - root.scrollTop, true);
         else jumpTo(root, top);
         if (!near && readerJumped) readerJumped('page');
