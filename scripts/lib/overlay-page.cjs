@@ -16,7 +16,7 @@ function shell({ pages = 40, width = 600, height = 800, lines = {}, outline = []
         + `<img class="bi" alt="" data-reader-raster="/r/${HASH}/p/${n}/" data-reader-max-width="6000" data-reader-page-size="${width} ${height}">`
         + (lines[n] || []).map(([text, top, style = '']) => `<div class="t" style="left:60px;top:${top}px;font-size:14px;${style}">${text}</div>`).join('') + '</div></div>');
     const rows = outline.map(([title, page, y = 0]) => `<li><a class="l" href="#pf${page.toString(16)}" data-reader-dest='[${page},"XYZ",0,${y},null]'>${title}</a></li>`);
-    return `<!DOCTYPE html><html data-pdf2html-representation="raster-v1" data-reader-text="complete"><head><title>Made up</title>
+    return `<!DOCTYPE html><html data-pdf2html-representation="raster-v1" data-reader-text="complete"><head><meta charset="utf-8"><title>Made up</title>
         <meta name="pdf2html-hash" content="${HASH}"><link rel="icon" href="data:,"><style>${BASE_CSS}</style><link rel="stylesheet" href="/_assets/overlay.css">
         ${embedded ? '' : '<script id="pdf2html-overlay-js" type="module" src="/_assets/overlay.js"></script>'}</head>
         <body><div id="sidebar"><div id="outline"><ul>${rows.join('')}</ul></div></div><div id="page-container">${frames.join('')}</div></body></html>`;

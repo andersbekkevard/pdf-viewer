@@ -717,6 +717,7 @@ export function createQuickOpen(core) {
             if (panel && (panel.previewed || input.value.trim())) schedulePreview();
         });
         input.addEventListener('keydown', function (ev) {
+            if (ev.isComposing) return;      // the input method's own Enter
             var k = ev.key, ctrl = ev.ctrlKey && !ev.metaKey && !ev.altKey;
             var lower = k.length === 1 ? k.toLowerCase() : k;
             if (k === 'Escape') {

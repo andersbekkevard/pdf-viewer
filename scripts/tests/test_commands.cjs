@@ -184,4 +184,19 @@ test('only the main mouse button runs a row', async (page, origin) => {
     assert.equal(await w.at(), 1);
 });
 
+test('Enter that ends an input method word does not run the command', async (page, origin) => {
+    const w = await openOverlay(page, origin, { outline: [['日本', 9]] });
+    const cdp = await page.context().newCDPSession(page);
+    for (const [panel, start] of [['palette', () => w.palette('chapter ')], ['finder', () => w.quick('o')]]) {
+        await start();
+        await cdp.send('Input.imeSetComposition', { text: '日本', selectionStart: 2, selectionEnd: 2 });
+        await w.press('Enter');
+        assert.equal(await w.shows(panel), true, panel);
+        await cdp.send('Input.insertText', { text: '日本' });
+        await w.press('Enter');
+        await w.becomes(w.at, 9);
+        await w.palette('1', 'Enter');
+    }
+});
+
 runOverlayTests(tests);

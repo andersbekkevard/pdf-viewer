@@ -664,6 +664,7 @@ export function createCommandSurface(core) {
             }, 12);
         });
         input.addEventListener('keydown', function (ev) {
+            if (ev.isComposing) return;      // the input method's own Enter
             if (ev.key === 'Escape') {
                 ev.stopPropagation(); ev.preventDefault(); closePalette(wrap);
             } else if (ev.key === 'Enter') {
