@@ -68,7 +68,7 @@ export let mountOverlay;
         var base = { document: document, window: window, requestAnimationFrame: requestAnimationFrame, daemon: daemon };
         function withBase(extra) { return Object.assign({}, base, extra); }
 
-        var prefs = createPreferences(daemon.storage);
+        var prefs = createPreferences(daemon.storage, window);
         var documentState = createDocumentState({ fetch: daemon.fetch, storage: daemon.storage,
             entryHash: entryHash, window: window, initial: daemon.readerState,
             notify: function (message, options) { toast.show(message, options); } });
@@ -260,9 +260,6 @@ export let mountOverlay;
             notify(prefs.toggle('darkPages') ? 'Dark pages on' : 'Dark pages off');
         }
         prefs.onChange('darkPages', apply);
-        window.addEventListener('storage', function (e) {
-            if (e.key === null || e.key === 'pdf2html-dark-pages') apply();
-        });
         document.addEventListener('pdf2html-toggle-dark', toggle);
         document.addEventListener('keydown', function (e) {
             if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || e.code !== 'KeyN') return;

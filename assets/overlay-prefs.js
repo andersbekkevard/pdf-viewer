@@ -1,11 +1,12 @@
 // Viewer preferences: the one owner of global setting keys, defaults and
 // parsing. The palette, the settings modal and the features read and write
 // through here, and features follow changes with onChange() instead of being
-// poked through globals or hidden form inputs.
+// poked through globals or hidden form inputs. A change made in another reader
+// tab arrives as a `storage` event and reaches the same listeners.
 //
 // Per-document state (zoom, reading position, marks) is not a preference and
 // stays with its module.
-export function createPreferences(storage) {
+export function createPreferences(storage, window) {
     function flag(key, defaultOn) {
         return {
             key: key,
@@ -43,6 +44,7 @@ export function createPreferences(storage) {
         },
     };
     var listeners = {};
+    var told = {};            // name -> the value its listeners last heard
 
     function clampScrollOff(f) {
         if (!isFinite(f) || f < 0) return 0;
@@ -63,17 +65,28 @@ export function createPreferences(storage) {
     }
     function set(name, value) {
         var s = spec(name);
-        var before = get(name);
         try { storage.setItem(s.key, s.format(value)); } catch (e) { /* storage full or blocked: the caller gets the old value back */ }
-        var after = get(name);
-        if (after !== before) (listeners[name] || []).forEach(function (fn) { fn(after); });
-        return after;
+        tell(name);
+        return get(name);
+    }
+    function tell(name) {
+        var value = get(name);
+        if (!listeners[name] || value === told[name]) return;
+        told[name] = value;
+        listeners[name].forEach(function (fn) { fn(value); });
     }
     function toggle(name) { return set(name, !get(name)); }
     function onChange(name, fn) {
         spec(name);
-        (listeners[name] = listeners[name] || []).push(fn);
+        if (!listeners[name]) { listeners[name] = []; told[name] = get(name); }
+        listeners[name].push(fn);
     }
+    // Without a key the whole storage was cleared.
+    window.addEventListener('storage', function (e) {
+        Object.keys(listeners).forEach(function (name) {
+            if (e.key === null || e.key === SPECS[name].key) tell(name);
+        });
+    });
 
     return { get: get, set: set, toggle: toggle, onChange: onChange };
 }

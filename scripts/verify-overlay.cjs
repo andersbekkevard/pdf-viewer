@@ -867,6 +867,27 @@ async function main() {
     record('cheatsheet lists every command', missing.length === 0, missing.length ? `missing ${missing.join(' ')}` : '');
     record('cheatsheet lists no removed commands', stale.length === 0, stale.join(' '));
     await page.keyboard.press('Escape');
+
+    // A preference changed in one tab holds in the others.
+    await load({ reset: true });
+    const other = await context.newPage();
+    await other.goto(URL, { waitUntil: 'load' });
+    await other.waitForSelector('#pdf2html-pageno-current', { state: 'attached', timeout: patient(30000) });
+    const tabs = async () => {
+      const read = (tab) => tab.evaluate(() => [document.body.classList.contains('pageno-hidden'),
+        document.getElementById('page-container').style.getPropertyValue('--pdf2html-scrolloff').trim()].join());
+      return [await read(page), await read(other)];
+    };
+    const agree = () => until(tabs, ([a, b]) => a === b, 3000);
+    await palette('counter');
+    const shownInBoth = await agree();
+    await other.keyboard.press('Meta+Shift+Period');
+    const hiddenInBoth = await agree();
+    await palette('cursorpin');
+    const band = await agree();
+    record('a preference changed in one tab holds in the other', shownInBoth.join(' ') === 'false,50% false,50%'
+      && hiddenInBoth.join(' ') === 'true,50% true,50%' && band.join(' ') === 'true,25% true,25%', JSON.stringify([shownInBoth, hiddenInBoth, band]));
+    await other.close();
   }
 
   if (run('selection')) {
