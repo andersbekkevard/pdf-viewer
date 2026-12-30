@@ -134,6 +134,7 @@ export function createOcr(core) {
     function run() {
         if (running) return;
         running = true;
+        stopped = false;
         var failures = 0;
         var peekedAt = 0;
         function step() {

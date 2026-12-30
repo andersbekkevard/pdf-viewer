@@ -36,7 +36,7 @@ async function openOverlay(page, origin, { library = [], embedded = null, addres
     await page.route('**/text/*.json', async (route) => {
         const n = 1 + Number(/(\d+)\.json$/.exec(route.request().url())[1]);
         try { await document.late[n](); } catch { return route.fulfill({ status: 503 }); }
-        return route.fulfill({ json: { first: n, pages: [drawLines(document.lines[n])] } });
+        return route.fulfill({ json: { first: n, pages: [drawLines(document.lines?.[n])] } });
     });
     await page.goto(url);
     if (embedded) await page.evaluate(async (known) => {
