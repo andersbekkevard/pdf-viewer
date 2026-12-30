@@ -202,12 +202,17 @@ export function createSidebar(core) {
             if (selected && selected !== activeEntry) selected.link.classList.add('pdf2html-selected');
             lastActive = activeEntry; lastSelected = selected;
         }
+        function intoView(entry) {
+            entry.link.scrollIntoView({ block: 'nearest' });
+            placed = bodyEl.scrollTop;
+        }
         function setActive(entry) {
             if (entry === activeEntry) return;
+            if (selected === activeEntry) selected = entry;
             activeEntry = entry;
             openAncestors(entry);
             sync();
-            if (entry) entry.link.scrollIntoView({ block: 'nearest' });
+            if (entry) intoView(entry);
         }
         // Keyboard moves keep the selected row at 35% of the sidebar height.
         function anchorY() {
@@ -272,7 +277,7 @@ export function createSidebar(core) {
             onShow: function () {
                 selected = activeEntry;
                 sync();
-                if (activeEntry) activeEntry.link.scrollIntoView({ block: 'nearest' });
+                if (activeEntry) intoView(activeEntry);
             },
             move: function (dir) {
                 var from = selected || nearestToAnchor() || activeEntry || entries[0];

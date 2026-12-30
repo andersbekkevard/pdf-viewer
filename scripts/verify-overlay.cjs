@@ -1593,6 +1593,16 @@ async function main() {
         return { active: named('active'), selected: named('selected') };
       });
 
+      const is = (name, got, active, selected) => record(name, got.active === active && got.selected === selected, JSON.stringify(got));
+
+      await open(100);
+      is('opening the sidebar on a row far down selects no other row', await rows(), 'Chapter 34', '');
+      for (let i = 0; i < 3; i++) { await page.keyboard.press('Control+ArrowRight'); await settle(); }
+      is('coming back to the Outline tab selects no other row', await rows(), 'Chapter 34', '');
+      await palette('40');
+      await page.keyboard.press('ArrowDown');
+      is('after a jump the arrow keys start at the new section', await rows(), 'Chapter 14', 'Section 14');
+
       await open(1);
       for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown');
       const moved = await rows();
