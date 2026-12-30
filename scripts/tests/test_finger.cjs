@@ -1,7 +1,7 @@
 'use strict';
 // Ctrl-f: hints on the addresses, DOIs, ISBNs and long IDs on screen.
 const assert = require('node:assert/strict');
-const { openOverlay, runOverlayTests } = require('../lib/overlay-page.cjs');
+const { HASH, openOverlay, runOverlayTests } = require('../lib/overlay-page.cjs');
 
 const tests = [];
 const test = (name, run) => tests.push([name, run]);
@@ -64,6 +64,15 @@ test('what is typed into a panel is not taken by the hints under it', async (pag
         assert.equal(await w.toast(), '');
         await w.press('Escape');
     }
+});
+
+test('the hints go when the page is zoomed', async (page, origin) => {
+    const w = await openOverlay(page, origin, { lines: { 1: [['https://example.com/a', 40]] }, prefs: { ['pdf2html-zoom:' + HASH]: '1' } });
+    await w.press('Control+f');
+    assert.deepEqual(await hints(page), ['e']);
+    await w.press('Meta+Minus');
+    await w.becomes(() => hints(page), []);
+    assert.equal(await w.top(), 0, 'nothing scrolled');
 });
 
 runOverlayTests(tests);

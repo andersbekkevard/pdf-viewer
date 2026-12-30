@@ -111,6 +111,7 @@ export function createFinger(core) {
         window.addEventListener('keydown', fingerState.keydown, true);
         window.addEventListener('focusin', fingerState.closeOnTyping);
         window.addEventListener('resize', fingerState.closeOnGeometryChange);
+        document.addEventListener('pdf2html-rescaled', fingerState.closeOnGeometryChange);
         if (window.visualViewport) {
             window.visualViewport.addEventListener('resize', fingerState.closeOnGeometryChange);
             window.visualViewport.addEventListener('scroll', fingerState.closeOnGeometryChange);
@@ -127,6 +128,7 @@ export function createFinger(core) {
         window.removeEventListener('keydown', state.keydown, true);
         window.removeEventListener('focusin', state.closeOnTyping);
         window.removeEventListener('resize', state.closeOnGeometryChange);
+        document.removeEventListener('pdf2html-rescaled', state.closeOnGeometryChange);
         if (window.visualViewport) {
             window.visualViewport.removeEventListener('resize', state.closeOnGeometryChange);
             window.visualViewport.removeEventListener('scroll', state.closeOnGeometryChange);
