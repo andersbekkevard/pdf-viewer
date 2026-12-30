@@ -127,4 +127,18 @@ test('text selected backwards is still selected backwards after a panel', async 
     assert.deepEqual(await page.evaluate(() => [getSelection().anchorOffset, getSelection().focusOffset]), [8, 0]);
 });
 
+test('⌘S is the S of the keyboard layout', async (page, origin) => {
+    await openOverlay(page, origin);
+    const cdp = await page.context().newCDPSession(page);
+    await page.evaluate(() => { window.taken = {}; window.addEventListener('keydown', (e) => setTimeout(() => { window.taken[e.key] = e.defaultPrevented; }), true); });
+    // Colemak has R there, Dvorak has O; a Russian layout has no S at all.
+    for (const key of ['r', 'o', 'ы', 's']) {
+        for (const type of ['rawKeyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key, code: 'KeyS', modifiers: 4 });
+        await page.waitForFunction((k) => k in window.taken, key);
+        if (key === 'o') await page.keyboard.press('Escape');
+    }
+    const { r, 'ы': russian, s } = await page.evaluate(() => window.taken);
+    assert.deepEqual({ r, russian, s }, { r: false, russian: true, s: true });
+});
+
 runOverlayTests(tests);

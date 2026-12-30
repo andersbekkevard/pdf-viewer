@@ -750,7 +750,9 @@ export function createCommandSurface(core) {
     function registerSaveHandler() {
         document.addEventListener('keydown', function (e) {
             if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
-            if (String(e.key || '').toLowerCase() !== 's' && e.code !== 'KeyS') return;
+            // The key's place counts only on a layout without Latin letters.
+            var key = String(e.key || '').toLowerCase();
+            if (key !== 's' && (/^[a-z]$/.test(key) || e.code !== 'KeyS')) return;
             e.preventDefault(); e.stopPropagation();
             if (!e.repeat) findCommand('download').handler();
         }, true);
