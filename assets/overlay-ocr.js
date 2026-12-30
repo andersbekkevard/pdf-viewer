@@ -140,19 +140,19 @@ export function createOcr(core) {
             if (!pending.size || !available) { updateStatus(); return; }
             var batch = nearest();
             return request(batch, WAIT_SECONDS).then(function (data) {
-                failures = 0;
                 apply(data);
+                failures = 0;
                 if (done - inserted >= PEEK_AFTER && done !== peekedAt) {
                     peekedAt = done;
                     return peek();
                 }
-            }, function () {
+            }).catch(function () {
                 failures++;
                 if (failures >= 3) { stopped = true; updateStatus(); return Promise.reject(); }
                 return sleep(2000 * failures);
             }).then(step);
         }
-        return afterFirstPaint().then(peek).then(step).catch(function () { stopped = true; updateStatus(); }).then(function () {
+        return afterFirstPaint().then(peek).catch(function () { /* asked for again below */ }).then(step).catch(function () { stopped = true; updateStatus(); }).then(function () {
             running = false;
             if (pending.size && available && !stopped) run();
         });

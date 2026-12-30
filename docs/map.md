@@ -24,7 +24,7 @@ page, the extension suite at the PDF's own address.
 | Text order and lines | | `daemon/pdfium_doc.py`, `daemon/markup.py` | `daemon/tests/test_text_order.py`, `daemon/tests/test_text_properties.py` |
 | Copying URLs, DOIs, long IDs | `Ctrl-f`, `:finger` | `finger` | navigation; `scripts/tests/test_finger.cjs` |
 | Links, references | click, Vimium `f` | `links` | navigation, Vimium |
-| Scanned pages | | `ocr`; `daemon/ocr.py` | `daemon/tests/test_ocr.py` |
+| Scanned pages | | `ocr`; `daemon/ocr.py` | `daemon/tests/test_ocr.py`; `scripts/tests/test_ocr.cjs` |
 | Save, print | `⌘S`, `⌥⌘P` | `commands`; `daemon/main.py` | extension, commands |
 | Reload when a local file changes | `:livereload` | `livereload`; `daemon/catalog.py` | `scripts/verify-local-reload.sh`, extension `--local` |
 | Reading at the PDF's own address | | `extension/page.js`, `extension/bridge.js`, `daemon` | extension |
