@@ -139,6 +139,15 @@ class BrowserOpenTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(self.tab(url), 3)
         self.assertEqual(asked, ["/a.pdf?sig=1"])
 
+    async def test_a_library_that_cannot_be_written_leaves_the_pdf_to_the_browser(self):
+        # What a full disk does to the entry, once the PDF itself has been stored.
+        (self.root / self.hash / "entry.json.tmp").mkdir(parents=True)
+        with patch.object(sources, "download", return_value="notes.pdf"), patch.object(main, "_extension_open_seen", 0.0):
+            for _ in range(2):
+                response = await asyncio.wait_for(self.tab(), 5)
+                self.assertEqual(response.headers["location"], FALLBACK)
+        self.assertEqual(main._opens, {})
+
     async def test_an_address_no_parser_can_read_is_refused(self):
         bad = "http://[x/a.pdf"
         raw = Request({"type": "http", "method": "GET", "headers": [], "query_string": bad.encode()})

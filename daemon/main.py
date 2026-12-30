@@ -791,11 +791,11 @@ def _open_through_browser(url: str, hash_: str, source_ref: str, base_url: Optio
         if not gated:
             try:
                 name = sources.download(op.url, CACHE_DIR / hash_ / "_source")
-            except sources.SourceError as error:
+                catalog.register(hash_, source_ref, pathlib.PurePath(name).stem)
+            except (sources.SourceError, OSError, InvalidCatalogInput) as error:
                 opens.hint(error)
                 print(f"reader: download failed for {source_ref}: {error}", flush=True)
             else:
-                catalog.register(hash_, source_ref, pathlib.PurePath(name).stem)
                 with _opens_cond:
                     _finish_open(op, _reader_target(hash_))
                 return RedirectResponse(_reader_target(hash_), status_code=307)
