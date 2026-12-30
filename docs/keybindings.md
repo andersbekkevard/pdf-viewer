@@ -90,10 +90,9 @@ apply.
 Moving the selection to a section, page, pin or mark previews it: the document
 behind the panel scrolls so the target sits just below the panel (a destination
 with a point lands its heading there, a pin its own place; one without, its
-page top). A
-preview records no history. Closing without a commit returns to the exact
-scroll position; `Enter` returns there first and then jumps, so the jump is
-one `⌘Z` entry like any other.
+page top). A preview records no history. Closing without a commit returns to
+the exact scroll position; `Enter` returns there first and then jumps, so the
+jump is one `⌘Z` entry like any other.
 
 `⌘O` and `⌘P` are the browser's open-file and print shortcuts; the overlay
 takes them in the capture phase from any focus, as it does `⌘K` and `⌘,`.
