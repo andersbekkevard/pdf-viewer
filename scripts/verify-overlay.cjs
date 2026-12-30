@@ -684,6 +684,7 @@ async function main() {
 
   // ======================================================================== focus
   if (run('focus')) {
+    const open = (id) => probe((id) => !!document.getElementById(id), id);
     const now = () => probe(() => ({ top: Math.round(window.__probe.pc.scrollTop),
       row: document.querySelector('#outline a.pdf2html-selected')?.textContent.trim(), tab: document.body.dataset.sidebarTab }));
     // The sidebar open and in scope, on the outline, with the page at its top.
@@ -693,6 +694,36 @@ async function main() {
       await page.waitForTimeout(500);
       return now();
     };
+    if (true) {
+      const closed = [];
+      for (const [button, id, close] of [[':not(.icon-only)', 'pdf2html-settings', () => page.keyboard.press('Escape')],
+        ['.icon-only', 'pdf2html-cheatsheet', () => page.mouse.click(VIEWPORT.width - 20, 20)]]) {
+        await start();
+        await page.locator('.pdf2html-sidebar-footer-btn' + button).click();
+        const shown = await open(id);
+        await close();
+        await settle();
+        closed.push(shown && !await open(id));
+      }
+      record('Settings and the cheatsheet close after the sidebar button that opened them', closed.every(Boolean), closed.join());
+      await start();
+      await probe(() => window.__probe.outlineLinks()[2].focus());
+      const before = await now();
+      await page.keyboard.press('Meta+Comma');
+      await page.keyboard.press('Escape');
+      await settle();
+      record('closing Settings does not follow the focused outline link', !await open('pdf2html-settings') && (await now()).top === before.top, JSON.stringify([before, await now()]));
+    }
+    {
+      const before = await start();
+      await palette('set');
+      const shown = await open('pdf2html-settings');
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('ArrowDown');
+      await settle();
+      const after = await now();
+      record('after :set the sidebar has the arrow keys again', shown && after.top === before.top && after.row !== before.row, JSON.stringify([before, after]));
+    }
     {
       await start();
       const link = page.locator('#pf1 a.l[data-reader-dest]');

@@ -57,10 +57,9 @@ declaratively via MutationObservers on `document.body`:
 
 - `sidebar-shown` class toggles → activate sidebar body on show, activate
   `#page-container` on hide.
-- Settings / cheatsheet modal nodes added → activate their body, stash the
-  previously-activated element.
-- Settings / cheatsheet modal nodes removed → re-activate the stashed
-  element (typically the sidebar body) or the PDF scroller if none.
+- Settings / cheatsheet modal nodes added → activate their body.
+- Settings / cheatsheet modal nodes removed → re-activate the scroller that
+  had `j`/`k` before: the sidebar body or the PDF scroller.
 
 Two activation helpers with different event sets, for different targets:
 
@@ -132,11 +131,12 @@ any new close path forgets to fire activation. An observer on the single
 canonical signal (body class flip; modal node added/removed) means new
 call sites participate automatically.
 
-**Why stash + restore for modals.** Settings can be opened over an open
+**Why restore after modals.** Settings can be opened over an open
 sidebar. Without restore, closing settings hands `j`/`k` back to the PDF
 (via `activateMain()`), which is wrong — the user expects the sidebar to
-regain scroll. Stashing `document.activeElement` at modal-open time and
-re-activating it on modal-close keeps the layer stack coherent.
+regain scroll. What is restored is the scroller, not `document.activeElement`
+at modal-open time: that can be the button that opened the modal, and the
+synthetic click would press it again.
 
 **Why `preventScroll: true` on focus.** The browser would otherwise scroll
 the focused element into view, which on the sidebar body does nothing

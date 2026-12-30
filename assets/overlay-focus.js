@@ -16,9 +16,10 @@
 // state change — body.sidebar-shown toggling, modal nodes added/removed — so
 // new call sites automatically participate.
 //
-// Modals stash the previously-activated element on open and restore it on
-// close, so closing settings-opened-over-sidebar hands j/k back to the
-// sidebar. Closing the sidebar re-activates the PDF scroller.
+// Closing a modal hands j/k back to the scroller that had them: the sidebar
+// when settings opened over it, else the PDF. Never to the focused element
+// itself: activating the button that opened the modal would press it again.
+// Closing the sidebar re-activates the PDF scroller.
 //
 // Safety re: synthetic click — backdrop "click outside to close" checks
 // e.target === backdrop, and the scroll containers are either descendants of
@@ -33,7 +34,6 @@ export function createFocusRouting(core) {
     var document = core.document;
     var window = core.window;
     var body = document.body;
-    var stashed = {};
 
     function setScrollFocus(kind) { body.setAttribute('data-scroll-focus', kind); }
     function isSidebarShown() { return body.classList.contains('sidebar-shown'); }
@@ -70,16 +70,15 @@ export function createFocusRouting(core) {
     // Not by document.activeElement: a click on a PDF link hands the keys to
     // the page and leaves the focus where it was.
     function isSidebarScope() { return body.getAttribute('data-scroll-focus') === 'sidebar'; }
-    function restore(id) {
-        var target = stashed[id];
-        stashed[id] = null;
-        if (target && document.contains(target)) {
-            var role = target.id === 'pdf2html-sidebar-body' ? 'sidebar'
-                : (target.id === 'page-container' ? 'main' : null);
-            activate(target, role);
-        } else {
-            activateMain();
-        }
+    function openModal() {
+        return document.querySelector(Object.keys(MODALS).map(function (id) { return '#' + id; }).join());
+    }
+    function activateModal(modal) { activate(modal.querySelector(MODALS[modal.id])); }
+    function restore() {
+        var under = openModal();
+        if (under) activateModal(under);
+        else if (isSidebarScope() && isSidebarShown()) activateSidebar();
+        else activateMain();
     }
 
     function mount() {
@@ -100,14 +99,11 @@ export function createFocusRouting(core) {
             mutations.forEach(function (m) {
                 for (var i = 0; i < m.addedNodes.length; i++) {
                     var n = m.addedNodes[i];
-                    if (!(n instanceof HTMLElement) || !MODALS[n.id]) continue;
-                    var ae = document.activeElement;
-                    stashed[n.id] = ae && ae !== document.body ? ae : null;
-                    activate(n.querySelector(MODALS[n.id]));
+                    if (n instanceof HTMLElement && MODALS[n.id]) activateModal(n);
                 }
                 for (var j = 0; j < m.removedNodes.length; j++) {
                     var r = m.removedNodes[j];
-                    if (r instanceof HTMLElement && MODALS[r.id]) restore(r.id);
+                    if (r instanceof HTMLElement && MODALS[r.id]) restore();
                 }
             });
         }).observe(body, { childList: true });
