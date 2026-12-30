@@ -42,7 +42,8 @@ export function createScrollOff(core) {
 
     // Scroll delta that brings a client rect's top into the band: to the
     // centre line when pinned, else the minimum move to the nearest band
-    // edge. 0 when it is already inside.
+    // edge. 0 when it is already inside. With a thin band or none, the whole
+    // rect still comes onto the screen.
     function deltaForRect(rect) {
         var root = documentModel.container();
         if (!root) return 0;
@@ -51,7 +52,8 @@ export function createScrollOff(core) {
         if (prefs.get('pinned')) return y - h * 0.5;
         var margin = h * prefs.get('scrollOff');
         if (y < margin) return y - margin;
-        if (y > h - margin) return y - (h - margin);
+        var lowest = Math.max(margin, Math.min(h - margin, h - rect.height));
+        if (y > lowest) return y - lowest;
         return 0;
     }
 

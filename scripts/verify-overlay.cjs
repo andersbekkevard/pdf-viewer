@@ -1173,6 +1173,23 @@ async function main() {
     const curly = await probe(() => getSelection().toString());
     record('straight quotes find the curly quotes of typeset text', curly === 'reader’s “own”', `${quoted} -> "${curly}"`);
     await page.keyboard.press('Escape');
+
+    // Without a band a hit below the screen still has to come onto it.
+    if (process.env.PDFV_SYNTHETIC === '1') {
+      await palette('so 0');
+      await probe(() => window.__probe.scrollToPage(14, -0.2));
+      await blurToDocument();
+      await page.keyboard.press('/');
+      await page.waitForSelector('#pdf2html-search-input');
+      await page.keyboard.type('Line 36 of page 14:');
+      await page.keyboard.press('Enter');
+      await settle();
+      const low = await probe(() => {
+        const r = getSelection().getRangeAt(0).getBoundingClientRect(), box = window.__probe.pc.getBoundingClientRect();
+        return { text: getSelection().toString(), top: r.top - box.top, bottom: r.bottom - box.top, h: box.height };
+      });
+      record('with :so 0 a hit below the screen is scrolled into view', low.text.includes('Line 36') && low.top >= -1 && low.bottom <= low.h + 1, JSON.stringify(low));
+    }
   }
 
   if (run('pins')) {
