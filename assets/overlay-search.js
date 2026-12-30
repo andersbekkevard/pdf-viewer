@@ -24,7 +24,9 @@ import { removeOverlay } from './overlay-dom.js';
 export function searchable(text, caseSensitive) {
     var plain = text.replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
         .replace(/[\u2010\u2011]/g, '-').replace(/\u00a0/g, ' ');
-    return caseSensitive ? plain : plain.toLowerCase();
+    if (caseSensitive) return plain;
+    // Of all letters only İ becomes two when it is made small.
+    return plain.replace(/İ/g, 'i').toLowerCase();
 }
 
 export function createSearch(core) {

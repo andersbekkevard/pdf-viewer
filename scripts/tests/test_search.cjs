@@ -52,4 +52,14 @@ test('a match beside the window is scrolled into view', async (page, origin) => 
     await w.becomes(async () => (await match(page)).left >= await page.evaluate(() => document.getElementById('sidebar').getBoundingClientRect().right), true, 'not under the sidebar');
 });
 
+test('a match after a Turkish İ is marked in its own place', async (page, origin) => {
+    const w = await openOverlay(page, origin, { lines: { 1: [['İstanbul bank', 100], ['İstanbul bank notes', 200]] } });
+    await slash(w, 'BANK');
+    assert.equal(await count(page), '– / 2');
+    await w.press('Enter');
+    assert.equal(await w.selected(), 'bank');
+    await w.press('n');
+    assert.equal(await w.selected(), 'bank');
+});
+
 runOverlayTests(tests);
