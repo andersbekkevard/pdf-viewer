@@ -107,10 +107,11 @@ export function createNavigation(core) {
     function remember(position) {
         position = position || here();
         quiet();
-        if (!position || samePlace(backStack[backStack.length - 1], position)) return;
+        if (!position) return;
+        forwardStack.length = 0;
+        if (samePlace(backStack[backStack.length - 1], position)) return;
         backStack.push(position);
         if (backStack.length > HISTORY_MAX) backStack.shift();
-        forwardStack.length = 0;
     }
     function travel(from, to) {
         var position = from.pop();

@@ -69,4 +69,18 @@ test('C goes on back past a heading low on its page, and c skips no chapter', as
     assert.deepEqual(visited, [b, a, b, c].map(top));
 });
 
+test('a new jump leaves nothing to go forward to', async () => {
+    const w = await openReader();
+    for (const page of [10, 20]) { w.navigation.gotoPage(page); await w.run(400); }
+    w.navigation.back();
+    await w.run(400);
+    while (w.root.scrollTop) {               // scroll back to where the first jump began
+        w.scrollTo(w.root.scrollTop - 500);
+        await w.frame();
+    }
+    w.navigation.gotoPage(40);
+    await w.run(400);
+    assert.equal(w.navigation.forward(), null);
+});
+
 runTests(tests);
