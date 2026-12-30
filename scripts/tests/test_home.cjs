@@ -97,6 +97,15 @@ test('the copy button gets its own label back after two clicks', async () => {
     assert.equal(await copy.innerText(), 'Copy path');
 });
 
+test('the ages of the documents', async () => {
+    const now = new Date(2026, 5, 10, 10, 0, 0);
+    await page.clock.setFixedTime(now);
+    const ages = [[30, 'just now'], [3580, '59 min ago'], [3600, '1 h ago'], [85500, '23 h ago'],
+        [33 * 3600, 'yesterday'], [35 * 3600, '2 days ago'], [29 * 86400, '29 days ago']];
+    await open(ages.map(([seconds], i) => document(i, { last_seen: now / 1000 - seconds, count: 0 })));
+    assert.deepEqual(await page.locator('.meta').allInnerTexts(), ages.map(([, text]) => text));
+});
+
 async function main() {
     const server = http.createServer((request, response) => {
         const { pathname } = new URL(request.url, 'http://home');

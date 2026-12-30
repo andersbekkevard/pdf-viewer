@@ -62,9 +62,10 @@ function ago(lastSeen) {
     if (!lastSeen) return 'not opened';
     const sec = Date.now() / 1000 - lastSeen;
     if (sec < 60) return 'just now';
-    if (sec < 3600) return Math.round(sec / 60) + ' min ago';
-    if (sec < 86400) return Math.round(sec / 3600) + ' h ago';
-    const days = Math.round(sec / 86400);
+    if (sec < 3600) return Math.floor(sec / 60) + ' min ago';
+    if (sec < 86400) return Math.floor(sec / 3600) + ' h ago';
+    // Days of the calendar, not of 24 hours.
+    const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(lastSeen * 1000).setHours(0, 0, 0, 0)) / 86400000);
     if (days === 1) return 'yesterday';
     if (days < 30) return days + ' days ago';
     return new Date(lastSeen * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
