@@ -114,4 +114,21 @@ test('a zoom that cannot be drawn leaves the jump history alone', async () => {
     assert.equal(w.navigation.back()?.page, 1);
 });
 
+// The complete document that a streamed open ends with: pages 2 on are taller.
+const complete = (w, height) => ({ getElementById(id) {
+    const page = w.pages.find((p) => p.id === id);
+    if (!page || page.number === 1) return null;
+    const img = { dataset: { readerRaster: `/r/h/p/${page.number}/`, readerPageSize: `600 ${height}` },
+        getAttribute: (name) => name === 'data-reader-page-size' ? `600 ${height}` : null };
+    return { style: { width: '600px', height: height + 'px' }, querySelector: () => img };
+} });
+test('the true page sizes of a streamed document are not a jump', async () => {
+    const w = await openReader({ pages: 160, saved: { position: { page: 100, anchor: { page: 100, y: 0.3, x: -0.3 }, ts: 1000 } } });
+    await w.run(1000);
+    w.resolvePageSizes(complete(w, 1050));
+    await w.run(400);
+    assert.equal(w.navigation.page(), 100);
+    assert.equal(w.navigation.back(), null);
+});
+
 runTests(tests);
