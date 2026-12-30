@@ -369,7 +369,7 @@ export function createNavigation(core) {
         // late read may refine where we landed, but never undo even a small
         // scroll on the same page. Check geometry too, since scroll events
         // can arrive a frame later.
-        var pending = null, moved = false;
+        var pending = null, moved = false, resumed = false;
         var initialTop = root.scrollTop, initialLeft = root.scrollLeft;
         function leftLanding() {
             return root.scrollTop !== initialTop || root.scrollLeft !== initialLeft;
@@ -429,6 +429,7 @@ export function createNavigation(core) {
             });
         }
         function resume() {
+            resumed = true;
             restore(own || documentState.get('position'));
             if (!own) documentState.onChange('position', function () { restore(documentState.get('position'), true); });
         }
@@ -438,7 +439,9 @@ export function createNavigation(core) {
         function flush() {
             if (timer) { clearTimeout(timer); timer = null; }
             if (pending || section || (!dirty && root.scrollTop === savedTop && root.scrollLeft === savedLeft)) return;
-            if (own && !moved && !leftLanding()) return;
+            // Nor is an open that waits for the daemon's place: saved now, the
+            // old place would count as the newer one.
+            if ((own || (resumed && !documentState.answered())) && !moved && !leftLanding()) return;
             var value = previewOrigin || readingPosition();
             if (!value) return;
             dirty = false;

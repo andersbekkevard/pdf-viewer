@@ -131,4 +131,24 @@ test('the true page sizes of a streamed document are not a jump', async () => {
     assert.equal(w.navigation.back(), null);
 });
 
+const place = (page, y = 0.3) => ({ page, anchor: { page, y, x: -0.3 } });
+const kept = (w) => w.sent.filter((row) => row.key === 'position').map((row) => row.value.page);
+for (const saved of [{ position: { ...place(5), ts: 1000 } }, {}]) {
+    test('a slow answer from the PDF service still brings the newer place' + (saved.position ? '' : ' to a new browser'), async () => {
+        const w = await openReader({ pages: 100, saved, daemon: { row: { value: place(80), ts: 2000 }, after: 3000 } });
+        await w.run(4000);
+        assert.equal(w.navigation.page(), 80);
+        assert(kept(w).every((page) => page === 80), 'the old place is not sent: ' + kept(w));
+        assert.equal(w.documentState.get('position').page, 80);
+    });
+}
+test('reading before a slow answer arrives is kept', async () => {
+    const w = await openReader({ pages: 100, saved: { position: { ...place(5), ts: 1000 } }, daemon: { row: { value: place(80), ts: 2000 }, after: 3000 } });
+    await w.run(500);
+    w.scrollTo(7000);
+    await w.run(4000);
+    assert.equal(w.navigation.page(), 8);
+    assert.equal(kept(w).at(-1), 8);
+});
+
 runTests(tests);

@@ -9,7 +9,9 @@
 //   set(key, value)   memory + localStorage now, daemon PUT debounced
 //   onChange(key, fn) fn(value) when the daemon copy replaces the local one
 //   sync()            sends all it holds, with the times it was written
-//   ready             resolves once the first daemon read merged (or failed)
+//   ready             resolves once the first daemon read merged (or failed,
+//                     or takes long)
+//   answered()        whether the daemon's copy, if it keeps one, is merged
 //
 // Merge rule: last writer wins by ts (ms); marks merge per letter by each
 // mark's own ts, with `{deleted: true, ts}` tombstones for cleared marks;
@@ -362,6 +364,6 @@ export function createDocumentState(core) {
     }
     function onChange(key, fn) { (listeners[key] = listeners[key] || []).push(fn); }
 
-    return { get: get, set: set, onChange: onChange, ready: ready, sync: sync, hasHash: function () { return !!hash; },
+    return { get: get, set: set, onChange: onChange, ready: ready, answered: function () { return available !== null; }, sync: sync, hasHash: function () { return !!hash; },
         validPosition: position, shortLabel: shortLabel };
 }
