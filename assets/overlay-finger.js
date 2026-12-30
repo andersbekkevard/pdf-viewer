@@ -301,13 +301,12 @@ export function createFinger(core) {
     }
 
     function cleanFingerBounds(text, start, end, kind) {
-        while (end > start && /[.,;:]$/.test(text.slice(start, end))) end -= 1;
-        if (kind === 'url' || kind === 'doi') {
-            while (end > start && /[)\]}]$/.test(text.slice(start, end))
-                   && !hasMatchingFingerOpener(text.slice(start, end))) {
-                end -= 1;
-            }
+        // What belongs to the sentence around it, in any order: `foo.)`, `foo).`
+        function trailing(s) {
+            return /[.,;:]$/.test(s)
+                || ((kind === 'url' || kind === 'doi') && /[)\]}]$/.test(s) && !hasMatchingFingerOpener(s));
         }
+        while (end > start && trailing(text.slice(start, end))) end -= 1;
         return { start: start, end: end };
     }
 

@@ -25,4 +25,9 @@ test('a DOI in parentheses is copied without the last one', (page, origin) => co
     'see 10.1016/0021-9991(80)': '10.1016/0021-9991(80)',
 }));
 
+test('an address at the end of a sentence in parentheses is copied without the full stop', (page, origin) => copies(page, origin, {
+    '(See https://example.com/foo.)': 'https://example.com/foo',
+    '(See [https://example.com/bar].).': 'https://example.com/bar',
+}));
+
 runOverlayTests(tests);
