@@ -10,13 +10,13 @@ page, the extension suite at the PDF's own address.
 |---|---|---|---|
 | Page zoom, fit to width | `⌘+` `⌘−` `⌘0`, `:zoom 2` | `zoom`; page widths in `document` | geometry, quality |
 | Sharp page images, tiles at high zoom | | `document`; `daemon/reader.py`, `daemon/pdfium_doc.py` | quality, paint; `scripts/tests/test_reader_rasters.cjs` |
-| Turning pages, chapters, jumps and back | `e` `q` `c` `C`, `:42`, `⌘Z` | `navigation` | navigation; `scripts/tests/test_navigation.cjs` |
+| Turning pages, chapters, jumps and back | `e` `q` `c` `C`, `:42`, `⌘Z` | `navigation` | navigation; `scripts/tests/test_navigation.cjs`, `scripts/tests/test_commands.cjs` |
 | Place kept between visits | | `navigation`, `state`; `daemon/state.py` | interaction, navigation; `scripts/tests/test_navigation.cjs`, `scripts/tests/test_state_sync.cjs` |
 | Marks and pins | `:mark a`, `Ctrl-Shift-P`, `Ctrl-Shift-O` | `navigation` (marks), `pins` | pins; `scripts/tests/test_state_sync.cjs` |
 | Page counter | `⌘⇧.`, `:counter` | `pageno` | interaction |
 | Sidebar: outline, pages, pins | `⌘.`, `Ctrl-j` `Ctrl-k` | `sidebar` | sidebar, hierarchy, pins; `scripts/tests/test_inplace_sidebar.cjs` |
-| Palette, cheatsheet | `:`, `?` | `commands` | commands |
-| Settings, dark pages | `⌘,`, `⌥N` | `settings`, `prefs` | commands, interaction |
+| Palette, cheatsheet | `:`, `?` | `commands` | commands; `scripts/tests/test_commands.cjs` |
+| Settings, dark pages | `⌘,`, `⌥N` | `settings`, `prefs` | commands, interaction; `scripts/tests/test_commands.cjs` |
 | Quick open | `⌘O` `⌘P` `⌘K` | `quickopen`, `matcher`, `library` | quickopen |
 | Find in the visible pages | `/`, `n` `N` | `search` | search |
 | Browser find, `⌘F` | | `readertext`; text in `daemon/markup.py` | smoke; `scripts/tests/test_reader_text.cjs` |

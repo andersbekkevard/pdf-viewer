@@ -331,6 +331,8 @@ export let mountOverlay;
             if (timer) { clearTimeout(timer); timer = null; }
         }
         document.addEventListener('keydown', function (e) {
+            // Shift comes down before the `C` of `3C`.
+            if (e.key === 'Shift') return;
             if (isInputTarget(e.target)) { clearBuf(); return; }
             if (e.metaKey || e.ctrlKey || e.altKey) { clearBuf(); return; }
             if (e.key >= '0' && e.key <= '9') {
