@@ -615,6 +615,19 @@ class InPlace(unittest.TestCase):
             return self.catalog.is_disabled(hash_)
         self.assertEqual([toggle(True), toggle(True), toggle(False), toggle(True)], [False, False, True, False])
 
+    def test_the_original_pdf_is_never_an_old_copy_from_the_browsers_cache(self):
+        web = 'https://papers.test/pdf/2401.00004'
+        hash_ = self.store_remote(web)
+        local = self.locate(self.path.as_uri())['hash']
+        self.catalog.set_disabled(local, True)
+        for name, response in {
+            'hash': main.native_pdf(hash_, None, None), 'url': main.native_pdf(None, None, web),
+            'path': main.native_pdf(None, str(self.path), None), 'disabled': main._view_path(str(self.path)),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(response.media_type, 'application/pdf')
+                self.assertEqual(response.headers.get('cache-control'), 'no-cache')
+
     def test_missing_local_file_is_left_to_the_browser(self):
         answer = self.locate((self.root / 'gone.pdf').as_uri())
         self.assertNotIn('reader', answer)

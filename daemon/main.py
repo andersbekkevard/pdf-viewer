@@ -1165,12 +1165,18 @@ def _view_path(path: str):
     return _open_local_in_reader(p)
 
 
+def _original_pdf(pdf: pathlib.Path) -> Response:
+    """The file itself, for the browser's own viewer. Its address stays when
+    the file changes or the reader is turned on again, so a browser must ask."""
+    return FileResponse(pdf, media_type="application/pdf", filename=pdf.name,
+                        content_disposition_type="inline", headers={"Cache-Control": "no-cache"})
+
+
 def _local_in_browser(pdf: pathlib.Path):
     # Chromium blocks http→file: redirects, so a disabled entry's bytes
     # are streamed as application/pdf for the browser's own viewer.
     opens.resolved(catalog.resolve_source(pdf))
-    return FileResponse(pdf, media_type="application/pdf", filename=pdf.name,
-                        content_disposition_type="inline")
+    return _original_pdf(pdf)
 
 
 def _view_url(url: str, *, base_url: Optional[str] = None, page: bool = True):
@@ -1529,9 +1535,7 @@ def _native_response_for_hash(hash_: str):
         raise HTTPException(404, str(error)) from error
     if native.kind == "url":
         return RedirectResponse(str(native.value), status_code=307)
-    path = pathlib.Path(native.value)
-    return FileResponse(path, media_type="application/pdf", filename=path.name,
-                        content_disposition_type="inline")
+    return _original_pdf(pathlib.Path(native.value))
 
 
 @app.get("/download")
@@ -1588,23 +1592,13 @@ def native_pdf(
             raise HTTPException(404, f"file not found: {path}") from None
         if not p.is_file():
             raise HTTPException(400, f"not a regular file: {path}")
-        return FileResponse(
-            p,
-            media_type="application/pdf",
-            filename=p.name,
-            content_disposition_type="inline",
-        )
+        return _original_pdf(p)
 
     assert url is not None
     hash_for_url = url_hash(url)
     cached_pdf = catalog.cached_source(hash_for_url)
     if cached_pdf is not None:
-        return FileResponse(
-            cached_pdf,
-            media_type="application/pdf",
-            filename=cached_pdf.name,
-            content_disposition_type="inline",
-        )
+        return _original_pdf(cached_pdf)
     return RedirectResponse(with_passthrough(url), status_code=307)
 
 
