@@ -1610,6 +1610,14 @@ async function main() {
       const scrolled = await rows();
       record('the selection follows a scroll of the sidebar after moves at its top', atTop && moved.selected === 'Section 2'
         && scrolled.selected !== moved.selected && scrolled.selected !== '', JSON.stringify([atTop, moved, scrolled]));
+
+      await open(40);
+      await page.keyboard.press('Control+j');
+      const chosen = await rows();
+      await page.locator('#outline a', { hasText: /^Chapter 14$/ }).click();
+      await settle();
+      const cleared = await rows();
+      record('a click on the current row takes the selection off another', chosen.selected === 'Section 14' && cleared.selected === '', JSON.stringify([chosen, cleared]));
       await page.unroute(shellUrl);
     }
   }

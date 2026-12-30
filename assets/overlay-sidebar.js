@@ -263,6 +263,7 @@ export function createSidebar(core) {
             e.stopPropagation();
             selected = null;
             navigation.gotoEntry(entry);
+            sync();
         }, true);
 
         return {
