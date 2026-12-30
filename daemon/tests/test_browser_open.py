@@ -8,10 +8,12 @@ extension/background.js does, so no browser is needed.
 from __future__ import annotations
 
 import asyncio
+import http.server
 import json
 import pathlib
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -118,6 +120,24 @@ class BrowserOpenTests(unittest.IsolatedAsyncioTestCase):
                 response = await asyncio.wait_for(self.tab("http://127.0.0.1:9/My File.pdf"), 3)
                 self.assertEqual(response.headers["location"], "http://127.0.0.1:9/My%20File.pdf?_pdfvw=passthrough")
         self.assertEqual(main._opens, {})
+
+    async def test_the_daemons_own_marker_is_not_sent_to_the_site(self):
+        asked = []
+
+        class Site(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.path)
+                self.send_error(403)
+
+            def log_message(self, *args):
+                pass
+        server = http.server.HTTPServer(("127.0.0.1", 0), Site)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.handle_request, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_port}/a.pdf?sig=1&_pdfvw=passthrough"
+        with patch.object(main, "_extension_open_seen", 0.0):
+            await asyncio.wait_for(self.tab(url), 3)
+        self.assertEqual(asked, ["/a.pdf?sig=1"])
 
     async def test_an_address_no_parser_can_read_is_refused(self):
         bad = "http://[x/a.pdf"

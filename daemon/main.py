@@ -779,7 +779,7 @@ def _open_through_browser(url: str, hash_: str, source_ref: str, base_url: Optio
         gated = _is_gated_host(url)
         if not gated:
             try:
-                name = sources.download(url, CACHE_DIR / hash_ / "_source")
+                name = sources.download(op.url, CACHE_DIR / hash_ / "_source")
             except sources.SourceError as error:
                 opens.hint(error)
                 print(f"reader: download failed for {source_ref}: {error}", flush=True)
