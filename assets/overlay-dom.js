@@ -86,6 +86,11 @@ export function isInputTarget(t) {
         || t.isContentEditable === true);
 }
 
+// Days of the calendar since a time in seconds, not days of 24 hours.
+export function daysSince(sec) {
+    return Math.round((new Date().setHours(0, 0, 0, 0) - new Date(sec * 1000).setHours(0, 0, 0, 0)) / 86400000);
+}
+
 export function escapeHtml(s) {
     return String(s == null ? '' : s)
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')

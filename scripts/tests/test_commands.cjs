@@ -346,4 +346,13 @@ test('dark pages have dark pictures in Pins', async (page, origin) => {
     assert.match(await styleOf(page, '.pdf2html-pin-jump img', 'filter'), /invert/);
 });
 
+test('the ages in the :open list', async (page, origin) => {
+    const now = new Date(2026, 5, 10, 10, 0, 0);
+    await page.clock.setFixedTime(now);
+    const ages = [[30, 'now'], [3580, '59m'], [3600, '1h'], [85500, '23h'], [33 * 3600, '1d'], [35 * 3600, '2d'], [29 * 86400, '29d']];
+    const w = await openOverlay(page, origin, { library: ages.map(([seconds], i) => row(i, { last_read: now / 1000 - seconds })) });
+    await w.palette('open ');
+    await w.becomes(() => page.locator('.pdf2html-palette-match .alias').allInnerTexts(), ages.map(([, text]) => '1x · ' + text).reverse());
+});
+
 runOverlayTests(tests);

@@ -168,4 +168,14 @@ test('a new tab stays on the site when its address starts with two slashes', asy
     assert.equal(await page.evaluate(() => window.opened), origin + '//paper.pdf#pf5');
 });
 
+test('the ages of the documents', async (page, origin) => {
+    const now = new Date(2026, 5, 10, 10, 0, 0);
+    await page.clock.setFixedTime(now);
+    const ages = [[30, 'now'], [3580, '59 min ago'], [3600, '1 h ago'], [85500, '23 h ago'], [33 * 3600, 'yesterday'], [35 * 3600, '2 days ago'],
+        [13 * 86400, '13 days ago'], [14 * 86400, '2 weeks ago'], [70 * 86400, '2 months ago']];
+    const w = await openOverlay(page, origin, { library: ages.map(([seconds], i) => entry(i, { last_read: now / 1000 - seconds })) });
+    await w.quick('p');
+    await w.becomes(() => page.locator('.pdf2html-finder-row .hint').allInnerTexts(), ages.map(([, text]) => text));
+});
+
 runOverlayTests(tests);

@@ -1,4 +1,6 @@
 // Cached-document catalog and current-entry lifecycle.
+import { daysSince } from './overlay-dom.js';
+
 export function createLibrary(core) {
     var document = core.document;
     var location = core.location;
@@ -49,9 +51,9 @@ export function createLibrary(core) {
         var ageSec = (Date.now() / 1000) - last;
         var ago;
         if (ageSec < 60) ago = 'now';
-        else if (ageSec < 3600) ago = Math.round(ageSec / 60) + 'm';
-        else if (ageSec < 86400) ago = Math.round(ageSec / 3600) + 'h';
-        else ago = Math.round(ageSec / 86400) + 'd';
+        else if (ageSec < 3600) ago = Math.floor(ageSec / 60) + 'm';
+        else if (ageSec < 86400) ago = Math.floor(ageSec / 3600) + 'h';
+        else ago = daysSince(last) + 'd';
         return n + 'x · ' + ago;
     }
 

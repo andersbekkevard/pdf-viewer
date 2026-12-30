@@ -13,7 +13,7 @@
 // leaving the field puts the reader back exactly where they were; Enter
 // returns there first and then makes the jump, so it is recorded once and
 // ⌘Z undoes it.
-import { escapeHtml, removeOverlay } from './overlay-dom.js';
+import { daysSince, escapeHtml, removeOverlay } from './overlay-dom.js';
 import { prepare, parseQuery, matchAny, highlight } from './overlay-matcher.js';
 
 var ICON = {
@@ -147,12 +147,13 @@ export function createQuickOpen(core) {
         if (!sec) return '';
         var age = Date.now() / 1000 - sec;
         if (age < 90) return 'now';
-        if (age < 3600) return Math.round(age / 60) + ' min ago';
-        if (age < 86400) return Math.round(age / 3600) + ' h ago';
-        if (age < 2 * 86400) return 'yesterday';
-        if (age < 14 * 86400) return Math.round(age / 86400) + ' days ago';
-        if (age < 60 * 86400) return Math.round(age / (7 * 86400)) + ' weeks ago';
-        return Math.round(age / (30 * 86400)) + ' months ago';
+        if (age < 3600) return Math.floor(age / 60) + ' min ago';
+        if (age < 86400) return Math.floor(age / 3600) + ' h ago';
+        var days = daysSince(sec);
+        if (days === 1) return 'yesterday';
+        if (days < 14) return days + ' days ago';
+        if (days < 60) return Math.round(days / 7) + ' weeks ago';
+        return Math.round(days / 30) + ' months ago';
     }
     function newTabHref(page) {
         // The whole address: a path that starts with `//` alone names a host.
