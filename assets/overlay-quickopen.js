@@ -520,7 +520,8 @@ export function createQuickOpen(core) {
             // The list has its full height before it is scrolled and measured.
             panel.list.innerHTML = '<div class="pdf2html-finder-space" style="height:' + panel.tops[panel.rows.length] + 'px"></div>';
             if (result.center) centerActive();
-            else if (!result.keep) { panel.list.scrollTop = 0; if (idx > 1) scrollActive(); }
+            else if (result.keep) scrollActive();
+            else { panel.list.scrollTop = 0; if (idx > 1) scrollActive(); }
             renderWindow();
         }
         panel.input.setAttribute('aria-activedescendant', idx >= 0 ? 'pdf2html-finder-row-' + idx : '');
@@ -720,7 +721,7 @@ export function createQuickOpen(core) {
             if (rowEl && !p.drawFrame) setActive(Number(rowEl.getAttribute('data-i')), false);
         });
         input.addEventListener('input', function (event) {
-            p.interacted = true;
+            p.interacted = false;      // the first row is selected again, not the reader's
             p.pendingCommit = null;
             render({ paste: event.inputType === 'insertFromPaste' || event.data?.length > 1 });
             if (panel && (panel.previewed || input.value.trim())) schedulePreview();

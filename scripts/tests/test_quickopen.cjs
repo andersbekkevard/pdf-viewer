@@ -104,4 +104,23 @@ test('the selected row is whole at the end of the list', async (page, origin) =>
     assert.equal(await w.active(), 'Section 40');
 });
 
+test('a document that arrives late is selected, unless the reader chose a row', async (page, origin) => {
+    for (const chosen of [false, true]) {
+        const library = heldBack(Array.from({ length: 30 }, (_, i) => entry(i, { title: 'Zymurgy ' + i })));
+        const w = await openOverlay(page, origin, { library: library.answer, outline: [['Zymurgy in general', 5], ['Zymurgy', 9]] });
+        await w.quick('k', chosen ? 'zymurgy' : 'zymurgy 7');
+        if (chosen) await w.press('ArrowDown');
+        const before = await w.active(), few = (await w.rows()).length;
+        library.give();
+        await w.becomes(async () => (await w.rows()).length > few, true);
+        if (!chosen) { assert.match(before, /^Find/); assert.equal(await w.active(), 'Zymurgy 7'); }
+        else {
+            assert.equal(await w.active(), before);
+            const seen = await page.evaluate(() => { const row = document.querySelector('.pdf2html-finder-row.active').getBoundingClientRect(), list = document.querySelector('.pdf2html-finder-list').getBoundingClientRect(); return row.top >= list.top && row.bottom <= list.bottom; });
+            assert.ok(seen);
+        }
+        await page.unroute('**/library?*');
+    }
+});
+
 runOverlayTests(tests);
