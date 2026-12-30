@@ -82,6 +82,7 @@ export function createPins(core) {
             if (!e.ctrlKey || !e.shiftKey || e.metaKey || e.altKey || isInputTarget(e.target)) return;
             if (e.code !== 'KeyP' && e.code !== 'KeyO') return;
             e.preventDefault(); e.stopImmediatePropagation();
+            if (e.repeat) return;
             if (e.code === 'KeyP') drop(); else jump();
         }, true);
     }

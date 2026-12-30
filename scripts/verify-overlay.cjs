@@ -1277,6 +1277,11 @@ async function main() {
     await page.reload(); await page.waitForSelector('.pdf2html-pin-marker');
     record('daemon restores pin after clearing localStorage', await page.locator('.pdf2html-pin-marker').count()===1);
     if (process.env.PDFV_SCREENSHOTS) await page.screenshot({path:process.env.PDFV_SCREENSHOTS+'/pin-marker.png'});
+
+    await load({ reset: true });
+    for (const key of ['Control', 'Shift', ...Array(8).fill('KeyP')]) await page.keyboard.down(key);
+    for (const key of ['KeyP', 'Shift', 'Control']) await page.keyboard.up(key);
+    record('holding the pin chord drops one pin', await page.locator('.pdf2html-pin-marker').count() === 1, `${await page.locator('.pdf2html-pin-marker').count()} pins`);
   }
   if (run('paint')) {
     await load({ reset: true });
