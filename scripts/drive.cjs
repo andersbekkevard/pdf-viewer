@@ -70,13 +70,15 @@ function readState() {
   const zoom = box && getComputedStyle(document.getElementById('page-container')).getPropertyValue('--pdf2html-zoom');
   const open = ['pdf2html-palette', 'pdf2html-finder', 'pdf2html-settings', 'pdf2html-cheatsheet'].filter((id) => document.getElementById(id));
   if (document.body?.classList.contains('sidebar-shown')) open.push('sidebar');
+  // The old size or stretched pixels stand until the images of a new size are there.
+  const zooming = document.getElementById('page-container')?.classList.contains('pdf2html-zoom-pending') || false;
   const toast = document.getElementById('pdf2html-toast');
   return {
     url: location.href, title: document.title, reader: pages.length > 0, pages: pages.length,
     visible: onScreen.map((page) => parseInt(page.dataset.pageNo, 16)),
     zoom: zoom ? Math.round(Number(zoom) * 1000) / 1000 : null,
     pageWidth: onScreen.length ? Math.round(onScreen[0].getBoundingClientRect().width) : null,
-    sharp: onScreen.length > 0 && onScreen.every((page) => {
+    zooming, sharp: !zooming && onScreen.length > 0 && onScreen.every((page) => {
       const image = page.querySelector('img.bi');
       const tiles = [...page.querySelectorAll('.pdf2html-raster-tile')];
       return tiles.length > 0 && tiles.every((tile) => tile.complete && tile.naturalWidth > 1) || image?.complete && image.naturalWidth >= Math.floor(page.getBoundingClientRect().width * devicePixelRatio);
@@ -138,10 +140,11 @@ async function main() {
         if (step === 'shot') done.sharp = Boolean(await sharp());
         await page.screenshot({ path: value });
       }
-      // A key's effect may take a few frames; two equal readings are the state.
+      // A key's effect may take a few frames; two equal readings are the state,
+      // unless a zoom still waits for its images.
       let last = null;
       const settled = await waitFor(async () => {
-        const now = await state(), text = JSON.stringify(now), same = now && text === last;
+        const now = await state(), text = JSON.stringify(now), same = now && !now.zooming && text === last;
         last = text;
         return same ? now : null;
       }, 5000, 150);

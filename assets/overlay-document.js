@@ -318,6 +318,13 @@ export function createDocumentModel(core) {
         var hints = new Set(), hintTimer = null;
         var zoomCache = new Map();
         var pendingScale = null;
+        // A zoom that waits for its images shows the old size, or the old
+        // pixels stretched. The class says so to scripts/drive.
+        function setPendingScale(batch) {
+            pendingScale = batch;
+            if (batch) root.classList.add('pdf2html-zoom-pending');
+            else root.classList.remove('pdf2html-zoom-pending');
+        }
         // Reuse the decoded images a jump or zoom just left. Limit both
         // the number of surfaces and the decoded memory (64 MB at 4 B/px).
         // Tiles, ordinary scrolling, hidden tabs and speculative images
@@ -756,7 +763,7 @@ export function createDocumentModel(core) {
             var undo = !batch.applied && batch.measure && batch.measure();
             var next = currentScale();
             if (next === scale && pixelRatio() === density) {
-                pendingScale = null;
+                setPendingScale(null);
                 releaseBatch(batch.images);
                 if (batch.restore) root.classList.remove('pdf2html-zoom-moving');
                 if (batch.complete) batch.complete(true);
@@ -816,7 +823,7 @@ export function createDocumentModel(core) {
                 schedule();
                 return;
             }
-            pendingScale = null;
+            setPendingScale(null);
             if (batch.restore) root.classList.remove('pdf2html-zoom-moving');
             rescale(needed, landing);
             releaseBatch(needed);
@@ -837,15 +844,15 @@ export function createDocumentModel(core) {
             holdUntil = interactive === 'pinch' ? now + 32 :
                 now - lastScaleAt < ZOOM_BURST_MS ? now + ZOOM_SETTLE_MS : 0;
             lastScaleAt = now;
-            pendingScale = { measure: measure, complete: complete, interactive: interactive,
-                restore: restore, images: new Map() };
+            setPendingScale({ measure: measure, complete: complete, interactive: interactive,
+                restore: restore, images: new Map() });
             planScale(pendingScale);
         };
         function advanceScale(batch) {
             var pending = false;
             for (var item of batch.images.values()) {
                 if (item.failed) {
-                    pendingScale = null;
+                    setPendingScale(null);
                     releaseBatch(batch.images);
                     if (batch.restore) {
                         batch.restore();
@@ -1241,14 +1248,14 @@ export function createDocumentModel(core) {
                 return;
             }
             holdUntil = 0;
-            pendingScale = { images: new Map() };
+            setPendingScale({ images: new Map() });
             planScale(pendingScale);
         }
         function resize() {
             if (pendingScale?.measure) return;
             if (densityTimer) window.clearTimeout(densityTimer);
             densityTimer = null;
-            if (pendingScale) { releaseBatch(pendingScale.images); pendingScale = null; }
+            if (pendingScale) { releaseBatch(pendingScale.images); setPendingScale(null); }
             if (currentScale() !== scale || pixelRatio() !== density) {
                 densityTimer = window.setTimeout(settleDensity, 32);
             } else schedule();
