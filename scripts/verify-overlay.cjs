@@ -1735,7 +1735,8 @@ async function main() {
         moved: { page: 41, tab: 'outline', shown: true }, tab: { page: 40, tab: 'thumbs', shown: true } }), JSON.stringify(enters));
       await page.locator('[data-tab=outline]').click();
       await palette('40');
-      await page.locator('#outline > ul > li:nth-child(13) > .pdf2html-disclosure').click();
+      // One in view: a scroll of the sidebar would move the selection.
+      await page.locator('#outline > ul > li:nth-child(15) > .pdf2html-disclosure').click();
       await page.keyboard.press('ArrowDown');
       await page.keyboard.press('Enter');
       await settle();
