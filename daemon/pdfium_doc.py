@@ -1073,6 +1073,7 @@ def _page_lines(page: pdfium.PdfPage, affine: tuple) -> list[dict]:
         turn = 0.0
         line_start = True
         edge_top = edge_bottom = math.nan
+        unplaced = ""   # characters without a box that no placed one precedes
         next_line = 0
         upright = a == 1 and b == 0 and c == 0 and d == -1
         gap = SEGMENT_GAP_EM
@@ -1094,6 +1095,7 @@ def _page_lines(page: pdfium.PdfPage, affine: tuple) -> list[dict]:
             if code == 0x0A or code == 0x0D:
                 next_line = i + 1
                 line_start = True
+                unplaced = ""
                 edge_top = math.nan
                 if turn:   # a slanted line may go on after PDFium's break
                     chars.append((" ", None, i))
@@ -1132,6 +1134,8 @@ def _page_lines(page: pdfium.PdfPage, affine: tuple) -> list[dict]:
                 if chars and chars[-1][1] is not None:
                     last = chars[-1]
                     chars[-1] = (last[0] + ch,) + last[1:]
+                else:
+                    unplaced += ch
                 continue
             x0 = a * left + c * bottom + e
             x1 = a * right + c * top + e
@@ -1161,7 +1165,8 @@ def _page_lines(page: pdfium.PdfPage, affine: tuple) -> list[dict]:
                         lines.extend(_turned_lines(handle, chars, turn, affine) if turn else _build_line(chars))
                         chars = []
                     turn = angle
-            chars.append((ch, x0, y0, x1, y1, i))
+            chars.append((unplaced + ch, x0, y0, x1, y1, i))
+            unplaced = ""
             line_start = False
         if chars:
             lines.extend(_turned_lines(handle, chars, turn, affine) if turn else _build_line(chars))

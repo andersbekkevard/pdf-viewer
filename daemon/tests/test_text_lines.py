@@ -71,5 +71,11 @@ class TextLinesTest(unittest.TestCase):
         self.assertEqual(found, {81: ("-והדגבא", 50.4), 95: ("כךיטחז", 43.2)})
         self.assertTrue(all(line["rtl"] for line in lines))
 
+    def test_an_accent_without_a_width_is_kept_wherever_it_stands(self):
+        text = "\u0301AB \u0301ABA\u0301"
+        line, = self.lines(show(72, 700, text))
+        self.assertEqual(line["segs"][0]["t"], text)
+
+
 if __name__ == "__main__":
     unittest.main()
