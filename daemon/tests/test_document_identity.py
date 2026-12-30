@@ -92,6 +92,10 @@ class HeadingTest(_Files):
         title = _text(20, 720, "Machine Learning-") + _text(20, 696, "Accelerated Scheduling")
         self.assertEqual(pdfium_doc.heading(self.write(_page_pdf(title + BODY))), "Machine Learning-Accelerated Scheduling")
 
+    def test_a_mathematical_letter_in_a_title_is_kept(self):
+        title = b"BT /F1 20 Tf 72 720 Td (The ) Tj /F2 20 Tf (A) Tj /F1 20 Tf ( Algebra of Things) Tj ET\n"
+        self.assertEqual(pdfium_doc.heading(self.write(_page_pdf(title + BODY))), "The \U0001d434 Algebra of Things")
+
     def test_metadata_carries_the_heading(self):
         self.assertEqual(pdfium_doc.metadata(self.write(_page_pdf(PAPER)))["heading"],
                          "Scaling Discovery Requires Forgetting")

@@ -212,7 +212,7 @@ _SMALL_WORDS = {"a", "an", "and", "as", "at", "but", "by", "for", "from", "in", 
                 "or", "the", "to", "via", "vs", "with"}
 
 
-@cython.locals(i=cython.int, count=cython.int, code=cython.uint, scale=cython.double,
+@cython.locals(i=cython.int, count=cython.int, code=cython.uint, low=cython.uint, scale=cython.double,
                a=cython.double, b=cython.double, c=cython.double,
                d=cython.double, e=cython.double, f=cython.double)
 def _sized_lines(page: pdfium.PdfPage) -> list[tuple[float, float, str]]:
@@ -265,6 +265,10 @@ def _sized_lines(page: pdfium.PdfPage) -> list[tuple[float, float, str]]:
             if code in (0xFFFE, 0x02):
                 code = 0x2D
                 broken = True
+            if 0xD800 <= code <= 0xDBFF and i + 1 < count:   # as in _page_lines
+                low = api.unicode_at(ptr, i + 1) if cython.compiled else raw.FPDFText_GetUnicode(handle, i + 1)
+                if 0xDC00 <= low <= 0xDFFF:
+                    code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
             if code < 0x20 or code == 0xFFFF or 0xD800 <= code <= 0xDFFF:
                 continue
             ch = chr(code)
