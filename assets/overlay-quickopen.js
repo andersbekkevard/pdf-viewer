@@ -690,6 +690,7 @@ export function createQuickOpen(core) {
         if (panel.mode === 'all' && NARROW[v.charAt(0)]) v = v.slice(1);
         panel.input.value = v.replace(/^\s+/, '');
         panel.interacted = false;
+        panel.pendingCommit = null;
         applyMode(mode);
         panel.input.focus();
     }
@@ -719,6 +720,7 @@ export function createQuickOpen(core) {
         });
         input.addEventListener('input', function (event) {
             p.interacted = true;
+            p.pendingCommit = null;
             render({ paste: event.inputType === 'insertFromPaste' || event.data?.length > 1 });
             if (panel && (panel.previewed || input.value.trim())) schedulePreview();
         });

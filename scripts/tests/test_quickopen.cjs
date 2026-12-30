@@ -1,7 +1,7 @@
 'use strict';
 // Quick open: ⌘O, ⌘P and ⌘K (assets/overlay-quickopen.js).
 const assert = require('node:assert/strict');
-const { openOverlay, runOverlayTests } = require('../lib/overlay-page.cjs');
+const { HASH, openOverlay, runOverlayTests } = require('../lib/overlay-page.cjs');
 
 const tests = [];
 const test = (name, run) => tests.push([name, run]);
@@ -59,6 +59,37 @@ test('Escape goes back to the place that was read, also after a zoom', async (pa
     await w.becomes(async () => await zoom() !== old, true);
     await w.press('Escape');
     await w.becomes(place, before);
+});
+
+const entry = (n, more = {}) => ({ hash: 'abcdef0' + n, href: '/r/abcdef0' + n + '/x', name: 'paper ' + n, title: 'Paper ' + n, source_ref: '/docs/paper ' + n + '.pdf', count: 1, ...more });
+// A library that answers when the test says so.
+const heldBack = (rows) => { let give; const given = new Promise((done) => { give = done; }); return { give, answer: async (route) => { await given; await route.fulfill({ json: rows }); } }; };
+test('an Enter that waits for the library ends with the next key', async (page, origin) => {
+    for (const then of [['Meta+o'], ['p', 'a']]) {
+        const library = heldBack([entry(1), entry(2)]);
+        const w = await openOverlay(page, origin, { outline: sections(10, 4), library: library.answer });
+        await w.palette('9', 'Enter');
+        await w.becomes(w.at, 9);
+        await w.quick('p');
+        await w.press('Enter', ...then);
+        const answered = page.waitForResponse('**/library?*');
+        library.give();
+        await answered;
+        await w.press('Shift');
+        await w.drawn();
+        assert.equal(await w.shows('finder'), true, then.join());
+        assert.equal(new URL(page.url()).pathname, `/r/${HASH}/made-up`);
+        await page.unroute('**/library?*');
+    }
+});
+test('an Enter before the library is there opens the previous document', async (page, origin) => {
+    const library = heldBack([entry(1), entry(2, { previous: true })]);
+    const w = await openOverlay(page, origin, { library: library.answer });
+    await page.route('**/r/abcdef*/x', (route) => route.fulfill({ contentType: 'text/html', body: 'another document' }));
+    await w.quick('p');
+    await w.press('Enter');
+    library.give();
+    await page.waitForURL('**/r/abcdef02/x');
 });
 
 runOverlayTests(tests);
