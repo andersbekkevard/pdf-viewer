@@ -416,14 +416,23 @@ export function createCommandSurface(core) {
         });
     }
 
+    // What was selected when the palette opened, for closing without a command.
+    // A click in the page has made a selection of its own.
+    var paletteSelection = null;
+    document.addEventListener('mousedown', function (e) {
+        var open = document.getElementById('pdf2html-palette');
+        if (open && !open.contains(e.target)) paletteSelection = null;
+    }, true);
     function closePalette(node) {
         core.documentModel.hintPage(null);
-        return removeOverlay(node);
+        removeOverlay(node);
+        restoreSelection(paletteSelection);
+        return true;
     }
     function openPalette(keptSelection) {
         var ex = document.getElementById('pdf2html-palette');
         if (ex) { closePalette(ex); return; }
-        var selection = keptSelection || saveSelection();
+        var selection = paletteSelection = keptSelection || saveSelection();
 
         var wrap = document.createElement('div');
         wrap.id = 'pdf2html-palette';

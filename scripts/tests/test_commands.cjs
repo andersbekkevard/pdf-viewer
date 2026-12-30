@@ -98,4 +98,26 @@ test('Space after :pa takes the command that goes to a page', async (page, origi
     await w.becomes(w.at, 4);
 });
 
+const quote = { lines: { 1: [['One line to quote', 100], ['Another line', 200]] } };
+const select = (page, backwards) => page.evaluate((back) => {
+    const text = document.querySelector('#pf1 .t').firstChild;
+    getSelection().setBaseAndExtent(text, back ? 8 : 0, text, back ? 0 : 8);
+}, backwards);
+test('leaving the palette keeps the selected text', async (page, origin) => {
+    const w = await openOverlay(page, origin, quote);
+    for (const leave of ['Escape', ':', 'Meta+k']) {
+        await select(page);
+        await w.press(':');
+        if (leave === ':') await page.evaluate(() => document.activeElement.blur());   // Escape as Vimium passes it on
+        else await w.press(leave);
+        if (leave === 'Meta+k') await w.press('Escape');
+        await w.becomes(w.selected, 'One line', leave);
+        assert.equal(await w.shows('palette'), false);
+    }
+    await w.press(':');
+    await page.locator('#pf1 .t').nth(1).click();
+    await w.becomes(() => w.shows('palette'), false);
+    assert.equal(await w.selected(), '', 'a click in the page selects nothing');
+});
+
 runOverlayTests(tests);
