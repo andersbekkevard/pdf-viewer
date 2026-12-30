@@ -57,6 +57,17 @@ async function main() {
         assert.equal(pictured.sharp, true);
         assert.equal(pictured.state.zoom, 2, 'the picture is taken at the new size');
     }
+    {
+        const top = ['--eval', "document.getElementById('page-container').scrollTop"];
+        const scroll = ['--eval', "document.getElementById('page-container').scrollBy(0, 90)"];
+        const { steps, errors } = await drive([...scroll, '--type', ':1', ...top, ...scroll, '--page', '1', ...top,
+            '--page', '2', ...top, ...scroll, '--page', '2', ...top]);
+        assert.deepEqual(errors, []);
+        const [byCounter, first, second, again] = steps.filter((step) => /scrollTop$/.test(step.eval)).map((step) => step.result);
+        assert.equal(first, byCounter, '--page 1 goes back to the top of page 1, as :1 does');
+        assert(second > first + 90, '--page 2 goes on');
+        assert.equal(again, second, 'and again to its top after a scroll');
+    }
     console.log('PASS drive');
 }
 main().then(() => 0, (error) => { console.error(error); return 1; })

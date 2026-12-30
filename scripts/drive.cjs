@@ -121,18 +121,25 @@ async function main() {
     if (!await sharp()) throw new Error(`the reader did not come up: ${JSON.stringify(await state())}`);
     report.opened = await state();
 
+    const command = async (text) => {
+      await page.keyboard.press(':');
+      await page.waitForSelector('#pdf2html-palette-input');
+      await page.keyboard.type(text);
+      await page.keyboard.press('Enter');
+    };
     for (const [step, value] of options.steps) {
       const done = { [step]: value };
       if (step === 'page') {
         if (!(value >= 1 && value <= report.opened.pages)) throw new Error(`no page ${value}: the document has ${report.opened.pages}`);
-        await page.evaluate((n) => { location.hash = `page=${n}`; }, value);
+        // The reader ignores an address that names the page it is on, or that has not changed.
+        const now = await state();
+        if (now?.visible.includes(value) || now?.url.endsWith(`#page=${value}`)) await command(String(value));
+        else await page.evaluate((n) => { location.hash = `page=${n}`; }, value);
       }
       else if (step === 'keys') for (const key of value.split(/\s+/)) await page.keyboard.press(key);
       else if (step === 'type') {
-        const command = value.startsWith(':');
-        if (command) { await page.keyboard.press(':'); await page.waitForSelector('#pdf2html-palette-input'); }
-        await page.keyboard.type(command ? value.slice(1) : value);
-        if (command) await page.keyboard.press('Enter');
+        if (value.startsWith(':')) await command(value.slice(1));
+        else await page.keyboard.type(value);
       } else if (step === 'click') await page.click(value, { timeout: 10000 });
       else if (step === 'wait') await page.waitForTimeout(value);
       else if (step === 'eval') done.result = await page.evaluate(value);
