@@ -853,6 +853,7 @@ def _build_line(chars: list[tuple], direction: int | None = None) -> list[dict]:
             behind = lx0 < last_x0 - 0.5 * em
             if abs(centre - line_centre) > LINE_DRIFT_EM * em or behind:
                 flush_line()
+                last_x1 = lx1  # not the right edge of the line before
             elif gap > SEGMENT_GAP_EM * line_h:
                 if current is not None:
                     segments.append(current)
