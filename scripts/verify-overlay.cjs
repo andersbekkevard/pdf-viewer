@@ -1625,6 +1625,26 @@ async function main() {
       await page.keyboard.press('ArrowDown');
       const below = await rows();
       record('after a chapter is folded around the current row the arrow keys go on from the chapter', folded.active === 'Detail 3' && below.selected === 'Chapter 4', JSON.stringify([folded, below]));
+
+      await open(9);
+      await palette('12');
+      const stored = () => probe(() => JSON.parse(Object.entries(localStorage).find(([key]) => key.startsWith('pdf2html-outline:'))?.[1] || '{}').value);
+      const closedNow = () => probe(() => Array.from(document.querySelectorAll('#outline ul[hidden]'), (ul) => ul.textContent.replace('Detail ', '')).filter((n) => n < 6).join());
+      const fold = (n) => page.locator('#outline > ul > li:nth-child(5) > ul > li > .pdf2html-disclosure, #outline > ul > li:nth-child(4) > ul > li > .pdf2html-disclosure').nth(n);
+      const read = await closedNow();
+      await fold(1).click();                     // Section 5: the reader's own choice
+      const kept = Object.values(await stored());
+      record('only what the reader opened is remembered', read === '1,2,5' && kept.join() === 'false', JSON.stringify([read, await stored()]));
+      await fold(0).click();                     // Section 4, opened by reading: closed by hand
+      const byHand = await closedNow();
+      await palette('100');
+      await palette('12');
+      const again = await closedNow();
+      await palette('100');
+      await settle();
+      await load();
+      record('a branch the reader closed opens for reading and is closed the next time', byHand === '1,2,4' && again === '1,2' && await closedNow() === '1,2,3,4',
+        JSON.stringify([byHand, again, await closedNow()]));
       await page.unroute(shellUrl);
     }
   }

@@ -150,6 +150,7 @@ export function createSidebar(core) {
         if (!outline || !bodyEl || !entries.length) return null;
 
         var collapsed = core.documentState.get('outline') || {};
+        var opened = {};          // branches open for the reading position: not a choice to remember
         var branches = new Map(), parents = new Map(), byLi = new Map(), visibleCache = null;
         entries.forEach(function (e) { byLi.set(e.link.closest('li'), e); });
         entries.forEach(function (e) {
@@ -168,7 +169,7 @@ export function createSidebar(core) {
         function applyBranches() {
             visibleCache = null;
             branches.forEach(function (b) {
-                var closed = Object.prototype.hasOwnProperty.call(collapsed, b.key) ? collapsed[b.key] : b.defaultClosed;
+                var closed = !opened[b.key] && (Object.prototype.hasOwnProperty.call(collapsed, b.key) ? collapsed[b.key] : b.defaultClosed);
                 b.ul.hidden = closed; b.button.textContent = closed ? '▸' : '▾';
                 b.button.setAttribute('aria-expanded', String(!closed));
             });
@@ -176,6 +177,7 @@ export function createSidebar(core) {
         function toggleBranch(e, closed) {
             var b = branches.get(e); if (!b) return false;
             collapsed[b.key] = closed == null ? !b.ul.hidden : closed;
+            delete opened[b.key];
             applyBranches(); core.documentState.set('outline', collapsed); return true;
         }
         function visibleEntries() { return visibleCache || (visibleCache = entries.filter(function (e) { return !e.link.closest('ul[hidden]'); })); }
@@ -183,7 +185,7 @@ export function createSidebar(core) {
         function openAncestors(e) {
             var changed = false;
             for (var parent = parents.get(e); parent; parent = parents.get(parent)) {
-                var b = branches.get(parent); if (b && b.ul.hidden) { collapsed[b.key] = false; changed = true; }
+                var b = branches.get(parent); if (b && b.ul.hidden) { opened[b.key] = true; changed = true; }
             }
             if (changed) applyBranches();
         }
