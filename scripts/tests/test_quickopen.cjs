@@ -123,4 +123,21 @@ test('a document that arrives late is selected, unless the reader chose a row', 
     }
 });
 
+test('the page list shows text that was recognized since', async (page, origin) => {
+    // Page 1 is a scan; the daemon has its text when `recognized` says so.
+    let recognized = false;
+    await page.route('**/r/*/ocr?*', async (route) => {
+        await route.fulfill({ json: { total: 1, done: +recognized, pages: { 1: recognized
+            ? { state: 'done', html: '<div class="t ocr" style="left:60px;top:40px;font-size:14px">Recognized heading</div>' } : { state: 'pending' } } } });
+    });
+    const w = await openOverlay(page, origin, { pages: 3, scans: [1] });
+    await w.quick('o');
+    assert.equal((await w.rows())[0], 'Page 1');
+    await w.press('Escape');
+    recognized = true;
+    await page.waitForSelector('.t.ocr', { state: 'attached' });
+    await w.quick('o', 'recog');
+    assert.equal(await w.active(), 'Recognized heading');
+});
+
 runOverlayTests(tests);

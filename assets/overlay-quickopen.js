@@ -753,6 +753,8 @@ export function createQuickOpen(core) {
         });
     }
 
+    // Text recognized in a scan names its page.
+    document.addEventListener('pdf2html-text-added', function () { pageCache = null; });
     // After a zoom the same place is at another offset.
     document.addEventListener('pdf2html-rescaled', function () { if (panel) panel.origin.moved = true; });
     // The library or a deferred outline arrived while the panel was open.
