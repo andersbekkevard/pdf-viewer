@@ -23,7 +23,8 @@ test(':clear, :jump and :mark with something else than a letter change nothing',
     const marks = () => page.evaluate((hash) => localStorage.getItem('pdf2html-marks:' + hash), HASH);
     const before = await marks();
     await w.palette('9', 'Enter');
-    for (const [command, says] of [['clear 1', 'No such mark'], ['jump 5', 'No such mark'], ['mark 5', 'A mark is a letter a–z']]) {
+    for (const [command, says] of [['clear 1', 'No such mark'], ['jump 5', 'No such mark'], ['mark 5', 'A mark is a letter a–z'],
+        ['clear all', 'No such mark'], ['jump back', 'No such mark'], ['mark apple', 'A mark is a letter a–z']]) {
         await w.palette(command, 'Enter');
         await w.becomes(w.toast, says);
     }

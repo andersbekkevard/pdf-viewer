@@ -244,8 +244,8 @@ export function createNavigation(core) {
     function saveMarks(value) { if (entryHash()) documentState.set('marks', value); }
     function markLetter(value) {
         if (!value) return null;
-        var match = String(value).trim().match(/^([a-zA-Z])/);
-        return match ? match[1].toLowerCase() : null;
+        var match = String(value).trim().match(/^[a-zA-Z]$/);
+        return match ? match[0].toLowerCase() : null;
     }
     // Each returns {letter, page} for what it acted on, or null.
     function setMark(value) {
