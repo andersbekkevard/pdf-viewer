@@ -21,6 +21,7 @@ async function open(rows) {
     await page.goto(origin + '/');
     await page.waitForFunction(() => document.querySelector('.row') || !document.getElementById('state').hidden);
 }
+const shown = () => page.locator('.row:not([hidden]) .name').allInnerTexts();
 
 test('Back from a document keeps the place and the selected row', async () => {
     await open(many);
@@ -69,6 +70,17 @@ test('Tab to a row under the footer brings it into view', async () => {
     await page.keyboard.press('Tab');
     assert.ok(await page.evaluate((at) => document.activeElement.closest('.row') === document.querySelectorAll('.row')[at]
         && document.activeElement.getBoundingClientRect().bottom <= document.querySelector('.foot').getBoundingClientRect().top, under));
+});
+
+test('typing after a failed load keeps the reason on screen', async () => {
+    await open(500);
+    const state = page.locator('#state');
+    const reason = await state.innerText();
+    assert.match(reason, /Could not load the library/);
+    await page.locator('#q').fill('a');
+    assert.equal(await state.innerText(), reason);
+    await page.locator('#q').fill('/papers/new.pdf');
+    assert.deepEqual([await shown(), await state.isVisible()], [['Open /papers/new.pdf in the reader'], false]);
 });
 
 test('the copy button gets its own label back after two clicks', async () => {

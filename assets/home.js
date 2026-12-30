@@ -14,6 +14,7 @@ let rowsByHash = new Map();
 let items = [];          // selectable <li> rows currently shown, top to bottom
 let selected = 0;
 let loaded = false;
+let failure = '';        // why the library could not be loaded
 
 // ---- search (same rule as overlay-library.js `matches`) ----
 function normalize(s) { return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
@@ -217,7 +218,9 @@ function show() {
     countLine.textContent = !loaded ? '' : normalize(query)
         ? hits + ' of ' + entries.length
         : entries.length + (entries.length === 1 ? ' document' : ' documents');
-    if (loaded && !entries.length && !target) {
+    if (failure && !target) {
+        showState(failure);
+    } else if (loaded && !entries.length && !target) {
         showState('No documents yet. Paste a PDF URL or path above, or open any PDF link in the browser.');
     } else if (loaded && !hits && !target) {
         showState('Nothing matches “' + query.trim() + '”.');
@@ -335,12 +338,12 @@ async function load() {
         if (!response.ok) throw new Error('HTTP ' + response.status);
         data = await response.json();
     } catch (error) {
-        loaded = true;
+        loaded = false;
+        failure = 'Could not load the library (' + error.message + '). Is the daemon running?';
         entries = [];
         rowsByHash = new Map();
         list.replaceChildren();
         render();
-        showState('Could not load the library (' + error.message + '). Is the daemon running?');
         return;
     }
     const current = items[selected]?.dataset.hash;
@@ -350,6 +353,7 @@ async function load() {
     list.replaceChildren();
     entries.forEach((entry, i) => rowsByHash.set(entry.hash, buildRow(entry, i)));
     loaded = true;
+    failure = '';
     show();
     // Back from a document: the page stays where it was.
     mark(items.findIndex((row) => row.dataset.hash === current));
