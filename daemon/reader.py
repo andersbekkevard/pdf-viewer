@@ -601,13 +601,20 @@ class Reader:
         fields and gains that one. Never raises: a PDF PDFium cannot read
         yields what is already stored."""
         path = self.root / hash_ / "meta.json"
-        try:
-            meta = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            meta = None
+
+        def stored():
+            try:
+                return json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return None
+
+        meta = stored()
         if isinstance(meta, dict) and "heading" in meta:
             return meta
         with self._key_lock("meta:" + hash_):
+            meta = stored()   # another request may have written it
+            if isinstance(meta, dict) and "heading" in meta:
+                return meta
             try:
                 if meta is None:
                     meta = self._submit(pdfium_doc.metadata, str(pdf)).result()

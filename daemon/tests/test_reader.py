@@ -421,6 +421,28 @@ class TextRangeTest(unittest.TestCase):
             self.reader.look_ahead(self.hash, self.pdf, 1)
             start.assert_not_called()
 
+    def test_requests_at_the_same_time_read_the_metadata_once(self):
+        submit = self.reader._submit
+        reads, waiting = [], threading.Barrier(5)
+
+        def counted(task, *args, **kwargs):
+            if task is pdfium_doc.metadata:
+                reads.append(args)
+            return submit(task, *args, **kwargs)
+
+        key_lock = self.reader._key_lock
+
+        def together(key):   # all have looked for the file before one makes it
+            waiting.wait(10)
+            return key_lock(key)
+
+        with patch.object(self.reader, "_submit", counted), patch.object(self.reader, "_key_lock", together), \
+                concurrent.futures.ThreadPoolExecutor(5) as pool:
+            answers = list(pool.map(lambda _: self.reader.meta(self.hash, self.pdf), range(5)))
+        self.assertEqual(len(reads), 1)
+        self.assertIn("heading", answers[0])
+        self.assertTrue(all(answer == answers[0] for answer in answers))
+
     def test_near_pages_add_their_range(self):
         shell = self.reader.shell(self.hash, self.pdf, "Doc", near_pages=(35,))
         self.assertEqual(sorted(self.extractions), [0, 1])
