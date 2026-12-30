@@ -153,9 +153,16 @@ export function createLibrary(core) {
     function deleteCurrent() {
         var hash = entryHash(); if (!hash) return;
         fetch('/mapping/' + encodeURIComponent(hash), { method: 'DELETE' })
-            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (r) {
+                if (r.ok) return r.json();
+                return r.json().catch(function () { return null; }).then(function (body) {
+                    notify('Could not delete: ' + (body && body.detail ? body.detail : 'HTTP ' + r.status), { error: true });
+                    return null;
+                });
+            })
             .then(function (info) {
-                var src = info && info.source_ref;
+                if (!info) return;
+                var src = info.source_ref;
                 if (!src) { daemon.leave('about:blank'); return; }
                 if (src.charAt(0) === '/') src = 'file://' + encodeURI(src);
                 daemon.leave(src);

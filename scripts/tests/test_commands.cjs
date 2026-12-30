@@ -63,4 +63,14 @@ test(':d and Enter again and again does not delete the document', async (page, o
     await w.becomes(() => deleted, ['DELETE']);
 });
 
+test('a document that could not be deleted stays on screen', async (page, origin) => {
+    const w = await openOverlay(page, origin);
+    for (const [status, body, says] of [[500, 'Internal Server Error', 'Could not delete: HTTP 500'], [404, '{"detail":"no cache entry"}', 'Could not delete: no cache entry']]) {
+        await page.route('**/mapping/*', (route) => route.fulfill({ status, body }));
+        await w.palette('delete confirm', 'Enter');
+        await w.becomes(w.toast, says);
+    }
+    assert.equal(new URL(page.url()).pathname, `/r/${HASH}/made-up`);
+});
+
 runOverlayTests(tests);
