@@ -1,6 +1,6 @@
 // Command surfaces: the `:` palette, quick open (⌘O / ⌘P / ⌘K, in
 // overlay-quickopen.js) and the `?` cheatsheet, all driven by one COMMANDS table.
-import { escapeHtml, middleEllipsis, removeOverlay } from './overlay-dom.js';
+import { closeOnBackdrop, escapeHtml, middleEllipsis, removeOverlay } from './overlay-dom.js';
 import { createQuickOpen } from './overlay-quickopen.js';
 
 export function createCommandSurface(core) {
@@ -63,7 +63,7 @@ export function createCommandSurface(core) {
         bg.id = 'pdf2html-cheatsheet';
         bg.innerHTML = cheatsheetHTML();
         bg.querySelector('.close').addEventListener('click', closeHelp);
-        bg.addEventListener('click', function (ev) { if (ev.target === bg) bg.remove(); });
+        closeOnBackdrop(bg, closeHelp);
         document.body.appendChild(bg);
     }
 

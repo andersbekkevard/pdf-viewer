@@ -1,7 +1,7 @@
 // Settings modal — `:set`, the sidebar footer button, or ⌘,. Every control
 // reads and writes the same preferences and zoom that the palette commands
 // use, so the two surfaces cannot disagree.
-import { el } from './overlay-dom.js';
+import { closeOnBackdrop, el } from './overlay-dom.js';
 
 export function createSettings(core) {
     var document = core.document;
@@ -21,8 +21,8 @@ export function createSettings(core) {
         var bd = el('div', {
             id: 'pdf2html-settings',
             class: 'pdf2html-modal-backdrop',
-            onClick: function (e) { if (e.target === bd) bd.remove(); },
         });
+        closeOnBackdrop(bd, close);
         var card = el('div', { class: 'pdf2html-settings-card' });
         card.appendChild(el('div', { class: 'pdf2html-settings-head' }, [
             el('div', {}, [el('h2', {}, 'Settings'), el('div', { class: 'sub' }, ':set  ·  persisted locally')]),

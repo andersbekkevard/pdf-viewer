@@ -72,6 +72,14 @@ export function removeOverlay(node) {
     return true;
 }
 
+// Close a dialog on a click beside it. A drag that starts in the dialog and ends
+// beside it, as when selecting text, also sends its click to the backdrop.
+export function closeOnBackdrop(backdrop, close) {
+    var pressed = false;
+    backdrop.addEventListener('mousedown', function (e) { pressed = e.target === backdrop; });
+    backdrop.addEventListener('click', function (e) { if (pressed && e.target === backdrop) close(); });
+}
+
 // Keys typed into a text field belong to that field, not to viewer bindings.
 export function isInputTarget(t) {
     return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT'

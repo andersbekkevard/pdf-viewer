@@ -211,4 +211,18 @@ test('a panel stays open while its chord is held', async (page, origin) => {
     }
 });
 
+test('a drag that ends outside the cheatsheet or Settings does not close it', async (page, origin) => {
+    const w = await openOverlay(page, origin);
+    for (const [key, panel, text] of [['?', 'cheatsheet', '.pdf2html-cheatsheet-head .title'], ['Meta+Comma', 'settings', 'h2']]) {
+        await w.press(key);
+        await page.locator(`#pdf2html-${panel} ${text}`).hover();
+        await page.mouse.down();
+        await page.mouse.move(5, 400);
+        await page.mouse.up();
+        assert.equal(await w.shows(panel), true, panel);
+        await page.mouse.click(5, 400);
+        assert.equal(await w.shows(panel), false, panel);
+    }
+});
+
 runOverlayTests(tests);
