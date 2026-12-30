@@ -109,8 +109,9 @@ export function createNavigation(core) {
     function quiet() { quietUntil = Date.now() + 250; }
     // Before every jump, also those that pins, links and quick open make.
     function remember(position) {
+        position = position || here();        // with the page that was asked for
         asked = null;
-        record(position || here());
+        record(position);
     }
     function record(position) {
         quiet();
@@ -318,12 +319,13 @@ export function createNavigation(core) {
         var lastTop = container.scrollTop, lastLeft = container.scrollLeft;
         container.addEventListener('scroll', function () {
             var top = container.scrollTop;
+            var left = asked && Math.abs(lastTop - asked.top) < 1 ? asked.page : null;
             followAsked();
             if (Math.abs(top - lastTop) > 2.5 * container.clientHeight && Date.now() > quietUntil) {
                 var extent = documentModel.pageExtent(documentModel.page(currentPage));
                 if (extent && extent.height) {
                     record({ page: currentPage, y: (lastTop - extent.top) / extent.height,
-                        x: (lastLeft - extent.left) / extent.width });
+                        x: (lastLeft - extent.left) / extent.width, asked: left === currentPage ? left : null });
                     quietUntil = 0;
                 }
             }

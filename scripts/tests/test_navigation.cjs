@@ -248,6 +248,22 @@ test('⌘Z and ⌘⇧Z keep the page a place near the end was asked for', async 
     assert.equal(await go(() => w.scrollTo(w.root.scrollTop - 900)), 15);
 });
 
+for (const page of [19, 20]) {
+    const away = { ':5': (w) => w.navigation.gotoPage(5), 'gg': (w) => w.scrollTo(0) };
+    for (const [name, leave] of Object.entries(away)) {
+        test(`⌘Z after ${name} returns to page ${page}, which cannot reach the top`, async () => {
+            const w = await openReader({ pages: 20, height: 300 });
+            const go = async (to) => { to(); await w.run(400); return w.navigation.page(); };
+            await go(() => w.navigation.gotoPage(page));
+            const top = w.root.scrollTop;
+            await go(() => leave(w));
+            assert.equal(await go(() => w.navigation.back()), page);
+            assert.equal(w.root.scrollTop, top);
+            assert.deepEqual([w.navigation.place().page, w.navigation.setMark('a').page], [page, page]);
+        });
+    }
+}
+
 test('a page whose early image failed is asked for again on arrival', async () => {
     const w = await openReader({ pages: 160 });
     await w.run(500);
