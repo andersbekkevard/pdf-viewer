@@ -72,8 +72,24 @@ test('page thumbnails load before they are scrolled into view', async (page, ori
     assert.ok(below[asked.at(-1) - 1] > 300 && asked.length < 40);
 });
 
+test('a wide page whose size arrives late stays clear of the open sidebar', async (page, origin) => {
+    await open(page, origin);
+    await page.keyboard.press('Meta+b');
+    const gap = () => page.evaluate(async () => {
+        for (let i = 0; i < 6; i++) await window.frames2();
+        const wide = document.getElementById('pf5'), root = document.getElementById('page-container');
+        root.scrollLeft = 0;
+        return Math.round(wide.getBoundingClientRect().left - document.getElementById('sidebar').getBoundingClientRect().right);
+    });
+    assert.ok(await gap() >= 0);
+    await page.evaluate(() => window.resolveWidth(5, 750));
+    const left = await gap();
+    assert.ok(left >= 0 && left <= 14, `${left} px from the sidebar`);
+});
+
 runPageTests(tests, (pathname) => {
     if (pathname === '/') return { type: 'text/html', body: `<!DOCTYPE html><html data-pdf2html-representation="raster-v1" data-reader-text="complete"><head>
-        <meta name="pdf2html-hash" content="feedface"><link rel="icon" href="data:,"><link rel="stylesheet" href="/_assets/overlay.css"></head>
+        <meta name="pdf2html-hash" content="feedface"><link rel="icon" href="data:,"><link rel="stylesheet" href="/_assets/overlay.css">
+        <style>#page-container{position:absolute;inset:0;overflow:auto}.pf{position:relative;margin:13px auto}</style></head>
         <body><div id="sidebar"><div id="outline"></div></div><div id="page-container"></div></body></html>` };
 }).catch((error) => { console.error(error); process.exitCode = 1; });

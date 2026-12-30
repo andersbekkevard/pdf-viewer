@@ -527,6 +527,10 @@ export function createSidebar(core) {
         }
         new MutationObserver(sched).observe(document.body, { attributes: true, attributeFilter: ['class'] });
         document.addEventListener('pdf2html-viewport-change', sched);
+        // The true page sizes of a streamed document replace estimates.
+        document.addEventListener('pdf2html-rescaled', function (e) {
+            if (e.detail.refit) { widest = null; sched(); }
+        });
         window.addEventListener('resize', sched);
         sched();
     }
