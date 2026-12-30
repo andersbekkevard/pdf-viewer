@@ -51,4 +51,16 @@ test('an :open row opens its own document when names repeat', async (page, origi
     assert.equal(new URL(page.url()).pathname, '/r/abcdef02/x');
 });
 
+test(':d and Enter again and again does not delete the document', async (page, origin) => {
+    const w = await openOverlay(page, origin);
+    const deleted = [];
+    await page.route('**/mapping/*', (route) => { deleted.push(route.request().method()); });
+    await w.palette('d', 'Enter', 'Enter', 'Enter');
+    await w.palette('delete ', 'Enter');
+    await w.becomes(w.toast, 'To delete this PDF, type :delete confirm');
+    assert.deepEqual(deleted, []);
+    await w.palette('delete confirm', 'Enter');
+    await w.becomes(() => deleted, ['DELETE']);
+});
+
 runOverlayTests(tests);

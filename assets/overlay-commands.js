@@ -115,6 +115,7 @@ export function createCommandSurface(core) {
     //   desc              the wildmenu hint (string or function for state)
     //   argCompleter      completions for the argument, if it takes one
     //   requiresArg       takes an argument without completions
+    //   typed             its argument is typed or taken with Tab, never by Enter alone
     //   handler(arg)      runs the command
     // ------------------------------------------------------------------------
     // Prefix filter used by numeric arg completers. Case-insensitive.
@@ -352,15 +353,19 @@ export function createCommandSurface(core) {
           handler: function (a) { library.renameCurrent(a); } },
         // Destructive, but recoverable (re-convert). The `confirm` argument is
         // mandatory so `:d<Enter>` expands to `delete ` instead of wiping the
-        // cache entry on a stray keystroke.
-        { name: 'delete', aliases: [], usage: 'delete confirm', help: 'Wipe this PDF from the cache and open the source',
+        // cache entry on a stray keystroke, and a second Enter does no more:
+        // `typed` keeps the argument from being filled in or selected.
+        { name: 'delete', aliases: [], typed: true, usage: 'delete confirm', help: 'Wipe this PDF from the cache and open the source',
           desc: 'wipe this PDF from cache + go to source',
           argCompleter: function (tail) {
               var lt = String(tail || '').toLowerCase().trim();
               var opts = [{ value: 'delete confirm', display: 'confirm', desc: 'wipe cache entry, redirect to original' }];
               return lt ? opts.filter(function (o) { return o.display.indexOf(lt) === 0; }) : opts;
           },
-          handler: function (a) { if ((a || '').toLowerCase().trim() === 'confirm') library.deleteCurrent(); } },
+          handler: function (a) {
+              if ((a || '').toLowerCase().trim() === 'confirm') library.deleteCurrent();
+              else notify('To delete this PDF, type :delete confirm', { error: true });
+          } },
     ];
 
     function findCommand(name) {
@@ -448,7 +453,7 @@ export function createCommandSurface(core) {
         var state = { matches: [], idx: -1, typed: false };
 
         function computeMatches() {
-            var v = input.value;
+            var v = input.value, cmd = null, tail = '';
             state.typed = false;
             // Empty input → no suggestions: the palette opens clean and
             // starts suggesting on the first keystroke.
@@ -484,8 +489,8 @@ export function createCommandSurface(core) {
                 // Arg completion — completer owns the filter so `chapter` can
                 // substring-match while numeric completers prefix-match.
                 var head = v.slice(0, firstSpace);
-                var tail = v.slice(firstSpace + 1);
-                var cmd = findCommand(head);
+                tail = v.slice(firstSpace + 1);
+                cmd = findCommand(head);
                 if (cmd && cmd.argCompleter) {
                     var results = cmd.argCompleter(tail) || [];
                     state.matches = results.map(function (a) {
@@ -515,6 +520,7 @@ export function createCommandSurface(core) {
             // list is right next to the caret). Enter runs the highlighted
             // match, so a prefix + Enter completes without Tab.
             state.idx = state.matches.length - 1;
+            if (cmd && cmd.typed && !tail.trim()) state.idx = -1;
         }
 
         // Match synchronously so Enter and Tab always see the latest edit.
@@ -583,7 +589,7 @@ export function createCommandSurface(core) {
             // one keystroke instead of two. Multi-suggestion completers
             // (chapter, open, mark) still expand to `:cmd ` and let the
             // user cycle — they have nothing single to commit to.
-            if (state.matches.length === 1 && state.matches[0].value) {
+            if (!cmd.typed && state.matches.length === 1 && state.matches[0].value) {
                 input.value = state.matches[0].value;
             }
             renderMatches();
