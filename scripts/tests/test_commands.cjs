@@ -339,4 +339,11 @@ test('pages are printed in their place with the sidebar open', async (page, orig
     assert.equal(await styleOf(page, '.pf', 'transform'), 'none');
 });
 
+test('dark pages have dark pictures in Pins', async (page, origin) => {
+    const w = await openOverlay(page, origin, { prefs: { 'pdf2html-dark-pages': '1' } });
+    await w.palette('pin', 'Enter');
+    await w.palette('pins', 'Enter');
+    assert.match(await styleOf(page, '.pdf2html-pin-jump img', 'filter'), /invert/);
+});
+
 runOverlayTests(tests);

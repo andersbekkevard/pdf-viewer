@@ -1609,7 +1609,8 @@ body.pdf2html-dark-pages #page-container .pf {
     box-shadow: none;
 }
 @media print { body.pdf2html-dark-pages #page-container .pf { filter: none; } }
-body.pdf2html-dark-pages #pdf2html-thumbs .thumb-img {
+body.pdf2html-dark-pages #pdf2html-thumbs .thumb-img,
+body.pdf2html-dark-pages .pdf2html-pin-jump img {
     filter: invert(0.9) hue-rotate(180deg);
 }
 
