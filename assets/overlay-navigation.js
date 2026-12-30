@@ -107,8 +107,12 @@ export function createNavigation(core) {
     // The scroll that follows is ours (or not a navigation): do not let the
     // tracker record it a second time.
     function quiet() { quietUntil = Date.now() + 250; }
+    // Before every jump, also those that pins, links and quick open make.
     function remember(position) {
-        position = position || here();
+        asked = null;
+        record(position || here());
+    }
+    function record(position) {
         quiet();
         if (!position) return;
         forwardStack.length = 0;
@@ -124,6 +128,7 @@ export function createNavigation(core) {
         var current = here();
         if (current) to.push(current);
         quiet();
+        asked = null;
         documentModel.restoreViewAnchor({ page: target, y: position.y, x: position.x });
         return position;
     }
@@ -138,15 +143,21 @@ export function createNavigation(core) {
         if (!target) return false;
         documentModel.scrollToPage(target, PAGE_LEAD, smooth);
         var root = documentModel.container();
-        asked = { page: n, top: Math.max(0, Math.min(root.scrollHeight - root.clientHeight,
-            documentModel.pageExtent(target).top - PAGE_LEAD)) };
+        var top = Math.max(0, Math.min(root.scrollHeight - root.clientHeight,
+            documentModel.pageExtent(target).top - PAGE_LEAD));
+        asked = { page: n, top: top, away: Math.abs(root.scrollTop - top) };
         track();
         return true;
     }
     // With several pages on screen the document can end before the last ones
     // reach the top. The page the reader went to is then the current one, until
-    // the page moves.
-    var asked = null;         // {page, top}: where the scroll to it ends
+    // the page moves or the reader goes to another place.
+    var asked = null;         // {page, top, away}: where the scroll to it ends, and how far that still is
+    function followAsked() {
+        if (!asked || previewOrigin) return;     // quick open comes back from its preview
+        var away = Math.abs(documentModel.container().scrollTop - asked.top);
+        if (away >= asked.away + 1) asked = null; else asked.away = Math.min(asked.away, away);
+    }
     function askedPage() {
         var root = documentModel.container();
         if (!asked || Math.abs(root.scrollTop - asked.top) >= 1 || window.visualViewport?.scale > 1) return null;
@@ -164,9 +175,10 @@ export function createNavigation(core) {
     function stepPage(delta) {
         var total = documentModel.totalPages();
         if (!total) return;
+        var page = Math.min(total, Math.max(1, pageOnScreen() + delta));
         // A single page turn is reading, not a jump to come back from.
         if (Math.abs(delta) > 1) remember();
-        landPage(Math.min(total, Math.max(1, pageOnScreen() + delta)), false);
+        landPage(page, false);
     }
     // A reader outline entry names a point on its page; land the heading at
     // the viewport top, as a PDF XYZ destination does.
@@ -305,10 +317,11 @@ export function createNavigation(core) {
         var lastTop = container.scrollTop, lastLeft = container.scrollLeft;
         container.addEventListener('scroll', function () {
             var top = container.scrollTop;
+            followAsked();
             if (Math.abs(top - lastTop) > 2.5 * container.clientHeight && Date.now() > quietUntil) {
                 var extent = documentModel.pageExtent(documentModel.page(currentPage));
                 if (extent && extent.height) {
-                    remember({ page: currentPage, y: (lastTop - extent.top) / extent.height,
+                    record({ page: currentPage, y: (lastTop - extent.top) / extent.height,
                         x: (lastLeft - extent.left) / extent.width });
                     quietUntil = 0;
                 }

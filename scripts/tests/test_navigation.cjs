@@ -220,6 +220,23 @@ test('the last page is the current one when the reader went there', async () => 
     assert.equal(w.navigation.page(), 17, 'a scroll goes by what is on screen again');
 });
 
+test('a later choice at the same height, or a scroll away, ends what the page before it was', async () => {
+    const w = await openReader({ pages: 20, height: 300, outline: [{ label: 'Eighteen', page: 18, y: 0 }, { label: 'Twenty', page: 20, y: 0 }] });
+    const go = async (to) => { to(); await w.run(400); };
+    await go(() => w.navigation.gotoPage(20));
+    const end = w.root.scrollTop;
+    await go(() => w.navigation.gotoEntry(w.navigation.entries()[0]));
+    assert.equal(w.root.scrollTop, end, 'the document ends before either page reaches the top');
+    assert.deepEqual(w.navigation.setMark('a'), { letter: 'a', page: 18 });
+    assert.deepEqual([w.navigation.page(), w.navigation.place().page], [18, 18]);
+
+    await go(() => w.navigation.gotoPage(20));
+    assert.equal(w.navigation.page(), 20);
+    await go(() => w.scrollTo(end - 900));
+    await go(() => w.scrollTo(end));
+    assert.equal(w.navigation.page(), 18, 'back at the same height by a scroll');
+});
+
 test('a page whose early image failed is asked for again on arrival', async () => {
     const w = await openReader({ pages: 160 });
     await w.run(500);
