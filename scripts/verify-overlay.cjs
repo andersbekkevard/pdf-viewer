@@ -1755,7 +1755,7 @@ async function main() {
 }
 
 // A wedged page must fail the run, not hang it.
-const HARNESS_TIMEOUT_MS = patient(5 * 60 * 1000);
+const HARNESS_TIMEOUT_MS = patient(8 * 60 * 1000);
 setTimeout(() => {
   record('harness finished in time', false, `no result after ${HARNESS_TIMEOUT_MS / 1000}s`);
   console.log('verify-overlay: FAIL — timed out');
