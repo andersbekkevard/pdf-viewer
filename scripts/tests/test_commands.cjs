@@ -237,4 +237,19 @@ test('page and chapter keys leave the document alone behind a dialog', async (pa
     await w.becomes(w.at, 2);
 });
 
+test('what is opened over Settings is seen, and Escape closes that first', async (page, origin) => {
+    const w = await openOverlay(page, origin);
+    for (const [key, panel, inside] of [['?', 'cheatsheet', '.title'], [':', 'palette', 'input'], ['/', 'search', 'input']]) {
+        await w.press('Meta+Comma', key);
+        assert.equal(await page.evaluate(([id, selector]) => {
+            const node = document.querySelector(`#pdf2html-${id} ${selector}`), box = node.getBoundingClientRect();
+            return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === node;
+        }, [panel, inside]), true, panel);
+        await w.press('Escape');
+        assert.equal(await w.shows(panel), false, panel);
+        await w.press('Escape');
+        assert.equal(await w.shows('settings'), false);
+    }
+});
+
 runOverlayTests(tests);

@@ -59,6 +59,7 @@ export function createCommandSurface(core) {
 
     function toggleCheatsheet() {
         if (closeHelp()) return;
+        settings.close();      // Escape would close it first, unseen behind this
         var bg = document.createElement('div');
         bg.id = 'pdf2html-cheatsheet';
         bg.innerHTML = cheatsheetHTML();

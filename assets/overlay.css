@@ -758,7 +758,7 @@ body.sidebar-shown #pdf2html-sidebar-body #outline {
     background: rgba(0, 0, 0, 0.5);
     backdrop-filter: blur(6px);
     -webkit-backdrop-filter: blur(6px);
-    z-index: 10002;
+    z-index: 10000;   /* the palette and the find bar open over it */
     display: flex;
     align-items: center;
     justify-content: center;
