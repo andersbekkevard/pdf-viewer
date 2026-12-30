@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import http.server
 import pathlib
+import socket
 import sys
 import tempfile
 import threading
@@ -42,6 +43,21 @@ def make_handler(routes, requests=None):
             pass
 
     return Handler
+
+
+def answer_once(test, response: bytes) -> str:
+    """The address of a server that sends exactly these bytes and hangs up."""
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        with listener, listener.accept()[0] as connection:
+            connection.recv(65536)
+            connection.sendall(response)
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    test.addCleanup(thread.join, 5)
+    return f"http://127.0.0.1:{listener.getsockname()[1]}/report.pdf"
 
 
 class FilenameForTest(unittest.TestCase):
@@ -191,6 +207,16 @@ class DownloadTest(unittest.TestCase):
         with self.assertRaises(SourceError):
             download(self.url("/missing.pdf"), self.target)
         self.assertEqual(list(self.target.iterdir()), [])
+
+    def test_a_download_cut_off_midway_never_replaces_the_stored_pdf(self):
+        url = answer_once(self, b'HTTP/1.1 200 OK\r\nETag: "v2"\r\nContent-Length: 200000\r\n\r\n' + PDF_BYTES * 100)
+        stored = self.target / "report.pdf"
+        stored.write_bytes(PDF_BYTES)
+        with self.assertRaises(SourceError):
+            download(url, self.target)
+        self.assertEqual(stored.read_bytes(), PDF_BYTES)
+        self.assertEqual([path.name for path in self.target.iterdir()], ["report.pdf"])
+        self.assertEqual(sources.conditional_headers(self.target, url), {})
 
     def test_non_http_url_raises_without_making_a_request(self):
         with mock.patch.object(sources.urllib.request, "urlopen") as urlopen:

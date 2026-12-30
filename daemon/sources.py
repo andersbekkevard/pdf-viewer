@@ -171,6 +171,8 @@ def download(url: str, target_dir: pathlib.Path) -> str:
                         raise SourceError("source larger than 512 MB")
                     out.write(chunk)
                     chunk = response.read(1 << 20)
+            if response.length:  # bytes the server promised and never sent
+                raise SourceError("the connection closed before the whole PDF arrived")
             name = filename_for(url, response.headers.get("Content-Disposition", ""))
         name = _publish(tmp, target_dir, name)
         remember_validators(target_dir, url, name, response.headers.get("ETag", ""),
