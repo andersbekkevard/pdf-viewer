@@ -42,6 +42,9 @@ export function createTextInteraction(core) {
         document.body.classList.remove('pdf2html-search-entered');
         try {
             sel.extend(pos.node, pos.offset);
+            // The view follows the end of the selection by its text
+            // (overlay-scrolloff.js). A page without text is shown from its top.
+            if (pos.node.nodeType === 1) documentModel.scrollToPage(pos.node, 8);
             return true;
         } catch (e) {
             return false;

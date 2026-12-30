@@ -22,4 +22,19 @@ test('c selects a chapter that begins or ends on a page without text', async (pa
     assert.equal(await w.at(), 2);
 });
 
+test('e and q take a selection past a page without text', async (page, origin) => {
+    const w = await openOverlay(page, origin, { lines: { 4: [['four', 100], ['more', 200]], 6: [['six', 100]] } });
+    await w.palette('4', 'Enter');
+    await word(page, 4);
+    await w.press('e');
+    assert.equal((await w.selected()).trim(), 'four\nmore');
+    await w.becomes(w.at, 5);
+    await w.press('e', 'e');
+    assert.equal((await w.selected()).trim(), 'four\nmore\nsix');
+    await w.press('q', 'q');
+    assert.equal((await w.selected()).trim(), 'four\nmore');
+    await w.press('q');
+    assert.equal((await w.selected()).trim(), 'four\nmore');
+});
+
 runOverlayTests(tests);
