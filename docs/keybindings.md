@@ -70,7 +70,7 @@ typed.
   sections, documents and commands together. Prefixes narrow it: `@`
   sections, `#` pages (`#42` or a bare number goes to that page), `>`
   commands. When no section matches, the last row offers "Find … in this
-  document". The search starts at the first visible page and wraps around.
+  document". The search starts at the first line on screen and wraps around.
   It can jump while later pages are still loading. If an intervening page
   is missing, the search shows progress and checks that page before choosing
   a later match. Editing the query, leaving the input or pressing Escape

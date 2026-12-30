@@ -485,7 +485,10 @@ export function createSearch(core) {
         }
         var pages = documentModel.pages();
         var start = documentModel.pageNumber(visible[0]) - 1;
-        for (var i = 0; i < pages.length; ++i) {
+        // Lines of the first page that are above the screen come last.
+        var root = documentModel.container(), extent = documentModel.pageExtent(visible[0]);
+        var above = (root.scrollTop - extent.top) * parseFloat(visible[0].style.height) / extent.height;
+        for (var i = 0; i <= pages.length; ++i) {
             var pf = pages[(start + i) % pages.length];
             // Resume exactly here after its range finishes. A later range
             // arriving first cannot change which occurrence wins.
@@ -503,6 +506,7 @@ export function createSearch(core) {
             for (var j = 0; j < lines.length; ++j) {
                 if (!contains(lines[j])) continue;
                 var y = parseFloat(lines[j].style.top);
+                if (i === 0 ? y < above : i === pages.length && y >= above) continue;
                 if (!isFinite(y) || lines[j].style.transform) return { native: true };
                 return { page: pf, y: y, height: parseFloat(lines[j].style.fontSize) || 0, lead: documentModel.container().clientHeight / 3 };
             }

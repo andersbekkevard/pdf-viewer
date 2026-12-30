@@ -157,4 +157,16 @@ test('a match is not left behind the find bar', async (page, origin) => {
     }
 });
 
+test('find stays with a match that is on screen', async (page, origin) => {
+    const w = await openOverlay(page, origin, { lines: { 1: [['zymurgy first', 40], ['zymurgy second', 500]], 2: [['only here', 300]] } });
+    await w.scroll(400);
+    await find(w, 'zymurgy');
+    assert.equal(await w.top(), 400);
+    await w.press('Escape');
+    // Nothing below: around the end to the start of the page.
+    await w.scroll(900);
+    await find(w, 'zymurgy');
+    assert.ok((await place(page, 'zymurgy first')).top > 0);
+});
+
 runOverlayTests(tests);
