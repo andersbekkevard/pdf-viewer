@@ -447,6 +447,59 @@ class StoreAndQueueTest(Fixtures, unittest.TestCase):
         self.assertEqual(sorted(p for p, _ in order), [1, 2, 3, 4])
 
 
+class ToolTest(unittest.TestCase):
+    """Building the Vision tool, with a compiler that only writes the file."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = pathlib.Path(temp.name)
+        self.folder = self.root / "tool"
+        compiler = self.root / "swiftc"
+        compiler.write_text('#!/bin/sh\n[ "$2" = -o ] && echo built > "$3" && chmod +x "$3"\n')
+        compiler.chmod(0o755)
+        for patcher in (mock.patch.dict(os.environ, {"PDF_VIEWER_OCR_TOOL_DIR": str(self.folder), "PDF_VIEWER_OCR": ""}),
+                        mock.patch.object(ocr.platform, "system", return_value="Darwin"),
+                        mock.patch.object(ocr, "_swiftc", return_value=str(compiler))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def daemon_with(self, source: str):
+        """What a daemon of a checkout with this tool source has in memory."""
+        path = self.root / f"{source}.swift"
+        path.write_text(source)
+        state = {}
+
+        def tool_path():
+            with mock.patch.object(ocr, "_SOURCE", path), mock.patch.object(ocr, "_tool_state", state):
+                return ocr.tool_path()
+        return tool_path
+
+    def test_another_checkout_does_not_take_the_tool_away(self):
+        installed, checkout = self.daemon_with("installed"), self.daemon_with("edited")
+        first = installed()
+        self.assertTrue(first.is_file())
+        second = checkout()
+        self.assertNotEqual(first, second)
+        self.assertTrue(first.is_file())  # a page may be on its way to it
+        self.assertEqual((installed(), checkout()), (first, second))
+
+    def test_the_tool_is_built_again_after_its_folder_was_cleared(self):
+        import shutil
+        installed = self.daemon_with("installed")
+        installed()
+        shutil.rmtree(self.folder)
+        self.assertTrue(installed().is_file())
+
+    def test_builds_of_long_ago_are_removed(self):
+        self.folder.mkdir()
+        old = self.folder / "pdfv-ocr-000000000000"
+        old.touch()
+        os.utime(old, (1, 1))
+        self.assertTrue(self.daemon_with("installed")().is_file())
+        self.assertFalse(old.exists())
+
+
 class ProgressiveOcrTest(Fixtures, unittest.TestCase):
     def mixed_pdf(self, path: pathlib.Path) -> None:
         """40 pages, of which page 36 is a scan."""

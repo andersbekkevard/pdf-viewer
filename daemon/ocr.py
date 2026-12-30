@@ -71,6 +71,7 @@ MIN_CONFIDENCE = 0.3
 # A recognized line is dropped when this share of its box lies on PDFium text.
 OVERLAP_DROP = 0.5
 TOOL_TIMEOUT_S = 120
+OLD_TOOL_S = 30 * 24 * 3600
 
 _SOURCE = pathlib.Path(__file__).with_name("ocr_vision.swift")
 
@@ -304,12 +305,13 @@ def tool_path() -> pathlib.Path | None:
 
     Keyed by the source's hash, so an edited source is rebuilt. None when not
     on macOS, when swiftc is missing or the build fails; the failure is kept
-    for the life of the process."""
+    for the life of the process. A tool that has gone (it lives among the
+    caches) is built again."""
     if os.environ.get("PDF_VIEWER_OCR", "").strip().lower() in ("0", "off", "false", "no"):
         _tool_state["error"] = "turned off (PDF_VIEWER_OCR)"
         return None
     with _tool_lock:
-        if "path" in _tool_state:
+        if "path" in _tool_state and (_tool_state["path"] is None or _tool_state["path"].exists()):
             return _tool_state["path"]
         _tool_state["path"] = path = _build_tool()
         return path
@@ -356,8 +358,9 @@ def _build_tool() -> pathlib.Path | None:
                 tmp.unlink(missing_ok=True)
                 return None
             tmp.replace(target)
+            # Another daemon (a checkout) may use its own build of these days.
             for old in folder.glob("pdfv-ocr-*"):
-                if old != target:
+                if old != target and time.time() - old.stat().st_mtime > OLD_TOOL_S:
                     old.unlink(missing_ok=True)
             return target
     except (OSError, subprocess.SubprocessError) as error:
