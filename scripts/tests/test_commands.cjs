@@ -225,4 +225,16 @@ test('a drag that ends outside the cheatsheet or Settings does not close it', as
     }
 });
 
+test('page and chapter keys leave the document alone behind a dialog', async (page, origin) => {
+    const w = await openOverlay(page, origin, { outline: [['One', 1], ['Two', 9]] });
+    for (const [key, panel] of [['?', 'cheatsheet'], ['Meta+Comma', 'settings']]) {
+        await w.press(key, 'e', 'c');
+        await w.drawn();
+        assert.equal(await w.at(), 1, panel);
+        await w.press('Escape');
+    }
+    await w.press('e');
+    await w.becomes(w.at, 2);
+});
+
 runOverlayTests(tests);

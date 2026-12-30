@@ -335,6 +335,7 @@ export let mountOverlay;
             if (e.key === 'Shift') return;
             if (isInputTarget(e.target)) { clearBuf(); return; }
             if (e.metaKey || e.ctrlKey || e.altKey) { clearBuf(); return; }
+            if (document.querySelector('#pdf2html-settings, #pdf2html-cheatsheet')) { clearBuf(); return; }
             if (e.key >= '0' && e.key <= '9') {
                 buf = (buf + e.key).slice(-6);
                 e.preventDefault(); e.stopPropagation();
