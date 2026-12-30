@@ -87,4 +87,18 @@ test('/ and n with a modifier are not the keys of the search', async (page, orig
     assert.equal(await line(), '340px');
 });
 
+test('Enter that ends an input method word stays in the search', async (page, origin) => {
+    const w = await openOverlay(page, origin, { lines: { 1: [['日本語', 100]] } });
+    const cdp = await page.context().newCDPSession(page);
+    await w.press('/');
+    await cdp.send('Input.imeSetComposition', { text: '日本', selectionStart: 2, selectionEnd: 2 });
+    await w.becomes(() => count(page), '– / 1');
+    await w.press('Enter');
+    assert.equal(await w.shows('search'), true);
+    await cdp.send('Input.insertText', { text: '日本語' });
+    await w.press('Enter');
+    assert.equal(await w.shows('search'), false);
+    assert.equal(await w.selected(), '日本語');
+});
+
 runOverlayTests(tests);

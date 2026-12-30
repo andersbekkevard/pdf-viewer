@@ -63,6 +63,7 @@ export function createSearch(core) {
             // window-capture listener registered earlier, so it must yield
             // explicitly for overlapping keys like `s`.
             if (isFingerActive()) return;
+            if (e.isComposing) return;      // the input method's own Enter
 
             var bar = document.getElementById('pdf2html-search');
             var inSearchInput = e.target && e.target.id === 'pdf2html-search-input';
