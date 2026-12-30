@@ -1028,7 +1028,10 @@ def _raw_url(request: Request) -> str:
         url = raw_query.decode("ascii")
     except UnicodeDecodeError:
         raise HTTPException(400, "raw URL must be ASCII / percent-encoded") from None
-    parsed = urllib.parse.urlparse(url)
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise HTTPException(400, "raw URL must be an absolute http(s) URL")
     return url

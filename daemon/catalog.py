@@ -481,7 +481,10 @@ class CacheCatalog:
                     hash_ = ""
             source_ref = str(source)
         else:
-            parsed = urllib.parse.urlparse(source)
+            try:
+                parsed = urllib.parse.urlparse(source)
+            except ValueError as error:
+                raise InvalidCatalogInput(str(error)) from error
             if parsed.scheme not in {"http", "https"} or not parsed.netloc:
                 raise InvalidCatalogInput("source URL must be absolute http(s)")
             source_ref = strip_passthrough(source)

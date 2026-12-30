@@ -16,6 +16,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from fastapi import HTTPException
 from starlette.requests import Request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
@@ -117,6 +118,14 @@ class BrowserOpenTests(unittest.IsolatedAsyncioTestCase):
                 response = await asyncio.wait_for(self.tab("http://127.0.0.1:9/My File.pdf"), 3)
                 self.assertEqual(response.headers["location"], "http://127.0.0.1:9/My%20File.pdf?_pdfvw=passthrough")
         self.assertEqual(main._opens, {})
+
+    async def test_an_address_no_parser_can_read_is_refused(self):
+        bad = "http://[x/a.pdf"
+        raw = Request({"type": "http", "method": "GET", "headers": [], "query_string": bad.encode()})
+        for name, visit in {"view": lambda: main.view(None, bad), "view-raw": lambda: main.view_raw(raw)}.items():
+            with self.subTest(name), self.assertRaises(HTTPException) as refused:
+                visit()
+            self.assertEqual(refused.exception.status_code, 400)
 
     async def test_known_gated_host_skips_the_cookieless_download(self):
         main._remember_gated_host(SOURCE)
