@@ -504,7 +504,7 @@ export function createSearch(core) {
                 if (!contains(lines[j])) continue;
                 var y = parseFloat(lines[j].style.top);
                 if (!isFinite(y) || lines[j].style.transform) return { native: true };
-                return { page: pf, y: y, lead: documentModel.container().clientHeight / 3 };
+                return { page: pf, y: y, height: parseFloat(lines[j].style.fontSize) || 0, lead: documentModel.container().clientHeight / 3 };
             }
         }
         return null;

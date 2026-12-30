@@ -842,9 +842,10 @@ export function createCommandSurface(core) {
         if (hit && hit.page) {
             var extent = core.documentModel.pageExtent(hit.page);
             var container = core.documentModel.container();
-            var top = extent.top - container.scrollTop +
-                hit.y * extent.height / parseFloat(hit.page.style.height);
-            if (top < 0 || top > container.clientHeight - 24) {
+            var scale = extent.height / parseFloat(hit.page.style.height);
+            var top = extent.top - container.scrollTop + hit.y * scale;
+            // The find bar covers the lowest 68 px (overlay.css).
+            if (top < 0 || top + hit.height * scale > container.clientHeight - 72) {
                 navigation.remember();
                 core.documentModel.scrollToPagePoint(hit.page, hit.y, hit.lead);
             }

@@ -141,4 +141,20 @@ test('⌘S is the S of the keyboard layout', async (page, origin) => {
     assert.deepEqual({ r, russian, s }, { r: false, russian: true, s: true });
 });
 
+const place = (page, line) => page.evaluate((text) => {
+    const box = Array.from(document.querySelectorAll('.t')).find((t) => t.textContent === text).getBoundingClientRect();
+    return { top: box.top, bottom: box.bottom, bar: document.getElementById('pdf2html-search-line')?.getBoundingClientRect().top };
+}, line);
+const find = async (w, text) => { await w.quick('k', text); await w.press('Enter'); await w.becomes(() => w.shows('search'), true); await w.drawn(); };
+test('a match is not left behind the find bar', async (page, origin) => {
+    const w = await openOverlay(page, origin, { lines: { 3: [['zymurgy', 400]] } });
+    for (const above of [30, 60, 90]) {
+        await w.scroll(await w.top() + (await place(page, 'zymurgy')).bottom - (800 - above));
+        await find(w, 'zymurgy');
+        const { top, bottom, bar } = await place(page, 'zymurgy');
+        assert.ok(top > 0 && bottom <= bar, `${above} px above the bottom: the match ends at ${bottom}, the bar starts at ${bar}`);
+        await w.press('Escape');
+    }
+});
+
 runOverlayTests(tests);
