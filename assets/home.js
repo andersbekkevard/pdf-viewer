@@ -187,6 +187,11 @@ function sorted() {
 }
 
 function render() {
+    show();
+    select(0, false);
+}
+
+function show() {
     const query = input.value;
     const target = openTarget(query);
     const shown = [];
@@ -219,7 +224,6 @@ function render() {
     } else {
         showState('');
     }
-    select(0, false);
 }
 
 function showState(text) {
@@ -227,18 +231,23 @@ function showState(text) {
     stateLine.hidden = !text;
 }
 
-function select(index, focusRow) {
+function mark(index) {
     for (const row of list.querySelectorAll('.row.selected')) {
         row.classList.remove('selected');
         row.querySelector('.link').removeAttribute('aria-current');
     }
-    if (!items.length) { selected = 0; return; }
     selected = Math.max(0, Math.min(items.length - 1, index));
     const row = items[selected];
+    if (!row) return;
     row.classList.add('selected');
-    const link = row.querySelector('.link');
-    link.setAttribute('aria-current', 'true');
-    if (focusRow) link.focus({ preventScroll: true });
+    row.querySelector('.link').setAttribute('aria-current', 'true');
+}
+
+function select(index, focusRow) {
+    mark(index);
+    const row = items[selected];
+    if (!row) return;
+    if (focusRow) row.querySelector('.link').focus({ preventScroll: true });
     if (index !== 0 || focusRow) row.scrollIntoView({ block: 'nearest' });
     else window.scrollTo(0, 0);
 }
@@ -331,13 +340,16 @@ async function load() {
         showState('Could not load the library (' + error.message + '). Is the daemon running?');
         return;
     }
+    const current = items[selected]?.dataset.hash;
     entries = Array.isArray(data) ? data : [];
     entries.forEach((entry) => { entry._text = searchText(entry); });
     rowsByHash = new Map();
     list.replaceChildren();
     entries.forEach((entry, i) => rowsByHash.set(entry.hash, buildRow(entry, i)));
     loaded = true;
-    render();
+    show();
+    // Back from a document: the page stays where it was.
+    mark(items.findIndex((row) => row.dataset.hash === current));
 }
 
 headHeight();
