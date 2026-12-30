@@ -746,6 +746,13 @@ async function main() {
         record('the page has the arrow keys after a click on its link', near(after.top - before.top, 60) && after.row === before.row, JSON.stringify([before, after]));
       }
     }
+    {
+      await load({ reset: true });
+      await page.keyboard.press('Meta+Comma');
+      await page.locator('#pdf2html-settings input[type=range]').first().click();
+      await page.keyboard.press('Escape');
+      record('Esc closes Settings after a slider was used', !await open('pdf2html-settings'));
+    }
   }
 
   // ===================================================================== commands

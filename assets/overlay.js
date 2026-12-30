@@ -195,8 +195,9 @@ export let mountOverlay;
             if (e.key !== 'Escape') return;
             if (commands.closeFinderOrPalette()) { e.preventDefault(); e.stopPropagation(); return; }
             if (finger.isActive()) { e.preventDefault(); e.stopPropagation(); finger.closeFingerMode(); return; }
-            if (isInputTarget(e.target)) return;
+            // Before the test for a text field: the sliders in Settings are inputs.
             if (settings.close()) return;
+            if (isInputTarget(e.target)) return;
             if (commands.closeHelp()) return;
             if (sidebar.isShown()) { sidebar.close(); return; }
             if (!prefs.get('escClearsSelection')) return;
