@@ -191,7 +191,7 @@ export function createSidebar(core) {
         var activeEntry = null;
         var selected = null;
         var raf = null;
-        var programmaticScrolls = 0;
+        var placed = null;        // where the overlay itself scrolled the list to
 
         var lastActive = null, lastSelected = null;
         function sync() {
@@ -227,9 +227,8 @@ export function createSidebar(core) {
         }
         function scrollToAnchor(entry) {
             var r = entry.link.getBoundingClientRect();
-            var delta = r.top + r.height / 2 - anchorY();
-            if (Math.abs(delta) > 0.5) programmaticScrolls += 1;
-            bodyEl.scrollTop += delta;
+            bodyEl.scrollTop += r.top + r.height / 2 - anchorY();
+            placed = bodyEl.scrollTop;
         }
 
         document.addEventListener('pdf2html-chapter-change', function (e) {
@@ -243,7 +242,8 @@ export function createSidebar(core) {
             raf = requestAnimationFrame(function () {
                 raf = null;
                 if (!tabVisible('outline')) return;
-                if (programmaticScrolls > 0) { programmaticScrolls -= 1; return; }
+                if (bodyEl.scrollTop === placed) return;
+                placed = null;
                 selected = nearestToAnchor();
                 sync();
             });

@@ -1529,12 +1529,13 @@ async function main() {
     const shellPath = new globalThis.URL(URL).pathname.match(/^\/r\/[a-f0-9]+\//)?.[0];
     const shellUrl = (url) => url.href === URL || (Boolean(shellPath) && url.pathname.startsWith(shellPath)
       && /^(?!ocr$|icon$)[a-z0-9-]*$/.test(url.pathname.slice(shellPath.length)));
-    await page.route(shellUrl, async route => {
+    const outlined = (list) => page.route(shellUrl, async route => {
       const r = await route.fetch(); let html = await r.text();
-      const children = Array.from({length:1998}, (_,i)=>'<li><a href="#pf8">Detail '+i+'</a></li>').join('');
-      html = html.replace(/<div id="outline">[\s\S]*?<\/div>/, '<div id="outline"><ul><li><a href="#pf1">Chapter</a><ul><li><a href="#pf4">Section</a><ul>'+children+'</ul></li></ul></li></ul></div>');
+      html = html.replace(/<div id="outline">[\s\S]*?<\/div>/, '<div id="outline"><ul>'+list+'</ul></div>');
       await route.fulfill({response:r,body:html});
     });
+    const children = Array.from({length:1998}, (_,i)=>'<li><a href="#pf8">Detail '+i+'</a></li>').join('');
+    await outlined('<li><a href="#pf1">Chapter</a><ul><li><a href="#pf4">Section</a><ul>'+children+'</ul></li></ul></li>');
     async function keyboardCost() {
       return probe(() => {
         const times=[];
@@ -1573,6 +1574,34 @@ async function main() {
     await palette('counter');
     record('counter prefers top-level chapter with deep hover', await page.locator('#pdf2html-pageno').innerText().then(t=>t.includes('Chapter')&&!t.includes('Detail')) && await page.locator('#pdf2html-pageno').getAttribute('title').then(t=>t.includes('Detail')));
     await page.unroute(shellUrl);
+
+    // A long outline, three pages to a chapter: "Chapter 3" on page 7,
+    // "Section 3" on page 8, "Detail 3" on page 9 in a branch that starts closed.
+    if (process.env.PDFV_SYNTHETIC === '1') {
+      const row = (page, label, under = '') => `<li><a href="#pf${page.toString(16)}">${label}</a>${under && `<ul>${under}</ul>`}</li>`;
+      await outlined(Array.from({ length: 50 }, (_, i) => row(3 * i + 1, 'Chapter ' + (i + 1), row(3 * i + 2, 'Section ' + (i + 1), row(3 * i + 3, 'Detail ' + (i + 1))))).join(''));
+      const open = async (n) => {
+        await load({ reset: true });
+        await palette(String(n));
+        await blurToDocument();
+        await page.keyboard.press('Meta+b');
+        await settle();
+      };
+      const rows = () => probe(async () => {
+        await window.__probe.frames();
+        const named = (kind) => Array.from(document.querySelectorAll('#outline a.pdf2html-' + kind), (a) => a.textContent).join();
+        return { active: named('active'), selected: named('selected') };
+      });
+
+      await open(1);
+      for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown');
+      const moved = await rows();
+      const atTop = await probe(() => { const body = document.getElementById('pdf2html-sidebar-body'), top = body.scrollTop; body.scrollTop = 900; return top === 0; });
+      const scrolled = await rows();
+      record('the selection follows a scroll of the sidebar after moves at its top', atTop && moved.selected === 'Section 2'
+        && scrolled.selected !== moved.selected && scrolled.selected !== '', JSON.stringify([atTop, moved, scrolled]));
+      await page.unroute(shellUrl);
+    }
   }
 
   group = null;
