@@ -99,7 +99,7 @@ export function createNavigation(core) {
     function here() {
         var anchor = documentModel.viewAnchor();
         var page = anchor && documentModel.pageNumber(anchor.page);
-        return page ? { page: page, y: anchor.y, x: anchor.x } : null;
+        return page ? { page: page, y: anchor.y, x: anchor.x, asked: askedPage() } : null;
     }
     function samePlace(a, b) {
         return !!a && !!b && a.page === b.page && Math.abs(a.y - b.y) < 0.05;
@@ -130,6 +130,7 @@ export function createNavigation(core) {
         quiet();
         asked = null;
         documentModel.restoreViewAnchor({ page: target, y: position.y, x: position.x });
+        if (position.asked) asked = { page: position.asked, top: documentModel.container().scrollTop, away: 0 };
         return position;
     }
     // Each returns the position it went to ({page, y, x}), or null.

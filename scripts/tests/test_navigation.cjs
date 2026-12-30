@@ -237,6 +237,17 @@ test('a later choice at the same height, or a scroll away, ends what the page be
     assert.equal(w.navigation.page(), 18, 'back at the same height by a scroll');
 });
 
+test('⌘Z and ⌘⇧Z keep the page a place near the end was asked for', async () => {
+    const w = await openReader({ pages: 20, height: 300 });
+    const go = async (to) => { to(); await w.run(400); return w.navigation.page(); };
+    await go(() => w.navigation.gotoPage(5));
+    await go(() => w.navigation.gotoPage(20));
+    assert.equal(await go(() => w.navigation.back()), 5);
+    assert.equal(await go(() => w.navigation.forward()), 20);
+    assert.deepEqual(w.navigation.setMark('a'), { letter: 'a', page: 20 });
+    assert.equal(await go(() => w.scrollTo(w.root.scrollTop - 900)), 15);
+});
+
 test('a page whose early image failed is asked for again on arrival', async () => {
     const w = await openReader({ pages: 160 });
     await w.run(500);
