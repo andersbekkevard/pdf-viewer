@@ -20,7 +20,7 @@ page, the extension suite at the PDF's own address.
 | Quick open | `⌘O` `⌘P` `⌘K` | `quickopen`, `matcher`, `library` | quickopen; `scripts/tests/test_quickopen.cjs` |
 | Find in the visible pages | `/`, `n` `N` | `search` | search; `scripts/tests/test_search.cjs` |
 | Browser find, `⌘F` | | `readertext`; text in `daemon/markup.py` | smoke; `scripts/tests/test_reader_text.cjs` |
-| Selecting and copying | drag, `:yank` | `text`, `drag`, `textfit` | selection; `scripts/verify-reader-selection.cjs` |
+| Selecting and copying | drag, `:yank` | `text`, `drag`, `textfit` | selection; `scripts/verify-reader-selection.cjs`, `scripts/tests/test_selection.cjs` |
 | Text order and lines | | `daemon/pdfium_doc.py`, `daemon/markup.py` | `daemon/tests/test_text_order.py`, `daemon/tests/test_text_properties.py` |
 | Copying URLs, DOIs, long IDs | `Ctrl-f`, `:finger` | `finger` | navigation; `scripts/tests/test_finger.cjs` |
 | Links, references | click, Vimium `f` | `links` | navigation, Vimium |

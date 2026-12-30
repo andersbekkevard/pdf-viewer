@@ -10,7 +10,7 @@ const { runPageTests } = require('./asset-page.cjs');
 const HASH = 'feedface01';
 const BASE_CSS = /BASE_CSS = """([\s\S]*?)"""/.exec(fs.readFileSync(path.join(REPO, 'daemon/markup.py'), 'utf8'))[1];
 
-const drawLines = (lines = []) => lines.map(([text, top, style = '']) => `<div class="t" style="left:60px;top:${top}px;font-size:14px;${style}">${text}</div>`).join('');
+const drawLines = (lines = []) => lines.map(([text, top, style = '']) => `<div class="t" style="left:60px;top:${top}px;font-size:14px;${style}">${text}<br></div>`).join('');
 
 // lines: {page: [[text, top, style], …]}. outline: [[title, page, y], …]. scans: pages without text.
 // late: {page: arrives}: pages whose lines come after the page itself, once arrives() has resolved; when it throws, the daemon answers with an error.

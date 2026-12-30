@@ -98,8 +98,10 @@ export function createDocumentModel(core) {
         }
         return out.join('\n');
     }
+    // Where the text of a page starts or ends. On a page without any (a figure,
+    // a scan not yet read) around what may still come.
     function pageTextBoundaryPosition(pageNum, towardsStart) {
-        var pc = pageContent(pageNum);
+        var pf = page(pageNum), pc = pageContent(pageNum);
         if (!pc) return null;
         var walker = document.createTreeWalker(pc, window.NodeFilter.SHOW_TEXT);
         var node, pick = null;
@@ -108,7 +110,7 @@ export function createDocumentModel(core) {
             pick = node;
             if (towardsStart) break;
         }
-        if (!pick) return null;
+        if (!pick) return { node: pf, offset: towardsStart ? 0 : pf.childNodes.length };
         return { node: pick, offset: towardsStart ? 0 : pick.nodeValue.length };
     }
     function firstAt(nodes, top, lo, hi) {
