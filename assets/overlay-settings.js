@@ -40,11 +40,12 @@ export function createSettings(core) {
         // The slider shows the effective zoom, including an auto-fit result.
         // Moving it switches this document to a manual zoom.
         // The usual range, wider when the page is beyond it (a slide, a close look).
+        // The browser counts the stops from `min`: whole tenths, so 1.0 stays one.
         var zoomSlider = slider(0.6, 2.5, 0.1, zoom.current(), formatZoom, function (v) { zoom.set(v); });
         function syncZoom() {
             var value = Math.round(zoom.current() * 100) / 100, input = zoomSlider.input;
-            input.min = String(Math.min(input.min, value));
-            input.max = String(Math.max(input.max, value));
+            input.min = String(Math.min(input.min, Math.floor(value * 10) / 10));
+            input.max = String(Math.max(input.max, Math.ceil(value * 10) / 10));
             zoomSlider.setValue(value);
         }
         syncZoom();

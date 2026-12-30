@@ -266,10 +266,13 @@ test('open Settings follow the keys that change them', async (page, origin) => {
 test('the zoom slider starts from the zoom of the page', async (page, origin) => {
     const w = await openOverlay(page, origin, { width: 2400, height: 1350 });
     const small = async () => { await w.press('Meta+Comma'); return dial(page); };
-    assert.deepEqual(await small(), [0.35, '0.4×']);
+    assert.ok(Math.abs((await small())[0] - 0.35) < 0.051);
     await page.locator('#pdf2html-settings input[type=range]').first().focus();
     await w.press('ArrowRight');
-    assert.ok((await dial(page))[0] < 0.5);
+    assert.ok((await dial(page))[0] <= 0.5);
+    // Its stops are whole tenths, so the page's true size is one of them.
+    for (let i = 0; i < 6 && (await dial(page))[0] < 1; i++) await w.press('ArrowRight');
+    assert.equal((await dial(page))[0], 1);
     await w.press('Escape');
     await w.palette('zoom 4', 'Enter');
     await w.press('Meta+Comma');
