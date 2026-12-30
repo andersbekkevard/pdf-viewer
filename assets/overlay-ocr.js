@@ -27,6 +27,7 @@ export function createOcr(core) {
     var PEEK_AFTER = 8;          // background pages done before a new peek
 
     var running = false;
+    var painted = false;         // the images first on screen are in
     var pending = new Map();     // page number → .pf still waiting for text
     var total = 0;               // pages marked for recognition
     var done = 0;                // pages the daemon reports finished
@@ -153,7 +154,7 @@ export function createOcr(core) {
                 return sleep(2000 * failures);
             }).then(step);
         }
-        return afterFirstPaint().then(peek).catch(function () { /* asked for again below */ }).then(step).catch(function () { stopped = true; updateStatus(); }).then(function () {
+        return afterFirstPaint().then(function () { painted = true; return peek(); }).catch(function () { /* asked for again below */ }).then(step).catch(function () { stopped = true; updateStatus(); }).then(function () {
             running = false;
             if (pending.size && available && !stopped) run();
         });
@@ -217,7 +218,7 @@ export function createOcr(core) {
         if (root) root.addEventListener('scroll', schedule, { passive: true });
         document.addEventListener('pdf2html-page-change', function () {
             schedule();
-            if (pending.size && available && !stopped) request(nearest(), 0.01).then(apply).catch(function () {});
+            if (painted && pending.size && available && !stopped) request(nearest(), 0.01).then(apply).catch(function () {});
         });
         updateStatus();
         if (pending.size) run();

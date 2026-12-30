@@ -49,4 +49,20 @@ test('recognition that goes on after it had stopped says so', async (page, origi
     await w.becomes(() => text(page), ['page 1', 'page 9']);
 });
 
+test('recognition waits for the image of the page', async (page, origin) => {
+    const asked = await recognizer(page, [1, 2]);
+    let before;
+    await page.route('**/p/1/*.png', async (route) => {
+        if (before !== undefined) return route.fallback();
+        // A few pictures of the page while its image is on the way.
+        await page.waitForFunction(() => document.querySelector('.pf[data-pdf2html-raster-state="loading"]'));
+        await page.evaluate(async () => { for (let i = 0; i < 5; i++) await new Promise((done) => requestAnimationFrame(done)); });
+        before = asked.length;
+        return route.fallback();
+    });
+    const w = await openOverlay(page, origin, { scans: [1, 2] });
+    assert.equal(before, 0);
+    await w.becomes(() => text(page), ['page 1', 'page 2']);
+});
+
 runOverlayTests(tests);
