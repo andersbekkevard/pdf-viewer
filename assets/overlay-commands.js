@@ -140,7 +140,9 @@ export function createCommandSurface(core) {
         var marks = navigation.marks();
         var lt = navigation.markLetter(tail);
         var letters = Object.keys(marks).sort(function (a, b) { return (marks[a].ts || 0) - (marks[b].ts || 0); });
-        if (lt) letters = letters.filter(function (L) { return L === lt; });
+        // Enter runs the last row: with no row for what was typed (`:clear 1`),
+        // the command itself says that there is no such mark.
+        if (String(tail || '').trim()) letters = letters.filter(function (L) { return L === lt; });
         return letters.map(function (L) {
             var m = marks[L];
             return {
@@ -182,6 +184,7 @@ export function createCommandSurface(core) {
           argCompleter: function (tail) {
               var marks = navigation.marks();
               var lt = navigation.markLetter(tail) || '';
+              if (!lt && String(tail || '').trim()) return [];
               // z → a so the most-reached letter ('a' on a home-row hand)
               // sits at the bottom of the wildmenu, closest to the caret.
               var letters = lt ? [lt] : 'zyxwvutsrqponmlkjihgfedcba'.split('');

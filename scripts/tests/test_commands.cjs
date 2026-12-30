@@ -1,7 +1,8 @@
 'use strict';
 // The `:` palette, the motions with a number, Settings, the cheatsheet and
 // what the library commands do.
-const { openOverlay, runOverlayTests } = require('../lib/overlay-page.cjs');
+const assert = require('node:assert/strict');
+const { HASH, openOverlay, runOverlayTests } = require('../lib/overlay-page.cjs');
 
 const tests = [];
 const test = (name, run) => tests.push([name, run]);
@@ -14,6 +15,20 @@ test('a number before a capital motion counts', async (page, origin) => {
     await w.becomes(w.at, 22);
     await w.press('1', '0', 'Shift+E');
     await w.becomes(w.at, 12);
+});
+
+test(':clear, :jump and :mark with something else than a letter change nothing', async (page, origin) => {
+    const w = await openOverlay(page, origin);
+    for (const [number, letter] of [['2', 'a'], ['5', 'b']]) { await w.palette(number, 'Enter'); await w.palette('mark ' + letter, 'Enter'); }
+    const marks = () => page.evaluate((hash) => localStorage.getItem('pdf2html-marks:' + hash), HASH);
+    const before = await marks();
+    await w.palette('9', 'Enter');
+    for (const [command, says] of [['clear 1', 'No such mark'], ['jump 5', 'No such mark'], ['mark 5', 'A mark is a letter a–z']]) {
+        await w.palette(command, 'Enter');
+        await w.becomes(w.toast, says);
+    }
+    assert.equal(await marks(), before);
+    assert.equal(await w.at(), 9);
 });
 
 runOverlayTests(tests);
