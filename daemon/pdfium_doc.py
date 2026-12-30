@@ -1278,7 +1278,10 @@ def _uri(pdf: pdfium.PdfDocument, action) -> str | None:
         return None
     buffer = ctypes.create_string_buffer(size)
     raw.FPDFAction_GetURIPath(pdf, action, buffer, size)
-    return buffer.value.decode("latin-1")
+    try:
+        return buffer.value.decode("utf-8")
+    except UnicodeDecodeError:
+        return buffer.value.decode("latin-1")
 
 
 def page_links(path: str, index: int) -> list[dict]:

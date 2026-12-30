@@ -103,6 +103,17 @@ class LinkExtractionTest(unittest.TestCase):
                 self.assertEqual(pdfium_doc.page_links(str(path), 0), [])
                 self.assertEqual(pdfium_doc.outline(str(path)), [])
 
+    def test_a_web_address_with_letters_outside_ascii_keeps_them(self):
+        for encoding in ("utf-8", "latin-1"):
+            uri = "https://no.wikipedia.org/wiki/Tromsø"
+            with self.subTest(encoding), tempfile.TemporaryDirectory() as tmp:
+                path = pathlib.Path(tmp) / "uri.pdf"
+                path.write_bytes(_pdf([
+                    b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                    b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>",
+                    _link(b"100 700 150 712", b"/A << /S /URI /URI (%s) >>" % uri.encode(encoding))]))
+                self.assertEqual(pdfium_doc.page_links(str(path), 0)[0]["uri"], uri)
+
     def test_page_without_links(self):
         self.assertEqual(pdfium_doc.page_links(self.path, 1), [])
         self.assertEqual([page.links for page in pdfium_doc.pages_layer(self.path, 0, 3)[1:]], [[], []])
