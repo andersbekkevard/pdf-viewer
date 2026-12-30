@@ -408,7 +408,8 @@ export function createQuickOpen(core) {
         var root = container();
         if (!root) return;
         navigation.quiet();
-        documentModel.scrollTo(panel.origin.top, panel.origin.left);
+        if (panel.origin.moved) documentModel.restoreViewAnchor(panel.origin.anchor);
+        else documentModel.scrollTo(panel.origin.top, panel.origin.left);
         panel.previewed = false;
         navigation.preview(false);
     }
@@ -665,7 +666,7 @@ export function createQuickOpen(core) {
             bg: bg, box: bg.querySelector('.pdf2html-finder'), mode: mode,
             input: bg.querySelector('#pdf2html-finder-input'), list: bg.querySelector('#pdf2html-finder-list'),
             foot: bg.querySelector('.pdf2html-finder-foot'), chip: bg.querySelector('.pdf2html-finder-chip'),
-            origin: { top: root ? root.scrollTop : 0, left: root ? root.scrollLeft : 0,
+            origin: { top: root ? root.scrollTop : 0, left: root ? root.scrollLeft : 0, anchor: documentModel.viewAnchor(),
                 page: navigation.page(), chapter: navigation.chapter() },
             previewed: false, rows: [], idx: -1, interacted: false, selection: core.saveSelection(),
             previewFrame: 0, pendingCommit: null,
@@ -748,6 +749,8 @@ export function createQuickOpen(core) {
         });
     }
 
+    // After a zoom the same place is at another offset.
+    document.addEventListener('pdf2html-rescaled', function () { if (panel) panel.origin.moved = true; });
     // The library or a deferred outline arrived while the panel was open.
     function refreshResults() {
         if (!panel) return;

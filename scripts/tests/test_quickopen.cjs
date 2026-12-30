@@ -42,4 +42,23 @@ test('"You are here" is the reader\'s own section during a preview', async (page
     assert.equal((await w.rows())[0], 'Section 3', 'next in this document');
 });
 
+test('Escape goes back to the place that was read, also after a zoom', async (page, origin) => {
+    const w = await openOverlay(page, origin, { outline: sections(10, 4) });
+    const place = () => page.evaluate(() => {
+        const pf = [...document.querySelectorAll('.pf')].find((each) => each.getBoundingClientRect().bottom > 0), box = pf.getBoundingClientRect();
+        return [pf.id, (-box.top / box.height).toFixed(2)];
+    });
+    await w.scroll(12000);
+    const before = await place();
+    await w.quick('o');
+    await w.press('ArrowDown', 'ArrowDown');
+    await w.drawn();
+    const zoom = () => page.evaluate(() => document.getElementById('page-container').style.getPropertyValue('--pdf2html-zoom'));
+    const old = await zoom();
+    await w.press('Meta+Equal');
+    await w.becomes(async () => await zoom() !== old, true);
+    await w.press('Escape');
+    await w.becomes(place, before);
+});
+
 runOverlayTests(tests);
