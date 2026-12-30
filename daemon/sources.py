@@ -47,6 +47,10 @@ def filename_for(url: str, content_disposition: str = "") -> str:
     """Content-Disposition filename, else the URL's last path segment."""
     name = None
     if content_disposition:
+        try:  # the bytes of a header are read as latin-1; many servers send UTF-8
+            content_disposition = content_disposition.encode("latin-1").decode("utf-8")
+        except UnicodeError:
+            pass
         message = email.message.Message()
         message["content-disposition"] = content_disposition
         try:

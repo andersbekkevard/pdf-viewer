@@ -228,6 +228,13 @@ class DownloadTest(unittest.TestCase):
                 download(url, self.target)
         self.assertEqual(list(self.target.iterdir()), [])
 
+    def test_a_file_name_sent_as_plain_utf8_or_latin1_is_read(self):
+        for encoding in ("utf-8", "latin-1"):
+            with self.subTest(encoding):
+                url = answer_once(self, b'HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename="'
+                                  + "blåbær.pdf".encode(encoding) + b'"\r\n\r\n' + PDF_BYTES)
+                self.assertEqual(download(url, self.base / encoding / "_source"), "blåbær.pdf")
+
     def test_non_http_url_raises_without_making_a_request(self):
         with mock.patch.object(sources.urllib.request, "urlopen") as urlopen:
             with self.assertRaises(SourceError):
