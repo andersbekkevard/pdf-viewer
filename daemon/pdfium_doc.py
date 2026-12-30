@@ -1594,6 +1594,9 @@ def _render(pdf, index, width_px, fmt, tile):
                     max(0, math.ceil(page_width * scale) - end_x - bleed), start_y)
             tile_box = (x - start_x, y - start_y, end_x - start_x, end_y - start_y)
             crop = tuple((cut - 0.5) / scale if cut else 0 for cut in cuts)
+        elif math.ceil(page_width * scale) > width_px:
+            # Rounded up to a hair over: the bitmap would be a pixel wider.
+            scale = math.nextafter(scale, 0)
         # The PNG encoder reads RGB rows, Pillow's JPEG encoder reads RGBX.
         maker = _png_bitmap if fmt == "png" and tile_box is None else pdfium.PdfBitmap.new_native
         bitmap = page.render(scale=scale, crop=crop, may_draw_forms=True, bitmap_maker=maker,

@@ -4,6 +4,7 @@ from __future__ import annotations
 import concurrent.futures
 import ctypes
 import io
+import math
 import multiprocessing
 import os
 import pathlib
@@ -253,6 +254,12 @@ class RenderTest(unittest.TestCase):
                         self.reader.raster_release(key)
         with self.assertRaises(IndexError):
             self.reader.raster_job(HASH, pdf, 1, width, tile=(2, 0))
+
+    def test_an_image_is_as_wide_as_asked(self):
+        # The overlay throws a preview away that is not.
+        for width in (316, 317, 335, 336, 340):
+            with self.subTest(width), Image.open(self.reader.raster(HASH, self.pdf, 1, width)) as image:
+                self.assertEqual(image.size, (width, math.ceil(792 * width / 612)))
 
     def test_unknown_format_and_page(self):
         with self.assertRaises(ValueError):

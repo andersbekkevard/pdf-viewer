@@ -48,7 +48,7 @@ log = logging.getLogger("pdfv.reader")
 
 # Bump when the same page is drawn differently, so kept images are redrawn
 # (tests/test_versions.py notices when the drawing code changes).
-RASTER_VERSION = 2
+RASTER_VERSION = 3
 MAX_TILED_DIMENSION = 1_000_000
 # After this long without a task a worker's memory may be out of reach.
 IDLE_SECONDS = 300
