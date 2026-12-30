@@ -486,7 +486,14 @@ def _outline(pdf: pdfium.PdfDocument, key: tuple[str, int, int] | None = None) -
     except BAD_OBJECT:
         return out
     named = []
+    without_page: list[int] = []  # levels of the bookmarks above this one that are left out
     for item in items:
+        # The children of one that names no page (a "Part I" above its
+        # chapters) take its place, not one under the bookmark before it.
+        while without_page and without_page[-1] >= item.level:
+            without_page.pop()
+        level = item.level - len(without_page)
+        without_page.append(item.level)
         try:
             action = raw.FPDFBookmark_GetAction(item)
             if action and raw.FPDFAction_GetType(action) in _ELSEWHERE:
@@ -497,7 +504,8 @@ def _outline(pdf: pdfium.PdfDocument, key: tuple[str, int, int] | None = None) -
             if index is None or index < 0 or index >= len(pdf):
                 continue
             named.append((index, _dest_points(dest)))
-            out.append({"level": item.level, "title": title or "", "page": index + 1, "x": None, "y": None})
+            out.append({"level": level, "title": title or "", "page": index + 1, "x": None, "y": None})
+            without_page.pop()
         except BAD_OBJECT:
             continue
     affines = _outline_affines(pdf, key, [index for index, points in named if points])

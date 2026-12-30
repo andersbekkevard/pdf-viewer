@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import xml.etree.ElementTree
 from unittest.mock import patch
 
 from fastapi import BackgroundTasks
@@ -230,6 +231,35 @@ def _bookmarks(*tree, first=5) -> list[bytes]:
 
     out[0] = b"<< /Type /Outlines %s>>" % add(tree, first)
     return out
+
+
+class OutlineTest(unittest.TestCase):
+    """The sidebar's outline, from the PDF to its markup."""
+
+    def nested(self, *tree) -> list:
+        """Titles as the sidebar nests them: [title, [children…]]."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "outline.pdf"
+            path.write_bytes(_pdf([
+                b"<< /Type /Catalog /Pages 2 0 R /Outlines 5 0 R >>",
+                b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+                *[b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>"] * 2, *_bookmarks(*tree)]))
+            html = markup.outline_html(pdfium_doc.outline(str(path)))
+        root = xml.etree.ElementTree.fromstring(html or "<ul/>")
+
+        def read(ul):
+            return [[li.find("a").text, *map(read, li.findall("ul"))] for li in ul.findall("li")]
+        return read(root)
+
+    def test_chapters_under_a_heading_without_a_page_are_side_by_side(self):
+        here = b"/Dest [3 0 R /Fit]"
+        chapters = [(b"Ch1", here, [(b"1.1", here, [])]), (b"Ch2", here, []), (b"Ch3", here, [])]
+        shown = [["Ch1", [["1.1"]]], ["Ch2"], ["Ch3"]]
+        self.assertEqual(self.nested((b"Part I", b"", chapters)), shown)
+        self.assertEqual(self.nested((b"Preface", here, []), (b"Part I", b"", chapters), (b"Index", here, [])),
+                         [["Preface"], *shown, ["Index"]])
+        self.assertEqual(self.nested((b"Book", here, [(b"Part I", b"", chapters), (b"Part II", here, [])])),
+                         [["Book", [*shown, ["Part II"]]]])
 
 
 class LinkHtmlTest(unittest.TestCase):
