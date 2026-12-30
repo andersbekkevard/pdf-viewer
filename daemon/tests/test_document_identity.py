@@ -84,6 +84,14 @@ class HeadingTest(_Files):
                 self.assertEqual(pdfium_doc.heading(self.write(_page_pdf(turn + PAPER, rotate=rotate))),
                                  "Scaling Discovery Requires Forgetting")
 
+    def test_a_word_broken_at_the_end_of_a_title_line_is_whole(self):
+        for title in (_text(20, 720, "Representation Learn-") + _text(20, 696, "ing with Graphs"),
+                      b"BT /F1 20 Tf 72 720 Td (Representation Learn-) Tj 0 -24 Td (ing with Graphs) Tj ET\n"):
+            self.assertEqual(pdfium_doc.heading(self.write(_page_pdf(title + BODY))),
+                             "Representation Learning with Graphs")
+        title = _text(20, 720, "Machine Learning-") + _text(20, 696, "Accelerated Scheduling")
+        self.assertEqual(pdfium_doc.heading(self.write(_page_pdf(title + BODY))), "Machine Learning-Accelerated Scheduling")
+
     def test_metadata_carries_the_heading(self):
         self.assertEqual(pdfium_doc.metadata(self.write(_page_pdf(PAPER)))["heading"],
                          "Scaling Discovery Requires Forgetting")

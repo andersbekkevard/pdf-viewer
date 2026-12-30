@@ -252,14 +252,19 @@ def _sized_lines(page: pdfium.PdfPage) -> list[tuple[float, float, str]]:
                 out.append((statistics.median(sizes), min(tops) if tops else 0.0, text))
             chars.clear(), sizes.clear(), tops.clear()
 
+        broken = False   # PDFium's marker for a line-end hyphen, which no line break follows
         count = raw.FPDFText_CountChars(handle)
         for i in range(count):
+            if broken:
+                flush()
+                broken = False
             code = api.unicode_at(ptr, i) if cython.compiled else raw.FPDFText_GetUnicode(handle, i)
             if code in (0x0A, 0x0D):
                 flush()
                 continue
             if code in (0xFFFE, 0x02):
                 code = 0x2D
+                broken = True
             if code < 0x20 or code == 0xFFFF or 0xD800 <= code <= 0xDFFF:
                 continue
             ch = chr(code)
@@ -330,7 +335,11 @@ def _heading(pdf: pdfium.PdfDocument) -> str | None:
         parts.append(line)
     text = ""
     for _, _, part in parts:
-        text = text[:-1] + part if text.endswith("-") else (text + " " + part if text else part)
+        if text.endswith("-"):
+            # "Learning-" before "Accelerated" is two words, not a broken one.
+            text = text + part if part[0].isupper() and not text.isupper() else text[:-1] + part
+        else:
+            text = text + " " + part if text else part
     text = text.strip(" :")
     if not 3 <= len(text) <= 240 or _NOT_A_TITLE.match(text):
         return None
