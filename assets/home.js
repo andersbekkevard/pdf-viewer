@@ -313,11 +313,14 @@ document.addEventListener('keydown', (event) => {
     }
 });
 
-// Keep the selection on the row that has focus (Tab, Vimium hints).
+// Keep the selection on the row that has focus (Tab, Vimium hints). Under the
+// mouse the row stays put, or the button would come up over another one.
 list.addEventListener('focusin', (event) => {
     const row = event.target.closest('.row');
     const index = items.indexOf(row);
-    if (index !== -1 && index !== selected) select(index, false);
+    if (index === -1 || index === selected) return;
+    if (event.target.matches(':focus-visible')) select(index, false);
+    else mark(index);
 });
 
 // ---- data ----

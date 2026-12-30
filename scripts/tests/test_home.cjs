@@ -41,6 +41,36 @@ test('Back from a document keeps the place and the selected row', async () => {
     assert.equal(await page.locator('.row.selected .name').innerText(), 'Document 40');
 });
 
+test('a click on a row partly under the footer opens it', async () => {
+    await open(many);
+    const place = await page.evaluate(() => {
+        const footer = document.querySelector('.foot').getBoundingClientRect().top;
+        const row = [...document.querySelectorAll('.row')].find((each) => each.getBoundingClientRect().bottom > footer + 8);
+        window.scrollBy(0, row.getBoundingClientRect().bottom - footer - 30);
+        const text = row.querySelector('.name').getBoundingClientRect();
+        return { x: text.left + 20, y: footer - 3, href: row.querySelector('.link').href };
+    });
+    await page.mouse.move(place.x, place.y);
+    await page.mouse.down();
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await page.mouse.up();
+    await page.waitForURL(place.href, { timeout: patient(2000) });
+});
+
+test('Tab to a row under the footer brings it into view', async () => {
+    await open(many);
+    const under = await page.evaluate(() => {
+        const footer = document.querySelector('.foot').getBoundingClientRect().top;
+        const rows = [...document.querySelectorAll('.row')];
+        const at = rows.findIndex((each) => each.getBoundingClientRect().bottom > footer);
+        [...rows[at - 1].querySelectorAll('a, button')].at(-1).focus();
+        return at;
+    });
+    await page.keyboard.press('Tab');
+    assert.ok(await page.evaluate((at) => document.activeElement.closest('.row') === document.querySelectorAll('.row')[at]
+        && document.activeElement.getBoundingClientRect().bottom <= document.querySelector('.foot').getBoundingClientRect().top, under));
+});
+
 async function main() {
     const server = http.createServer((request, response) => {
         const { pathname } = new URL(request.url, 'http://home');
