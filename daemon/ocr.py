@@ -47,7 +47,7 @@ log = logging.getLogger("pdfv.ocr")
 
 # Bump when recognition or line building changes: cached results under
 # another version are ignored (and can be deleted).
-OCR_VERSION = 1
+OCR_VERSION = 2
 
 # The scanned-page rule. A page is scanned when images cover at least this
 # share of it and its PDFium text covers less than SCAN_TEXT_AREA of it. Text
@@ -189,8 +189,11 @@ def _line_chars(observation: dict, rotation: int, page_w: float, page_h: float) 
     boxes = [_page_box(w.get("b"), rotation, page_w, page_h) for w in words]
     usable = bool(words) and all(b is not None for b in boxes)
     if usable and len(words) > 1:
-        # Some Vision revisions answer a word range with the whole line's box.
-        usable = not any(b[2 + along] - b[along] > 0.9 * line_len for b in boxes)
+        # Some Vision revisions answer a word range with the whole line's box,
+        # which then lies over the other words, unlike that of a long word.
+        usable = not any(b[2 + along] - b[along] > 0.9 * line_len and
+                         any(b[along] < (o[along] + o[2 + along]) / 2 < b[2 + along] for o in boxes if o is not b)
+                         for b in boxes)
     chars: list[tuple] = []
     if usable:
         for i, (word, box) in enumerate(zip(words, boxes, strict=True)):

@@ -308,6 +308,14 @@ class LinesFromVisionTest(unittest.TestCase):
         self.assertIn('class="t ocr turned"', sideways)
         self.assertIn('class="t ocr"', level)
 
+    def test_a_bullet_before_a_long_word_keeps_its_place(self):
+        words = [{"t": "•", "b": norm(100, 200, 6, 12)}, {"t": "Telecommunications", "b": norm(130, 200, 300, 12)}]
+        result = {"lines": [vision_line("• Telecommunications", norm(100, 200, 330, 12), words)]}
+        (line,) = ocr.lines_from_vision(result, PAGE_W, PAGE_H)
+        self.assertEqual([seg["t"] for seg in line["segs"]], ["•", "Telecommunications"])
+        self.assertAlmostEqual(line["segs"][1]["gap"], 24, places=3)
+        self.assertAlmostEqual(line["segs"][1]["w"], 300, places=3)
+
     def test_skewed_baseline_starts_new_lines(self):
         # Five words stepping down 6 px each: the line drifts by more than
         # LINE_DRIFT_EM of its 10 px height and is split.
