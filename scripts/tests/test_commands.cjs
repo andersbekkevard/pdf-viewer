@@ -309,4 +309,11 @@ test(':open offers a document opened since in another tab', async (page, origin)
     await w.becomes(w.toast, 'No document matches “nothing like it”');
 });
 
+test('a deleted local PDF opens at its own path, whatever is in its name', async (page, origin) => {
+    const w = await openOverlay(page, origin, { embedded: {} });
+    await page.route('**/mapping/*', (route) => route.fulfill({ json: { source_ref: '/docs/C# notes? 100%.pdf' } }));
+    await w.palette('delete confirm', 'Enter');
+    await w.becomes(() => page.evaluate(() => window.left), ['file:///docs/C%23%20notes%3F%20100%25.pdf']);
+});
+
 runOverlayTests(tests);

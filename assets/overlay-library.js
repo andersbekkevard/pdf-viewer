@@ -179,7 +179,7 @@ export function createLibrary(core) {
                 if (!info) return;
                 var src = info.source_ref;
                 if (!src) { daemon.leave('about:blank'); return; }
-                if (src.charAt(0) === '/') src = 'file://' + encodeURI(src);
+                if (src.charAt(0) === '/') src = 'file://' + src.split('/').map(encodeURIComponent).join('/');
                 daemon.leave(src);
             }).catch(function (e) {
                 console.warn('[delete] failed:', e);
