@@ -359,6 +359,12 @@ class BrowserOpenTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.headers["location"], FALLBACK)
         self.assertFalse((self.root / self.hash).exists())
 
+    async def test_a_full_list_of_gated_hosts_drops_the_oldest(self):
+        with patch.object(main, "_GATED_HOSTS_MAX", 3):
+            for host in "mzbaq":
+                main._remember_gated_host(f"https://{host}.test/notes.pdf")
+        self.assertEqual(self.gated_hosts(), ["b.test", "a.test", "q.test"])
+
     async def test_gated_hosts_survive_a_corrupt_file(self):
         (self.root / main._GATED_HOSTS_FILE).write_text("not json")
         self.assertEqual(self.gated_hosts(), [])

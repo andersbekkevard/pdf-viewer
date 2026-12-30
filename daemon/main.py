@@ -669,7 +669,7 @@ def _remember_gated_host(url: str) -> None:
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps({"hosts": sorted(hosts)}, indent=2) + "\n", encoding="utf-8")
+            tmp.write_text(json.dumps({"hosts": hosts}, indent=2) + "\n", encoding="utf-8")
             tmp.replace(path)
         except OSError as error:
             print(f"browser open: could not record gated host: {error}", flush=True)
