@@ -4,6 +4,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { openOverlay, runOverlayTests } = require('../lib/overlay-page.cjs');
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
 async function check(createReaderText, warm, lost) {
@@ -81,4 +82,22 @@ async function main() {
     for (const warm of [false, true]) for (const lost of [0, 8]) await check(createReaderText, warm, lost);
     console.log('PASS: two jumps during text loading, request limit, waiter priority, a page whose text is lost');
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+async function outage(page, origin) {
+    let away = true;
+    const asked = { 1: 0, 9: 0 };
+    const ask = (n) => () => { asked[n]++; if (away) throw new Error('away'); };
+    await page.clock.install();
+    const w = await openOverlay(page, origin, { lines: { 1: [['page one', 100]], 9: [['page nine', 100]] }, late: { 1: ask(1), 9: ask(9) } });
+    const text = () => page.evaluate(() => Array.from(document.querySelectorAll('.t'), (line) => line.textContent));
+    await page.waitForSelector('html[data-reader-text="complete"]');
+    assert.deepEqual(asked, { 1: 3, 9: 3 });
+    const later = async () => { await page.clock.runFor(1000); return text(); };
+    for (let i = 0; i < 5; i++) assert.deepEqual(await later(), []);
+    away = false;
+    await w.becomes(later, ['page one']);
+    assert.equal(asked[9], 3, 'nothing is asked for a page that is not on screen');
+    await w.palette('9', 'Enter');
+    await w.becomes(later, ['page one', 'page nine']);
+}
+
+main().then(() => runOverlayTests([['text that could not be loaded comes when its page is on screen', outage]])).catch(error => { console.error(error); process.exitCode = 1; });

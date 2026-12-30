@@ -17,7 +17,8 @@
 // size inline and text lines are absolutely positioned inside them. After an
 // insert, `pdf2html-text-ready` names the pages, so text fitting can run;
 // when every range has arrived (or failed) the root becomes
-// `data-reader-text="complete"`.
+// `data-reader-text="complete"`. A failed range is asked for again while one
+// of its pages is on screen.
 export function createReaderText(core) {
     var document = core.document;
     var window = core.window;
@@ -30,6 +31,7 @@ export function createReaderText(core) {
     // the daemon, leaving a second jump waiting behind offscreen text.
     var SLOTS = 4;
     var RETRIES = 3;
+    var AGAIN_MS = 2000;      // before a failed range on screen is tried again
 
     var src = null;
     var size = 0;
@@ -37,7 +39,8 @@ export function createReaderText(core) {
     var lost = [];            // pages whose text the daemon could not read
     var inFlight = 0;
     var waiters = [];
-    var finished = false;
+    var finished = false;     // every range has arrived
+    var settledAll = false;   // every range has arrived or failed
     var started = false;
     var onScreen = null;
 
@@ -50,7 +53,14 @@ export function createReaderText(core) {
     }
     function viewChanged() {
         onScreen = null;
+        tryAgain();
         pump();
+    }
+    function tryAgain() {
+        visibleRanges(visibleFrames()).forEach(function (k) {
+            var range = ranges.get(k);
+            if (range && range.state === 'failed' && !range.resting) range.state = 'pending';
+        });
     }
 
     function root() { return document.documentElement; }
@@ -154,7 +164,9 @@ export function createReaderText(core) {
                 window.setTimeout(function () { range.state = 'pending'; pump(); }, 300 * range.tries);
             } else {
                 range.state = 'failed';
-                window.console.warn('reader: no text for pages ' + range.pages[0] + '–'
+                range.resting = true;
+                window.setTimeout(function () { range.resting = false; tryAgain(); pump(); }, AGAIN_MS);
+                if (range.tries === RETRIES) window.console.warn('reader: no text for pages ' + range.pages[0] + '–'
                     + range.pages[range.pages.length - 1] + ': ' + error);
             }
         }).then(function () {
@@ -197,15 +209,19 @@ export function createReaderText(core) {
         var open = false;
         ranges.forEach(function (range) { if (range.state !== 'done' && range.state !== 'failed') open = true; });
         if (open) return;
+        if (!settledAll) {
+            settledAll = true;
+            root().setAttribute('data-reader-text', 'complete');
+            document.dispatchEvent(new CustomEvent('pdf2html-text-complete'));
+            settleWaiters();
+        }
+        for (var range of ranges.values()) if (range.state === 'failed') return;
         finished = true;
         onScreen = null;
         documentModel.container().removeEventListener('scroll', viewChanged);
         document.removeEventListener('pdf2html-page-change', viewChanged);
         document.removeEventListener('pdf2html-viewport-change', viewChanged);
         window.removeEventListener('resize', viewChanged);
-        root().setAttribute('data-reader-text', 'complete');
-        document.dispatchEvent(new CustomEvent('pdf2html-text-complete'));
-        settleWaiters();
     }
 
     function startAfterRaster() {

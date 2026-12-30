@@ -284,8 +284,10 @@ against them. Page ids are hexadecimal (`#pf1`, `#pfa`, …). The root carries
   arrives its markup is appended after the image, so a loaded page has exactly
   the complete shell's markup, and `pdf2html-text-ready` (`detail.pages`, page
   numbers) is dispatched on `document`. The root becomes
-  `data-reader-text="complete"` when no range is outstanding. The complete
-  shell carries `data-reader-text="complete"` and has no pending frames.
+  `data-reader-text="complete"` when no range is outstanding, also when some
+  failed three times; those are asked for again while a page of theirs is on
+  screen. The complete shell carries `data-reader-text="complete"` and has no
+  pending frames.
 - **`img.bi`** has no `src` in the markup (its `data-pdf2html-src` is a
   fallback the reader does not use). The raster lifecycle in
   `overlay-document.js` asks for `data-reader-raster` +
