@@ -44,6 +44,7 @@ var PREVIEW_GAP = 16;
 var ROW_H = 34;
 var HEAD_H = 28;
 var OVERSCAN = 240;
+var LIST_PAD = 4;       // above the first row
 
 export function createQuickOpen(core) {
     var document = core.document;
@@ -555,7 +556,7 @@ export function createQuickOpen(core) {
     function scrollActive() {
         var i = panel.idx, list = panel.list;
         if (i < 0 || !panel.tops) return;
-        var top = panel.tops[i], bottom = panel.tops[i + 1];
+        var top = panel.tops[i], bottom = panel.tops[i + 1] + LIST_PAD;
         if (i > 0 && panel.rows[i - 1].heading) top = panel.tops[i - 1];
         if (top < list.scrollTop) list.scrollTop = top;
         else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;

@@ -92,4 +92,16 @@ test('an Enter before the library is there opens the previous document', async (
     await page.waitForURL('**/r/abcdef02/x');
 });
 
+test('the selected row is whole at the end of the list', async (page, origin) => {
+    const w = await openOverlay(page, origin, { outline: sections(40) });
+    await w.quick('o');
+    for (const steps of [20, 19]) {
+        await w.press(...Array(steps).fill('ArrowDown'));
+        await w.drawn();
+        const below = await page.evaluate(() => document.querySelector('.pdf2html-finder-list').getBoundingClientRect().bottom - document.querySelector('.pdf2html-finder-row.active').getBoundingClientRect().bottom);
+        assert.ok(below >= 0, `${await w.active()} ends ${-below} px below the list`);
+    }
+    assert.equal(await w.active(), 'Section 40');
+});
+
 runOverlayTests(tests);
