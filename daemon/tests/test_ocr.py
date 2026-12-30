@@ -431,21 +431,46 @@ class StoreAndQueueTest(Fixtures, unittest.TestCase):
 
 
 class ProgressiveOcrTest(Fixtures, unittest.TestCase):
-    def test_mixed_range_and_complete_shell_markers(self):
+    def mixed_pdf(self, path: pathlib.Path) -> None:
+        """40 pages, of which page 36 is a scan."""
         from test_reader import _text_pdf
         import pypdfium2 as pdfium
+        digital = pdfium.PdfDocument(_text_pdf(40))
+        scan = pdfium.PdfDocument(self.paths["scan"])
+        digital.del_page(35)
+        digital.import_pages(scan, [0], index=35)
+        digital.save(str(path))
+        digital.close()
+        scan.close()
+
+    def test_the_scan_a_tab_opens_on_is_recognized_before_its_range_is_read(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, \
+                mock.patch.object(reader, "LANDING_TEXT_TIMEOUT", 20), \
+                mock.patch.object(ocr, "tool_path", return_value=pathlib.Path("/fake")), \
+                mock.patch.object(ocr, "recognize_page", return_value={"lines": []}):
+            root = pathlib.Path(tmp)
+            pdf = root / "mixed.pdf"
+            self.mixed_pdf(pdf)
+            hash_ = "abcdef0123456789"
+            (root / hash_).mkdir()
+            r = reader.Reader(root, workers=2)
+            try:
+                for _ in range(4):  # other documents are opening
+                    r._opening_ranges.acquire()
+                shell = r.opening_shell(hash_, pdf, 36, lambda: "Mixed")
+                self.assertIn('id="pf24" class="pf" data-page-no="24" data-reader-ocr="pending"', shell)
+                answer = r.ocr_status(hash_, pdf, "Mixed", [36], wait=20)
+                self.assertEqual(answer["pages"]["36"]["state"], "done")
+            finally:
+                r._pool.shutdown()
+
+    def test_mixed_range_and_complete_shell_markers(self):
         import main
         from fastapi import BackgroundTasks
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             pdf = root / "mixed.pdf"
-            digital = pdfium.PdfDocument(_text_pdf(40))
-            scan = pdfium.PdfDocument(self.paths["scan"])
-            digital.del_page(35)
-            digital.import_pages(scan, [0], index=35)
-            digital.save(str(pdf))
-            digital.close()
-            scan.close()
+            self.mixed_pdf(pdf)
             hash_ = "abcdef0123456789"
             (root / hash_).mkdir()
             r = reader.Reader(root, workers=2)

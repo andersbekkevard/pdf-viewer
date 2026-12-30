@@ -722,10 +722,13 @@ class Reader:
                 self.ocr_forget(hash_)
             self._ocr_revision[hash_] = revision
             key = f"{hash_}:{self._ocr_generation.get(hash_, 0)}"
-        # A range that lost a page is not cached, but its scans are known: do
-        # not read it again each time the tab asks.
-        if self.range_count(pdf) and self._range_scans(hash_, 0, self._text_stamp(pdf)) is None:
-            self.text_range(hash_, pdf, 0)
+        # The tab may know that a page is a scan before the page's range has
+        # been read. A range that lost a page is not cached, but its scans are
+        # known: do not read it again each time the tab asks.
+        text_stamp = self._text_stamp(pdf)
+        for k in sorted({0, *((page - 1) // TEXT_RANGE_PAGES for page in pages)}):
+            if k < self.range_count(pdf) and self._range_scans(hash_, k, text_stamp) is None:
+                self.text_range(hash_, pdf, k)
         self.finish_shell(hash_, pdf, title)
         marked = set(self.ocr_pages(hash_, pdf, title))
         store = self.ocr_store(hash_, pdf)
