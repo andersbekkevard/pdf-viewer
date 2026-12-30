@@ -71,6 +71,20 @@ test('Tab to a row under the footer brings it into view', async () => {
         && document.activeElement.getBoundingClientRect().bottom <= document.querySelector('.foot').getBoundingClientRect().top, under));
 });
 
+test('the copy button gets its own label back after two clicks', async () => {
+    await page.clock.install();
+    await open([document(1)]);
+    const copy = page.locator('.act').first();
+    for (const wait of [300, 2000]) {
+        await page.evaluate(() => { document.getElementById('status').textContent = ''; });
+        await copy.click();
+        await page.waitForFunction(() => document.getElementById('status').textContent);
+        assert.notEqual(await copy.innerText(), 'Copy path');
+        await page.clock.runFor(wait);
+    }
+    assert.equal(await copy.innerText(), 'Copy path');
+});
+
 async function main() {
     const server = http.createServer((request, response) => {
         const { pathname } = new URL(request.url, 'http://home');

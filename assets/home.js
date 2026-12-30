@@ -132,10 +132,11 @@ function buildRow(entry, index) {
 
     const actions = el('span', 'actions');
     if (entry.source_ref) {
-        const copy = el('button', 'act', /^https?:/i.test(entry.source_ref) ? 'Copy URL' : 'Copy path');
+        const label = /^https?:/i.test(entry.source_ref) ? 'Copy URL' : 'Copy path';
+        const copy = el('button', 'act', label);
         copy.type = 'button';
-        copy.setAttribute('aria-label', copy.textContent + ' of ' + (entry.name || entry.hash));
-        copy.addEventListener('click', () => copySource(entry.source_ref, copy));
+        copy.setAttribute('aria-label', label + ' of ' + (entry.name || entry.hash));
+        copy.addEventListener('click', () => copySource(entry.source_ref, copy, label));
         actions.appendChild(copy);
     }
     const original = el('a', 'act', 'Original');
@@ -162,7 +163,7 @@ function buildOpenRow(target) {
     return li;
 }
 
-async function copySource(text, button) {
+async function copySource(text, button, label) {
     let ok;
     try { await navigator.clipboard.writeText(text); ok = true; } catch (_) {
         const area = el('textarea');
@@ -173,7 +174,6 @@ async function copySource(text, button) {
         ok = document.execCommand('copy');
         area.remove();
     }
-    const label = button.textContent;
     button.textContent = ok ? 'Copied' : 'Copy failed';
     status.textContent = ok ? 'Copied ' + text : 'Could not copy';
     setTimeout(() => { button.textContent = label; }, 1200);
