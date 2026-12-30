@@ -219,6 +219,9 @@ test('a panel stays open while its chord is held', async (page, origin) => {
         assert.equal(await w.shows(panel), true, key);
         await w.press('Escape');
     }
+    for (let i = 0; i < 2; i++) await page.keyboard.down('?');
+    await page.keyboard.up('?');
+    assert.equal(await w.shows('cheatsheet'), true, '?');
 });
 
 test('a drag that ends outside the cheatsheet or Settings does not close it', async (page, origin) => {

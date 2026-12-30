@@ -957,7 +957,7 @@ export function createCommandSurface(core) {
             if (e.key !== '?') return;
             if (isInputTarget(e.target)) return;
             e.preventDefault(); e.stopPropagation();
-            toggleCheatsheet();
+            if (!e.repeat) toggleCheatsheet();
         }, true);
     }
 
