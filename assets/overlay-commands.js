@@ -389,6 +389,7 @@ export function createCommandSurface(core) {
         var ranges = [];
         if (sel && !sel.isCollapsed) {
             for (var i = 0; i < sel.rangeCount; i++) ranges.push(sel.getRangeAt(i).cloneRange());
+            ranges.backward = sel.anchorNode === ranges[0].endContainer && sel.anchorOffset === ranges[0].endOffset;
         }
         return ranges;
     }
@@ -396,8 +397,10 @@ export function createCommandSurface(core) {
         if (!ranges || !ranges.length) return;
         var sel = window.getSelection();
         if (!sel) return;
+        var r = ranges[0];
+        if (ranges.backward) { sel.setBaseAndExtent(r.endContainer, r.endOffset, r.startContainer, r.startOffset); return; }
         sel.removeAllRanges();
-        ranges.forEach(function (r) { sel.addRange(r); });
+        ranges.forEach(function (range) { sel.addRange(range); });
     }
 
     // With Vimium installed, Escape in a text field never reaches the page:

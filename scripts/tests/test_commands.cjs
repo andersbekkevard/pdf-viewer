@@ -120,4 +120,11 @@ test('leaving the palette keeps the selected text', async (page, origin) => {
     assert.equal(await w.selected(), '', 'a click in the page selects nothing');
 });
 
+test('text selected backwards is still selected backwards after a panel', async (page, origin) => {
+    const w = await openOverlay(page, origin, quote);
+    await select(page, true);
+    await w.press('Meta+k', 'Escape');
+    assert.deepEqual(await page.evaluate(() => [getSelection().anchorOffset, getSelection().focusOffset]), [8, 0]);
+});
+
 runOverlayTests(tests);
