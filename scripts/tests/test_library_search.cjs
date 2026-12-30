@@ -11,7 +11,7 @@ const REPO = path.resolve(__dirname, '../..');
 const source = (name) => fs.readFileSync(path.join(REPO, 'assets', name), 'utf8');
 
 // The rows of the real catalog: names as macOS decomposes them, and others.
-const NAMES = ['blåbær', 'résumé', 'bằng', '각'];
+const NAMES = ['blåbær', 'résumé', 'bằng', '각', 'Straße', 'λόγος'];
 const rows = JSON.parse(execFileSync('python3', ['-B', '-c', `
 import json, pathlib, sys, tempfile, unicodedata
 sys.path.insert(0, sys.argv[1])
@@ -54,6 +54,11 @@ async function main() {
         const hits = rows.home.filter((row) => page.matches({ ...row, _text: page.searchText(row) }, typed));
         assert(hits.some((row) => row.name.normalize('NFC') === name), `the library page finds ${name} by ${typed}`);
         assert(library.complete(typed).some((row) => row.name.normalize('NFC') === name), `:open finds ${name} by ${typed}`);
+    }
+    // The library page also knows the letters that stand for ß and ς.
+    for (const [typed, name] of [['strasse', 'Straße'], ['STRASSE', 'Straße'], ['λόγοσ', 'λόγος']]) {
+        const hits = rows.home.filter((row) => page.matches({ ...row, _text: page.searchText(row) }, typed));
+        assert.deepEqual(hits.map((row) => row.name.normalize('NFC')), [name], `the library page finds ${name} by ${typed}`);
     }
     console.log('PASS: names with letters outside ASCII are found as typed');
 }

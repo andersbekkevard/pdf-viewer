@@ -617,8 +617,14 @@ class CacheCatalog:
             else:
                 path = pathlib.Path(source_ref)
                 parts += [source_ref, path.name, str(path.parent)]
-        text = urllib.parse.unquote(" ".join(parts))
-        return re.sub(r"\s+", " ", text.casefold()).strip()
+        return " ".join(CacheCatalog._typed_forms(" ".join(parts)))
+
+    @staticmethod
+    def _typed_forms(text: str) -> list[str]:
+        """In small letters as assets/home.js writes the query, and folded: Straße
+        is found by its own letters and by "strasse"."""
+        text = re.sub(r"\s+", " ", urllib.parse.unquote(text)).strip()
+        return list(dict.fromkeys((text.lower(), text.casefold())))
 
     def list_entries(self) -> list[dict]:
         self._listing.mappings = self.mappings()
@@ -753,8 +759,8 @@ class CacheCatalog:
         return f"/r/{hash_}/p/1/240.png" if has_source else None
 
     def search_entries(self, query: str) -> list[dict]:
-        needle = self._search_text(query, None)
-        return [entry for entry in self.list_entries() if needle in entry["search_text"]]
+        needles = self._typed_forms(query)
+        return [entry for entry in self.list_entries() if any(needle in entry["search_text"] for needle in needles)]
 
     @staticmethod
     def _sanitize_name(raw: str) -> str:
