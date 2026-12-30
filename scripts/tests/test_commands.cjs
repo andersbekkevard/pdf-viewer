@@ -263,4 +263,20 @@ test('open Settings follow the keys that change them', async (page, origin) => {
     assert.deepEqual([await state('Dark pages'), await state('Always show page counter')], ['true', 'true']);
 });
 
+test('the zoom slider starts from the zoom of the page', async (page, origin) => {
+    const w = await openOverlay(page, origin, { width: 2400, height: 1350 });
+    const small = async () => { await w.press('Meta+Comma'); return dial(page); };
+    assert.deepEqual(await small(), [0.35, '0.4×']);
+    await page.locator('#pdf2html-settings input[type=range]').first().focus();
+    await w.press('ArrowRight');
+    assert.ok((await dial(page))[0] < 0.5);
+    await w.press('Escape');
+    await w.palette('zoom 4', 'Enter');
+    await w.press('Meta+Comma');
+    await w.becomes(() => dial(page), [4, '4.0×']);
+    await page.locator('#pdf2html-settings input[type=range]').first().focus();
+    await w.press('ArrowLeft');
+    await w.becomes(() => dial(page), [3.9, '3.9×']);
+});
+
 runOverlayTests(tests);
