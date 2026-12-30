@@ -67,7 +67,7 @@ from typing import NamedTuple, Optional
 
 import orjson
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -534,11 +534,19 @@ async def _relay_source(hash_: str, tab_url: str, source_ref: str, base_url: str
     return True
 
 
+def _own_origin(request: Request) -> None:
+    """For a POST whose body is read as it comes: any web page can send one as
+    text, without the preflight that keeps other sites from the JSON routes."""
+    origin = request.headers.get("origin")
+    if origin and not origin.startswith("chrome-extension://") and origin != f"http://{request.headers.get('host')}":
+        raise HTTPException(403, "not a page of the reader")
+
+
 _file_scheme_access: Optional[bool] = None
 _FILE_ACCESS_HINT = 'Enable “Allow access to file URLs” in the PDF viewer extension settings to open local PDFs automatically.'
 
 
-@app.post("/extension/file-access")
+@app.post("/extension/file-access", dependencies=[Depends(_own_origin)])
 async def extension_file_access(request: Request):
     global _file_scheme_access
     body = await request.json()
@@ -2151,7 +2159,7 @@ def stats():
     return s
 
 
-@app.post("/entry/{hash_}/timing")
+@app.post("/entry/{hash_}/timing", dependencies=[Depends(_own_origin)])
 async def entry_timing(hash_: str, request: Request):
     body = bytearray()
     async for chunk in request.stream():
