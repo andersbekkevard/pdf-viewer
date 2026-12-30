@@ -316,4 +316,11 @@ test('a deleted local PDF opens at its own path, whatever is in its name', async
     await w.becomes(() => page.evaluate(() => window.left), ['file:///docs/C%23%20notes%3F%20100%25.pdf']);
 });
 
+test('a renamed document keeps the query of its address', async (page, origin) => {
+    const w = await openOverlay(page, origin, { address: `/r/${HASH}/made-up?_pdfvw=local` });
+    await page.route('**/entry/*/name', (route) => route.fulfill({ json: { renamed: true, new_name: 'other', href: `/r/${HASH}/other` } }));
+    await w.palette('rename other', 'Enter');
+    await w.becomes(() => page.url(), `${origin}/r/${HASH}/other?_pdfvw=local`);
+});
+
 runOverlayTests(tests);

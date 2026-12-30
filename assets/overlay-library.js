@@ -162,7 +162,8 @@ export function createLibrary(core) {
             document.title = info.new_name || name;
             refresh();
             // The titled address is the daemon's; a PDF's own address stays.
-            if (info.href && !daemon.embedded) history.replaceState(null, '', info.href);
+            // The query says how the tab came here (`_pdfvw=local`), as in daemon/markup.py.
+            if (info.href && !daemon.embedded) history.replaceState(null, '', info.href + location.search);
         });
     }
     function deleteCurrent() {
