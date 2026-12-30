@@ -62,4 +62,10 @@ test('a match after a Turkish İ is marked in its own place', async (page, origi
     assert.equal(await w.selected(), 'bank');
 });
 
+test('a Σ at the end of a word is found', async (page, origin) => {
+    const w = await openOverlay(page, origin, { lines: { 1: [['the inverse AΣ−1 and AΣ', 100], ['ΛΟΓΟΣ and λόγος', 200]] } });
+    await slash(w, 'Σ');
+    assert.equal(await count(page), '– / 4');
+});
+
 runOverlayTests(tests);
