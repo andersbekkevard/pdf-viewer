@@ -495,7 +495,8 @@ def _dest_points(dest) -> list[tuple[float | None, float | None]]:
     return []
 
 
-def _outline(pdf: pdfium.PdfDocument, key: tuple[str, int, int] | None = None) -> list[dict]:
+def _outline(pdf: pdfium.PdfDocument, key: tuple[str, int, int] | None = None,
+             like: tuple | None = None) -> list[dict]:
     out = []
     try:
         items = list(pdf.get_toc(max_depth=12))
@@ -524,7 +525,7 @@ def _outline(pdf: pdfium.PdfDocument, key: tuple[str, int, int] | None = None) -
             without_page.pop()
         except BAD_OBJECT:
             continue
-    affines = _outline_affines(pdf, key, [index for index, points in named if points])
+    affines = _outline_affines(pdf, key, [index for index, points in named if points], like)
     for entry, (index, points) in zip(out, named, strict=True):
         if points:
             entry["x"], entry["y"] = _page_px(affines[index], points)
@@ -543,18 +544,21 @@ def _page_px(affine: tuple, points: list) -> tuple[float | None, float | None]:
             None if down is None else max(0.0, min(b * (x or 0.0) + d * (y or 0.0) + f for x, y in points)))
 
 
-def _outline_affines(pdf: pdfium.PdfDocument, key, indices: list[int]) -> dict[int, tuple]:
+def _outline_affines(pdf: pdfium.PdfDocument, key, indices: list[int], like: tuple | None = None) -> dict[int, tuple]:
     """Page index → page-space-to-page-px affine for the bookmarks' pages.
 
     Only a loaded page tells its crop box and rotation, and loading every
     target of a book would hold up its first page. Pages of one size are
     almost always made alike, so load the first and last target of each
     size, and the others only when those two are cropped or rotated.
-    Without a key (a partly received file) no page is loaded.
+    Without a key (a partly received file) no page is loaded: those of the
+    size of `like`, (size, affine) of the page that is shown, are made like it.
     """
     sizes = {index: pdf.get_page_size(index) for index in indices}
     affines = {index: (1.0, 0.0, 0.0, -1.0, 0.0, height) for index, (_, height) in sizes.items()}
     if key is None:
+        if like is not None:
+            affines.update((index, like[1]) for index, size in sizes.items() if size == like[0])
         return affines
     groups: dict[tuple, list[int]] = {}
     for index, (width, height) in sizes.items():
@@ -1856,12 +1860,16 @@ def _landing_page(sections, size, index, width_for, parallel, defer_sizes, previ
                 return stream.missing
             page = pdf[index]
             try:
-                lines = _page_lines(page, _device_affine(page, *page.get_size()))
+                affine = _device_affine(page, *page.get_size())
+                lines = _page_lines(page, affine)
                 bands = _image_bands(page, width) if parallel and not stream.missing and not stream.figures_pending else None
             finally:
                 page.close()
             if stream.missing or not lines:
                 return stream.missing
+            upright = (1.0, 0.0, 0.0, -1.0, 0.0, sizes[index][1])
+            if entries and any(abs(a - b) > 0.01 for a, b in zip(affine, upright, strict=True)):
+                entries = _outline(pdf, like=(sizes[index], affine))  # cropped or rotated
             image = bands or _render(pdf, index, width, "png", None)
         if not stream.missing:
             return LandingPage(sizes, entries, title, heading_text, width, lines, image, stream.figures_pending)

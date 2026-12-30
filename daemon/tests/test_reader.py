@@ -204,6 +204,28 @@ class DestinationTest(unittest.TestCase):
             "turned box": (4, 200, 100),   # the box's own top-left as shown
         })
 
+    def test_the_early_outline_of_a_web_pdf_leads_to_the_same_places(self):
+        # The first page is shown before the rest has arrived, and the tab
+        # keeps the outline it got then.
+        text = b"BT /F 12 Tf 100 600 Td (Section one) Tj ET"
+        for extra in (b"", b"/CropBox [50 50 500 700]", b"/Rotate 90"):
+            page = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] %s /Contents 12 0 R /Resources << /Font << /F 13 0 R >> >> >>" % extra
+            data = _pdf([
+                b"<< /Type /Catalog /Pages 2 0 R /Outlines 5 0 R >>",
+                b"<< /Type /Pages /Kids [3 0 R 4 0 R 11 0 R] /Count 3 >>", page, page,
+                *_bookmarks((b"1", b"/Dest [3 0 R /XYZ 60 600 0]", []), (b"2", b"/Dest [4 0 R /XYZ 100 500 0]", []),
+                            (b"3", b"/Dest [11 0 R /XYZ 60 600 0]", []), (b"4", b"/Dest [4 0 R /Fit]", []),
+                            (b"5", b"/Dest [4 0 R /FitH 400]", [])),
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 700] >>",
+                b"<< /Length %d >>\nstream\n" % len(text) + text + b"\nendstream",
+                b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"])
+            with self.subTest(extra), tempfile.TemporaryDirectory() as tmp:
+                path = pathlib.Path(tmp) / "web.pdf"
+                path.write_bytes(data)
+                early = pdfium_doc.landing_page([(0, data)], len(data), 0, lambda sizes: 600)
+                self.assertEqual(early.outline, pdfium_doc.outline(str(path)))
+                self.assertEqual(len(early.outline), 5)
+
     def test_links(self):
         named, open_height = pdfium_doc.page_links(self.path, 0)
         self.assertEqual((named["dest"]["page"], round(named["dest"]["y"])), (2, 247))
