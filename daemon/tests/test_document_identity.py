@@ -91,6 +91,8 @@ class HeadingTest(_Files):
                              "Representation Learning with Graphs")
         title = _text(20, 720, "Machine Learning-") + _text(20, 696, "Accelerated Scheduling")
         self.assertEqual(pdfium_doc.heading(self.write(_page_pdf(title + BODY))), "Machine Learning-Accelerated Scheduling")
+        title = _text(20, 720, "Galactic Dynamos in the no-") + _text(20, 696, "z Approximation")
+        self.assertEqual(pdfium_doc.heading(self.write(_page_pdf(title + BODY))), "Galactic Dynamos in the no-z Approximation")
 
     def test_a_mathematical_letter_in_a_title_is_kept(self):
         title = b"BT /F1 20 Tf 72 720 Td (The ) Tj /F2 20 Tf (A) Tj /F1 20 Tf ( Algebra of Things) Tj ET\n"

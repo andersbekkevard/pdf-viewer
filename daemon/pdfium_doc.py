@@ -340,8 +340,10 @@ def _heading(pdf: pdfium.PdfDocument) -> str | None:
     text = ""
     for _, _, part in parts:
         if text.endswith("-"):
-            # "Learning-" before "Accelerated" is two words, not a broken one.
-            text = text + part if part[0].isupper() and not text.isupper() else text[:-1] + part
+            # "Learning-" before "Accelerated" is two words, not a broken one,
+            # and nobody breaks a word before its last letter ("no-z").
+            kept = part[0].isupper() and not text.isupper() or not part[1:2].isalpha()
+            text = text + part if kept else text[:-1] + part
         else:
             text = text + " " + part if text else part
     text = text.strip(" :")
