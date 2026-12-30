@@ -56,7 +56,7 @@ GEOMETRIC_TEXT_ORDER = os.environ.get("PDF_VIEWER_GEOMETRIC_TEXT_ORDER") == "1"
 # Part of the stamp on stored OCR results, which leave out text the page
 # already has. Redoing them takes minutes per book, so this changes by hand,
 # only when that text changes for scans (tests/test_versions.py asks).
-OCR_TEXT_VERSION = 8 if GEOMETRIC_TEXT_ORDER else 6
+OCR_TEXT_VERSION = 9 if GEOMETRIC_TEXT_ORDER else 7
 
 # The text layer is laid out in a fallback font and fitted to each segment's
 # width. The closer the fallback's proportions are to the document's font, the
@@ -813,6 +813,19 @@ def _build_line(chars: list[tuple], direction: int | None = None) -> list[dict]:
         indices = []
 
     if rtl:
+        # PDFium reports no line end after a hyphen. One row at a time.
+        rows: list[list[tuple]] = [[]]
+        last = None
+        for ch in chars:
+            if ch[1] is not None:
+                if last is not None:
+                    em = max(ch[4] - ch[2], last[4] - last[2])
+                    if abs((ch[2] + ch[4]) - (last[2] + last[4])) / 2 > LINE_DRIFT_EM * em:
+                        rows.append([])
+                last = ch
+            rows[-1].append(ch)
+        if len(rows) > 1:
+            return [line for row in rows for line in _build_line(row, direction)]
         # Logical order with decreasing x: fit the whole line as one segment.
         x0 = min(c[1] for c in boxed)
         x1 = max(c[3] for c in boxed)

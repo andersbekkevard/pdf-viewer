@@ -63,5 +63,13 @@ class TextLinesTest(unittest.TestCase):
         self.assertEqual([seg["t"] for seg in second("")], ["ated by it", "(3)"])
         self.assertEqual(second("-"), second(""))
 
+    def test_two_hebrew_rows_with_a_hyphen_between_them_are_not_one_line(self):
+        # Each letter drawn to the left of the one before it, as LuaTeX does.
+        # PDFium turns the letters of the broken word around, across the rows.
+        lines = self.lines(show(400, 700, "אבגדהו-", 1200) + show(400, 686, "זחטיךכ", 1200))
+        found = {round(line["y"]): (line["segs"][0]["t"], round(line["segs"][0]["w"], 1)) for line in lines}
+        self.assertEqual(found, {81: ("-והדגבא", 50.4), 95: ("כךיטחז", 43.2)})
+        self.assertTrue(all(line["rtl"] for line in lines))
+
 if __name__ == "__main__":
     unittest.main()
