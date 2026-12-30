@@ -37,4 +37,28 @@ test('e and q take a selection past a page without text', async (page, origin) =
     assert.equal((await w.selected()).trim(), 'four\nmore');
 });
 
+test('a quote names only the pages that are in it', async (page, origin) => {
+    const w = await openOverlay(page, origin, { lines: { 2: [['two', 100]], 3: [['three', 100], ['more', 200]], 4: [['four', 100]] } });
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+    const quote = async () => {
+        await page.evaluate(() => navigator.clipboard.writeText(''));
+        await w.palette('yank quote', 'Enter');
+        await w.becomes(async () => (await w.toast()).startsWith('Copied quote'), true);
+        const [text, , reference, link] = (await page.evaluate(() => navigator.clipboard.readText())).split('\n');
+        return [text, reference, link.replace(/.*#/, '')];
+    };
+    const place = (from, to) => page.evaluate(([a, b]) => {
+        const at = ([n, end]) => { const text = Array.from(document.querySelectorAll(`#pf${n} .t`)).at(end ? -1 : 0).firstChild; return [text, end ? text.length : 0]; };
+        getSelection().setBaseAndExtent(...at(a), ...at(b));
+    }, [from, to]);
+    await place([3, 0], [3, 1]);
+    await w.press('e');
+    assert.deepEqual(await quote(), ['> three more', 'Made up, p. 3', 'page=3']);
+    await place([3, 1], [3, 0]);
+    await w.press('q');
+    assert.deepEqual(await quote(), ['> three more', 'Made up, p. 3', 'page=3']);
+    await place([3, 0], [4, 1]);
+    assert.deepEqual(await quote(), ['> three more four', 'Made up, pp. 3–4', 'page=3']);
+});
+
 runOverlayTests(tests);

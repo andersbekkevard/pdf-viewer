@@ -26,6 +26,20 @@ export function createTextInteraction(core) {
         };
     }
 
+    // The pages a selection has text of. After `e` it ends at the top of a page
+    // and after `q` it starts at the end of one, with nothing of either in it.
+    function quotedPages(sel, span) {
+        var whole = sel.getRangeAt(0), quoted = [];
+        for (var n = span.start; n <= span.end; n++) {
+            var part = document.createRange();
+            part.selectNodeContents(documentModel.page(n));
+            if (n === span.start) part.setStart(whole.startContainer, whole.startOffset);
+            if (n === span.end) part.setEnd(whole.endContainer, whole.endOffset);
+            if (part.toString().trim()) quoted.push(n);
+        }
+        return { start: quoted[0], end: quoted[quoted.length - 1] };
+    }
+
     // e/q/E with an active selection: move its focus end by pages, anchor
     // fixed. Forward lands at the start of the target page, backward at its
     // end. False when there is no selection to extend.
@@ -159,6 +173,7 @@ export function createTextInteraction(core) {
         var span = selectionPageSpan(sel);
         var raw = sel ? sel.toString() : '';
         if (!span || !raw.trim()) { notify('Select some text first', { error: true }); return; }
+        span = quotedPages(sel, span);
         // A line break inside a paragraph is layout; a word hyphenated across
         // it is one word.
         var quote = raw.replace(/\r/g, '').replace(/([A-Za-z\u00C0-\u024F])-\n(?=[a-z\u00DF-\u024F])/g, '$1')
