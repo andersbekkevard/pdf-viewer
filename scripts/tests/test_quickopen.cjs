@@ -22,4 +22,24 @@ test('⌘O opens at the current section while the library is still away', async 
     assert.ok(above > 100 && below > 100 && filled, JSON.stringify({ above, below, filled }));
 });
 
+test('"You are here" is the reader\'s own section during a preview', async (page, origin) => {
+    const w = await openOverlay(page, origin, { outline: sections(10, 4) });
+    const here = () => page.evaluate(() => document.querySelector('.here')?.closest('.pdf2html-finder-row').querySelector('.primary').textContent);
+    await w.palette('5', 'Enter');
+    await w.becomes(w.at, 5);
+    await w.quick('o');
+    assert.deepEqual([await w.active(), await here()], ['Section 2', 'Section 2']);
+    const from = await w.top();
+    await w.press(...Array(6).fill('ArrowDown'));
+    await w.becomes(async () => await w.top() > from + 5000, true);
+    await w.press('x', 'Backspace');
+    await w.drawn();
+    assert.deepEqual([await w.active(), await here()], ['Section 2', 'Section 2']);
+    await w.press(...Array(6).fill('ArrowDown'));
+    await w.becomes(async () => await w.top() > from + 5000, true);
+    await w.press('Meta+k');
+    await w.drawn();
+    assert.equal((await w.rows())[0], 'Section 3', 'next in this document');
+});
+
 runOverlayTests(tests);

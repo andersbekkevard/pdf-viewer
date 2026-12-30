@@ -78,8 +78,9 @@ export function createQuickOpen(core) {
         });
         return sectionCache;
     }
+    // Where the reader is, not what a preview shows behind the panel.
     function currentSectionIndex() {
-        var entry = navigation.chapter() || navigation.chapterAt(navigation.page());
+        var entry = panel.origin.chapter || navigation.chapterAt(panel.origin.page);
         return entry ? entry.index : -1;
     }
 
@@ -279,7 +280,7 @@ export function createQuickOpen(core) {
             }
             if (markItems.length || pinned.length) rows.push(heading('Pages'));
             pages().forEach(function (item) { rows.push(pageRow(item, null, false)); });
-            return { rows: rows, select: 'p' + navigation.page(), center: true };
+            return { rows: rows, select: 'p' + panel.origin.page, center: true };
         }
         if (n && pageValid(n)) rows.push(gotoPageRow(n));
         markItems.forEach(function (m) {
@@ -311,7 +312,7 @@ export function createQuickOpen(core) {
         }
         if (!tokens.length) {
             pages().forEach(function (item) { rows.push(pageRow(item, null, false)); });
-            return { rows: rows, select: 'p' + navigation.page(), center: true };
+            return { rows: rows, select: 'p' + panel.origin.page, center: true };
         }
         ranked(pages().filter(function (p) { return p.target; }), tokens,
             function (p) { return [{ target: p.target, penalty: 0 }]; },
@@ -664,7 +665,8 @@ export function createQuickOpen(core) {
             bg: bg, box: bg.querySelector('.pdf2html-finder'), mode: mode,
             input: bg.querySelector('#pdf2html-finder-input'), list: bg.querySelector('#pdf2html-finder-list'),
             foot: bg.querySelector('.pdf2html-finder-foot'), chip: bg.querySelector('.pdf2html-finder-chip'),
-            origin: { top: root ? root.scrollTop : 0, left: root ? root.scrollLeft : 0 },
+            origin: { top: root ? root.scrollTop : 0, left: root ? root.scrollLeft : 0,
+                page: navigation.page(), chapter: navigation.chapter() },
             previewed: false, rows: [], idx: -1, interacted: false, selection: core.saveSelection(),
             previewFrame: 0, pendingCommit: null,
         };
