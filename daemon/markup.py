@@ -84,7 +84,8 @@ def slug(title: str) -> str:
     """The readable part of a reader address: the title in lower-case ASCII
     words joined by hyphens, cut at a word boundary. Empty when the title has
     no letters or digits."""
-    spaced = re.sub(r"[^\w]+", " ", unicodedata.normalize("NFKD", title or ""))
+    letters = "".join(ch for ch in unicodedata.normalize("NFKD", title or "") if not unicodedata.combining(ch))
+    spaced = re.sub(r"[^\w]+", " ", letters)
     ascii_ = spaced.encode("ascii", "ignore").decode("ascii")
     words = re.findall(r"[a-z0-9]+", ascii_.lower())
     out = ""

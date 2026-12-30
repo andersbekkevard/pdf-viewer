@@ -110,6 +110,7 @@ class AddressTest(unittest.TestCase):
     def test_slug(self):
         self.assertEqual(markup.slug("Scaling Discovery Requires Forgetting"), "scaling-discovery-requires-forgetting")
         self.assertEqual(markup.slug("Auditable Human–Agent Teams: X-Ray Café"), "auditable-human-agent-teams-x-ray-cafe")
+        self.assertEqual(markup.slug("Résumé of Schrödinger operators"), "resume-of-schrodinger-operators")
         self.assertEqual(markup.slug("∑∏"), "")
         self.assertEqual(markup.slug("OCR"), "ocr-pdf")
         for route in main.app.routes:  # a title must not land on a route of its own document
