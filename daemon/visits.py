@@ -48,6 +48,7 @@ def _connect() -> Iterator[sqlite3.Connection]:
     try:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
+        conn.executescript(_SCHEMA)  # the cache can be deleted while the daemon runs
         yield conn
     finally:
         conn.close()
@@ -55,8 +56,8 @@ def _connect() -> Iterator[sqlite3.Connection]:
 
 def init() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with _connect() as conn:
-        conn.executescript(_SCHEMA)
+    with _connect():
+        pass
 
 
 def record(hash_: str, kind: Literal["url", "path", "reader"]) -> None:

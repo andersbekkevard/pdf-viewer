@@ -2,6 +2,7 @@
 import asyncio
 import os
 import pathlib
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -121,6 +122,15 @@ class LocalFiles(unittest.TestCase):
             third = self.open()
             self.assertEqual(self.catalog.entry_name(third), 'Thesis, chapter 2')
             self.assertEqual(list(visits.all_frecency()), [new])
+
+    def test_visits_are_kept_again_after_the_cache_is_thrown_away(self):
+        with patch.object(visits, 'DB_PATH', self.catalog.root / 'visits.db'):
+            self.catalog.root.mkdir()
+            visits.init()
+            visits.record(self.open(), 'reader')
+            shutil.rmtree(self.catalog.root)
+            visits.record(self.open(), 'reader')
+            self.assertEqual(visits.summary()['total_visits'], 1)
 
     def test_a_moved_file_names_its_next_version_after_itself(self):
         old = self.open()
