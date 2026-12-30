@@ -76,6 +76,14 @@ class HeadingTest(_Files):
                 page = _page_pdf(moved, b"0 %d 612 %d" % (low, low + 792))
                 self.assertEqual(pdfium_doc.heading(self.write(page)), "Scaling Discovery Requires Forgetting")
 
+    def test_the_title_of_a_page_that_is_turned_to_be_read(self):
+        # Slides are often upright pages, drawn on their side.
+        for rotate, turn in ((90, b"0 1 -1 0 792 0 cm\n"), (180, b"-1 0 0 -1 612 792 cm\n"),
+                             (270, b"0 -1 1 0 -180 792 cm\n")):
+            with self.subTest(rotate):
+                self.assertEqual(pdfium_doc.heading(self.write(_page_pdf(turn + PAPER, rotate=rotate))),
+                                 "Scaling Discovery Requires Forgetting")
+
     def test_metadata_carries_the_heading(self):
         self.assertEqual(pdfium_doc.metadata(self.write(_page_pdf(PAPER)))["heading"],
                          "Scaling Discovery Requires Forgetting")

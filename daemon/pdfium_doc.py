@@ -269,17 +269,18 @@ def _sized_lines(page: pdfium.PdfPage) -> list[tuple[float, float, str]]:
             scale = 1.0
             if cython.compiled:
                 if api.matrix(ptr, i, cython.address(transform)):
-                    if abs(transform.b) > 1e-3 or abs(transform.c) > 1e-3:
+                    if (abs(b * transform.a + d * transform.b) > 1e-3
+                            or abs(a * transform.c + c * transform.d) > 1e-3):
                         continue
-                    scale = math.sqrt(abs(cython.cast(cython.double, transform.a) * transform.d))
+                    scale = math.sqrt(abs((a * transform.a + c * transform.b) * (b * transform.c + d * transform.d)))
                 sizes.append(round(api.size(ptr, i) * scale, 1))
                 if api.box(ptr, i, cython.address(x0), cython.address(x1), cython.address(y0), cython.address(y1)):
                     tops.append(min(b * x0, b * x1) + min(d * y0, d * y1) + f)
                 continue
             if raw.FPDFText_GetMatrix(handle, i, matrix):
-                if abs(matrix.b) > 1e-3 or abs(matrix.c) > 1e-3:
+                if abs(b * matrix.a + d * matrix.b) > 1e-3 or abs(a * matrix.c + c * matrix.d) > 1e-3:
                     continue  # rotated: arXiv's margin stamp, axis labels
-                scale = math.sqrt(abs(matrix.a * matrix.d))
+                scale = math.sqrt(abs((a * matrix.a + c * matrix.b) * (b * matrix.c + d * matrix.d)))
             sizes.append(round(raw.FPDFText_GetFontSize(handle, i) * scale, 1))
             if raw.FPDFText_GetCharBox(handle, i, left, right, bottom, top):
                 tops.append(min(b * left.value, b * right.value) + min(d * bottom.value, d * top.value) + f)
