@@ -514,6 +514,8 @@ export function createQuickOpen(core) {
             panel.list.innerHTML = '<div class="pdf2html-finder-empty">' + escapeHtml(result.empty || 'Nothing here yet.') + '</div>';
         } else {
             layout();
+            // The list has its full height before it is scrolled and measured.
+            panel.list.innerHTML = '<div class="pdf2html-finder-space" style="height:' + panel.tops[panel.rows.length] + 'px"></div>';
             if (result.center) centerActive();
             else if (!result.keep) { panel.list.scrollTop = 0; if (idx > 1) scrollActive(); }
             renderWindow();
