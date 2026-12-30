@@ -31,4 +31,13 @@ test(':clear, :jump and :mark with something else than a letter change nothing',
     assert.equal(await w.at(), 9);
 });
 
+test('a :chapter row goes to its own page when titles repeat', async (page, origin) => {
+    const w = await openOverlay(page, origin, { outline: [['Exercises', 3], ['Two', 5], ['Exercises', 9], ['Exercises', 20]] });
+    await w.palette('chapter exer');
+    await page.locator('.pdf2html-palette-match', { hasText: 'p. 9' }).click();
+    await w.becomes(w.at, 9);
+    await w.palette('chapter exer', 'Tab', 'Enter');
+    await w.becomes(w.at, 3);
+});
+
 runOverlayTests(tests);

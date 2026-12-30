@@ -175,7 +175,8 @@ export function createCommandSurface(core) {
               return navigation.entries().filter(function (c) {
                   return !lt || c.label.toLowerCase().indexOf(lt) !== -1;
               }).map(function (c) {
-                  return { value: 'chapter ' + c.label, display: c.label, alias: 'p. ' + c.page, desc: '', rawDisplay: true };
+                  return { value: 'chapter ' + c.label, display: c.label, alias: 'p. ' + c.page, desc: '', rawDisplay: true,
+                      run: function () { navigation.gotoEntry(c); } };
               });
           },
           handler: function (a) { navigation.gotoChapter(a); } },
@@ -494,6 +495,7 @@ export function createCommandSurface(core) {
                                 alias: a.alias || '',
                                 desc: a.desc != null ? a.desc : (cmd.desc || ''),
                                 rawDisplay: !!a.rawDisplay,
+                                run: a.run,
                             };
                         }
                         return {
@@ -595,7 +597,8 @@ export function createCommandSurface(core) {
             var command = input.value;
             removeOverlay(wrap);
             restoreSelection(selection);
-            try { runCommand(command); }
+            // Names repeat ("Exercises"): a row that knows what it stands for does that.
+            try { if (match && match.run) match.run(); else runCommand(command); }
             finally { core.documentModel.hintPage(null); }
         }
 
