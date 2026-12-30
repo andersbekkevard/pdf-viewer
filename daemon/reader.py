@@ -662,16 +662,16 @@ class Reader:
     def ocr_pages(self, hash_: str, pdf: pathlib.Path, title: str) -> list[int]:
         # Pending ranges have no scan decision yet.
         stamp = self._text_stamp(pdf)
-        pages = []
-        for k in range(self.range_count(pdf)):
-            bodies = self._cached_range(hash_, k, stamp)
-            if bodies is not None:
-                scans = [i for i, body in enumerate(bodies) if getattr(body, "scanned", False)]
-            else:
-                known, scans = self._unstored_scans.get((hash_, k), (None, []))
-                scans = scans if known == stamp else []
-            pages.extend(k * TEXT_RANGE_PAGES + i + 1 for i in scans)
-        return pages
+        return [k * TEXT_RANGE_PAGES + i + 1 for k in range(self.range_count(pdf))
+                for i in self._range_scans(hash_, k, stamp) or []]
+
+    def _range_scans(self, hash_: str, index: int, stamp: list) -> list[int] | None:
+        """Which pages of a text range are scans; None while it has not been read."""
+        bodies = self._cached_range(hash_, index, stamp)
+        if bodies is not None:
+            return [i for i, body in enumerate(bodies) if body.scanned]
+        known, scans = self._unstored_scans.get((hash_, index), (None, []))
+        return scans if known == stamp else None
 
     def _ocr(self) -> ocr.OcrQueue:
         with self._lock:
@@ -722,7 +722,11 @@ class Reader:
                 self.ocr_forget(hash_)
             self._ocr_revision[hash_] = revision
             key = f"{hash_}:{self._ocr_generation.get(hash_, 0)}"
-        self.shell(hash_, pdf, title)
+        # A range that lost a page is not cached, but its scans are known: do
+        # not read it again each time the tab asks.
+        if self.range_count(pdf) and self._range_scans(hash_, 0, self._text_stamp(pdf)) is None:
+            self.text_range(hash_, pdf, 0)
+        self.finish_shell(hash_, pdf, title)
         marked = set(self.ocr_pages(hash_, pdf, title))
         store = self.ocr_store(hash_, pdf)
         reason = ocr.unavailable_reason() if marked else None

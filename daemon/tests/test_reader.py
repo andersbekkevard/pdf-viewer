@@ -15,6 +15,7 @@ from fastapi import BackgroundTasks
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
+import ocr
 import pdfium_doc
 import markup
 import reader
@@ -536,6 +537,15 @@ class TextRangeTest(unittest.TestCase):
             self.reader._pool = None
             self.reader.text_range(self.hash, self.pdf, 1)
             self.assertEqual(self.reader.ocr_pages(self.hash, self.pdf, "Doc"), [34])
+
+    def test_waiting_for_recognition_does_not_read_a_lost_page_again(self):
+        pages = {"PDFV_TEST_FAIL_PAGE": "3", "PDFV_TEST_SCAN_PAGE": "2"}
+        with patch.dict(os.environ, pages), patch.object(reader, "range_bodies", failing_bodies), \
+                patch.object(ocr, "unavailable_reason", return_value="off"):
+            self.reader._pool = None
+            answers = [self.reader.ocr_status(self.hash, self.pdf, "Doc", [2], wait=0) for _ in range(3)]
+        self.assertEqual(self.extractions, [0])
+        self.assertEqual([answer["pages"]["2"]["state"] for answer in answers], ["unavailable"] * 3)
 
     def test_crash_during_shell_is_not_cached(self):
         with patch.dict(os.environ, {"PDFV_TEST_CRASH_PAGE": "3"}), \
