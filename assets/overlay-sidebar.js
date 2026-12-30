@@ -187,6 +187,11 @@ export function createSidebar(core) {
             }
             if (changed) applyBranches();
         }
+        // The row itself, or the closed branch it is in.
+        function onScreen(e) {
+            while (parents.get(e) && visibleEntries().indexOf(e) < 0) e = parents.get(e);
+            return e;
+        }
         applyBranches();
         var activeEntry = null;
         var selected = null;
@@ -268,7 +273,7 @@ export function createSidebar(core) {
 
         return {
             branch: function (dir) {
-                var e = selected || activeEntry || entries[0], b = branches.get(e);
+                var e = onScreen(selected || activeEntry || entries[0]), b = branches.get(e);
                 if (dir > 0 && b && b.ul.hidden) toggleBranch(e, false);
                 else if (dir < 0 && b && !b.ul.hidden) toggleBranch(e, true);
                 else if (dir < 0 && parents.get(e)) { selected = parents.get(e); sync(); scrollToAnchor(selected); }
@@ -281,7 +286,7 @@ export function createSidebar(core) {
                 if (activeEntry) intoView(activeEntry);
             },
             move: function (dir) {
-                var from = selected || nearestToAnchor() || activeEntry || entries[0];
+                var from = onScreen(selected || nearestToAnchor() || activeEntry || entries[0]);
                 var visible = visibleEntries();
                 var idx = Math.max(0, Math.min(visible.length - 1, visible.indexOf(from) + dir));
                 selected = visible[idx];

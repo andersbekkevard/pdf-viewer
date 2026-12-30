@@ -1618,6 +1618,13 @@ async function main() {
       await settle();
       const cleared = await rows();
       record('a click on the current row takes the selection off another', chosen.selected === 'Section 14' && cleared.selected === '', JSON.stringify([chosen, cleared]));
+
+      await open(9);
+      await page.locator('#outline > ul > li:nth-child(3) > .pdf2html-disclosure').click();
+      const folded = await rows();
+      await page.keyboard.press('ArrowDown');
+      const below = await rows();
+      record('after a chapter is folded around the current row the arrow keys go on from the chapter', folded.active === 'Detail 3' && below.selected === 'Chapter 4', JSON.stringify([folded, below]));
       await page.unroute(shellUrl);
     }
   }
