@@ -112,4 +112,18 @@ test('a drag into the right margin beside a short last line keeps that line', as
     assert.equal((await drag(page, '1 ', [edge + 25, 125])).length, 2);
 });
 
+test('beside a short line of a scan that lies askew, a drag keeps that line', async (page, origin) => {
+    for (const angle of [0, 2, -2]) {
+        const w = await openOverlay(page, origin, { lines: { 1: [['1 ' + long, 100], ['2 ' + long, 118], ['3 short line.', 136], ['4 ' + long, 154], ['5 ' + long, 172]]
+            .map(([text, top]) => [text, top, `transform:rotate(${angle}deg)`]) } });
+        const cos = Math.cos(angle * Math.PI / 180), sin = Math.sin(angle * Math.PI / 180);
+        for (const along of [200, 300, 400]) {
+            // Half way up the third line, so far along it.
+            const lines = await drag(page, '1 ', [60 + along * cos - 7 * sin, 136 + along * sin + 7 * cos]);
+            assert.deepEqual([lines.length, lines.at(-1)], [3, '3 short line.'], `${angle} degrees, ${along} px along`);
+            await w.press('Escape');
+        }
+    }
+});
+
 runOverlayTests(tests);

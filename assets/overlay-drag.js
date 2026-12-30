@@ -31,6 +31,11 @@ export function createDragEnd(core) {
         var box = page.getBoundingClientRect();
         return { x: box.x, y: box.y, zoom: box.width / page.offsetWidth || 1, cos: Math.cos(angle), sin: Math.sin(angle) };
     }
+    // The angle of a line's baseline; a scan may lie a little askew.
+    function angleOf(transform) {
+        var angle = /rotate\((-?[\d.]+)deg\)/.exec(transform);
+        return angle ? parseFloat(angle[1]) * Math.PI / 180 : 0;
+    }
     // A screen point in a line's own frame: `along` its baseline and `across`
     // it, from its top-left corner, in page px.
     function local(line, at, x, y) {
@@ -39,16 +44,17 @@ export function createDragEnd(core) {
         return { along: dx * at.cos + dy * at.sin, across: dy * at.cos - dx * at.sin };
     }
     // Every candidate line with the pointer's distance along and across it.
-    function measure(page, at, x, y, transform) {
+    function measure(page, x, y, transform) {
         var out = [];
         page.querySelectorAll(transform ? '.turned' : '.t:not(.turned)').forEach(function (line) {
             if (transform && line.style.transform !== transform) return;
             // Upright letters over one another (a sum sign with its limit)
             // are laid out sideways; the pointer must be on them.
             if (!transform && /rotate\(-?(90|180)deg\)/.test(line.style.transform)) return;
+            var at = place(page, angleOf(line.style.transform));
             var p = local(line, at, x, y), width = line.offsetWidth, height = parseFloat(line.style.fontSize);
             out.push({
-                line: line, width: width, height: height, left: parseFloat(line.style.left),
+                line: line, at: at, width: width, height: height, left: parseFloat(line.style.left),
                 beside: Math.max(0, -p.along, p.along - width), off: Math.max(0, -p.across, p.across - height),
             });
         });
@@ -77,7 +83,8 @@ export function createDragEnd(core) {
     }
 
     // The gap between two characters nearest to the pointer along the line.
-    function caretIn(line, at, x, y) {
+    function caretIn(measured, x, y) {
+        var line = measured.line, at = measured.at;
         var target = local(line, at, x, y).along;
         var walker = document.createTreeWalker(line, window.NodeFilter.SHOW_TEXT);
         var range = document.createRange();
@@ -120,27 +127,20 @@ export function createDragEnd(core) {
     function meant(x, y) {
         var target = document.elementFromPoint(x, y);
         if (!target || closest(target, press.transform ? '.turned' : '.t')) return null;
-        var spot = pageAt(target, y), at, near;
+        var spot = pageAt(target, y), near;
         if (press.transform) {
-            var angle = parseFloat((/rotate\((-?[\d.]+)deg\)/.exec(press.transform) || [])[1]) * Math.PI / 180;
-            if (isNaN(angle)) return null;
-            if (spot) {
-                at = place(spot.page, angle);
-                near = nearest(measure(spot.page, at, x, spot.y, press.transform));
-            }
-            if (near) return caretIn(near.line, at, x, spot.y);
-            at = place(press.page, angle);
-            near = nearest(measure(press.page, at, x, y, press.transform));
-            return near && caretIn(near.line, at, x, y);
+            near = spot && nearest(measure(spot.page, x, spot.y, press.transform));
+            if (near) return caretIn(near, x, spot.y);
+            near = nearest(measure(press.page, x, y, press.transform));
+            return near && caretIn(near, x, y);
         }
         if (!spot) return null;
-        at = place(spot.page, 0);
-        var lines = measure(spot.page, at, x, spot.y, '');
+        var lines = measure(spot.page, x, spot.y, '');
         near = nearest(lines);
         var own = near && shortLine(lines, near);
         if (!near || !(own || spot.gap)) return null;
-        var line = (own || near).line;
-        return line.dir === 'rtl' ? null : caretIn(line, at, x, spot.y);
+        var end = own || near;
+        return end.line.dir === 'rtl' ? null : caretIn(end, x, spot.y);
     }
 
     function follow() {
