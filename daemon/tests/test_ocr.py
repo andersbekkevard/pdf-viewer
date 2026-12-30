@@ -299,6 +299,15 @@ class LinesFromVisionTest(unittest.TestCase):
         self.assertAlmostEqual(y0, 500, places=2)
         self.assertIn("transform:rotate(-90deg)", markup.line_html(line))
 
+    def test_sideways_text_can_be_selected_beside_it_like_that_of_a_digital_pdf(self):
+        # overlay-drag.js and overlay-scrolloff.js know such lines by the class.
+        x, y, w, h = box = norm(100, 500, 20, 200)
+        up = {"t": "Upward", "c": 1.0, "b": box, "q": [x, y, x, y + h, x + w, y + h, x + w, y]}
+        lines = ocr.lines_from_vision({"lines": [up, vision_line("Level", norm(200, 500, 60, 20))]}, PAGE_W, PAGE_H)
+        sideways, level = map(markup.line_html, lines)
+        self.assertIn('class="t ocr turned"', sideways)
+        self.assertIn('class="t ocr"', level)
+
     def test_skewed_baseline_starts_new_lines(self):
         # Five words stepping down 6 px each: the line drifts by more than
         # LINE_DRIFT_EM of its 10 px height and is split.

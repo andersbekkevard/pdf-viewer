@@ -133,8 +133,9 @@ def line_html(line: dict) -> str:
     classes = "t" + "".join(f" f{letter}" for letter in line.get("f", ""))
     if line.get("ocr"):
         classes += " ocr"
-    # Not the lines of a scan that lay a little askew, nor a sum sign with its limit.
-    if 10 < turn < 350 and not line.get("stacked"):
+    # Not the lines of a scan that lay a little askew, nor a sum sign with its
+    # limit. In recognized text the letters turn with the line (ocr._advance).
+    if 10 < turn < 350 and (line.get("ocr") or not line.get("stacked")):
         classes += " turned"
     attrs = ""
     if line.get("rtl"):
