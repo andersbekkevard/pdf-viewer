@@ -1063,8 +1063,15 @@ export function createDocumentModel(core) {
             else entries.forEach(function (entry) { observer.observe(entry.page); });
         }
         observe('0px', setVisible);
+        // An image that failed is asked for again when its page comes near,
+        // also one asked for ahead of a jump.
+        function comeNear(entry) {
+            if (!entry.near) entry.failed = false;
+            entry.near = true;
+        }
         observe(NEAR_MARGIN, function (entry, on) {
-            entry.near = on;
+            if (on) comeNear(entry);
+            else entry.near = false;
             if (!on && !hints.has(entry)) { cancel(entry); entry.failed = false; }
             updateState(entry);
         });
@@ -1179,7 +1186,8 @@ export function createDocumentModel(core) {
             landing.forEach(function (pf) {
                 var entry = entries.get(pf);
                 if (!entry) return;
-                entry.near = entry.kept = true;
+                comeNear(entry);
+                entry.kept = true;
                 setVisible(entry, true);
                 updateState(entry);
             });

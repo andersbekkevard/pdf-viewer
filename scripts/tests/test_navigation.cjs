@@ -213,4 +213,18 @@ test('the last page is the current one when the reader went there', async () => 
     assert.equal(w.navigation.page(), 17, 'a scroll goes by what is on screen again');
 });
 
+test('a page whose early image failed is asked for again on arrival', async () => {
+    const w = await openReader({ pages: 160 });
+    await w.run(500);
+    const page = w.model.page(57);
+    w.model.hintPage(page);                  // while :57 is being typed
+    await w.frame();
+    w.deliver(false, (src) => src.includes('/p/57/'));
+    await w.frame();
+    w.navigation.gotoPage(57);
+    w.model.hintPage(null);
+    await w.run(200);
+    assert.equal(page.dataset.pdf2htmlRasterState, 'ready');
+});
+
 runTests(tests);
