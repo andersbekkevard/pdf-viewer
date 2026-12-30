@@ -64,7 +64,9 @@ def filename_for(url: str, content_disposition: str = "") -> str:
     extension = name[-4:] if name.lower().endswith(".pdf") else ".pdf"
     stem = name[:-4] if name.lower().endswith(".pdf") else name
     # Capped before the extension goes back on: stored_pdfs finds it by that.
-    return (stem[:196] or "document") + extension
+    # A file system allows 255 bytes, which a name in another script passes sooner.
+    stem = stem[:196].encode("utf-8", "ignore")[:251].decode("utf-8", "ignore")
+    return (stem or "document") + extension
 
 
 def stored_pdfs(target_dir: pathlib.Path) -> list[pathlib.Path]:

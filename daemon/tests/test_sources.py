@@ -95,6 +95,12 @@ class FilenameForTest(unittest.TestCase):
         name = filename_for("https://example.com/" + ("a" * 300) + ".pdf")
         self.assertLessEqual(len(name), 200)
 
+    def test_a_long_name_in_another_script_can_be_stored(self):
+        for sign in ("章", "å", "😀"):
+            with self.subTest(sign), tempfile.TemporaryDirectory() as temp:
+                name = sources.save(PDF_BYTES, "https://example.com/" + sign * 190 + ".pdf", "", pathlib.Path(temp))
+                self.assertRegex(name, f"^{sign}{{60,}}[.]pdf$")
+
     def test_capped_name_keeps_the_pdf_extension(self):
         name = filename_for("https://example.com/" + ("a" * 300) + ".pdf")
         self.assertTrue(name.endswith(".pdf"), name[-20:])
