@@ -1258,7 +1258,7 @@ def _reader_title(hash_: str, pdf: pathlib.Path) -> str:
     build passes this same title: it is part of the shell's stamp."""
     meta = reader.meta(hash_, pdf)
     return catalog.display_title(catalog.entry_name(hash_), catalog.source_ref(hash_) or "",
-                                 meta.get("title"), meta.get("heading"), pdf.name)
+                                 meta.get("title"), meta.get("heading"), pdf.name, hash_)
 
 
 @app.get("/r/{hash_}/")

@@ -681,16 +681,16 @@ class CacheCatalog:
 
     @classmethod
     def display_title(cls, name: str, source_ref: str, meta_title: Optional[str],
-                      heading: Optional[str] = None, source_file: Optional[str] = None) -> str:
+                      heading: Optional[str] = None, source_file: Optional[str] = None, hash_: str = "") -> str:
         """What a reader calls the document (tab title, finder rows): a name
         chosen with :rename, else the document's own title, else the name.
-        A name is chosen when it is neither the source's file stem nor that
-        of the PDF on disk (`source_file`: a download is saved under the
+        A name is chosen when it is not the entry's hash, the source's file
+        stem or that of the PDF on disk (`source_file`: a download is saved under the
         server's file name, `2610.20563v1.pdf` for `arxiv.org/pdf/2610.20563`)."""
         given = {cls._source_stem(source_ref or "")}
         if source_file:
             given.add(pathlib.PurePath(source_file).stem)
-        renamed = bool(name) and name not in given and not HASH_RE.fullmatch(name)
+        renamed = bool(name) and name not in given and name != hash_
         title = None if renamed else cls.document_title(meta_title, heading)
         return title or name
 
@@ -715,7 +715,7 @@ class CacheCatalog:
             last_read = max(entry["last_seen"] or 0, saved[1] / 1000 if saved else 0) or None
             out.append({"hash": entry["hash"], "href": entry["href"], "name": entry["name"],
                         "title": self.display_title(entry["name"], ref, entry["title"], entry["heading"],
-                                                    entry["source_file"]),
+                                                    entry["source_file"], entry["hash"]),
                         "author": entry["author"], "host": parsed.netloc.lower() if web else None,
                         "file": pathlib.PurePosixPath(path).name or None, "source_ref": entry["source_ref"],
                         "pages": entry["pages"], "page": saved[0] if saved else None,

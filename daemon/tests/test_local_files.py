@@ -167,6 +167,21 @@ class LocalFiles(unittest.TestCase):
             self.assertEqual(self.open(moved), old)
             self.assertEqual(main._reader_title(old, source), meta['title'])
 
+    def test_a_date_given_as_name_is_shown_and_a_hash_is_not(self):
+        old = self.open()
+        source = self.catalog.source_pdf(old)
+        (self.catalog.root / old / 'meta.json').write_text('{"title": "A Study of Invented Things"}')
+        def titles():
+            row, = self.catalog.finder_entries({})
+            return main._reader_title(old, source), row['title']
+        with patch.object(self.reader, 'meta', return_value={'title': 'A Study of Invented Things'}):
+            main.rename_entry(old, main.RenameRequest(name='20261231'))
+            self.assertEqual(titles(), ('20261231',) * 2)
+            # A converted entry without a file name is called by its hash.
+            self.catalog.mappings_path.write_text(f'1\t{self.path}\t{old}\t\n')
+            self.assertEqual(self.catalog.entry_name(old), old)
+            self.assertEqual(titles(), ('A Study of Invented Things',) * 2)
+
     def test_a_copy_is_called_after_itself_once_the_first_file_has_a_new_version(self):
         old = self.open()
         copy = self.root / 'submitted.pdf'; copy.write_bytes(self.path.read_bytes())
