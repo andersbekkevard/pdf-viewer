@@ -132,7 +132,7 @@ export function createSidebar(core) {
     function loadHeaderMeta(metaEl) {
         var hash = entryHash();
         if (!hash) return;
-        fetch('/' + hash + '/meta.json', { cache: 'force-cache' }).then(function (r) {
+        fetch('/' + hash + '/meta.json', { cache: 'no-cache' }).then(function (r) {
             return r.ok ? r.json() : null;
         }).then(function (m) {
             if (!m) return;

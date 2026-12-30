@@ -28,6 +28,8 @@
  */
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
 const { chromium } = require('playwright');
 const { patient, waitFor, browserPath, scrollUntilStill } = require('./lib/scratch.cjs');
 
@@ -701,6 +703,22 @@ async function main() {
     await page.keyboard.press('Escape');
     await page.waitForTimeout(200);
     record('Esc closes the sidebar', !(await probe(() => document.body.classList.contains('sidebar-shown'))));
+
+    // A web PDF that changes keeps its address and hash; only its data is new.
+    if (process.env.PDFV_SYNTHETIC === '1') {
+      const file = path.join(process.env.PDF_VIEWER_CACHE_DIR, /\/r\/([a-f0-9]+)\//.exec(URL)[1], 'meta.json');
+      const header = async () => {
+        await load();
+        const answer = page.waitForResponse('**/meta.json');
+        await page.keyboard.press('Meta+b');
+        await (await answer).finished();
+        return until(() => probe(() => document.querySelector('#pdf2html-sidebar-head .doc-meta').textContent), Boolean, 3000);
+      };
+      const before = await header();
+      fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), author: 'A. Newer', pages: 7 }));
+      const after = await header();
+      record('the sidebar names the author and pages of a PDF that has changed', before !== after && after === 'A. Newer · 7 pages', JSON.stringify([before, after]));
+    }
   }
 
   // ======================================================================== focus
