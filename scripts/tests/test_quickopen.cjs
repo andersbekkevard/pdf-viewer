@@ -160,4 +160,12 @@ test('a pin is previewed at its own place on the page', async (page, origin) => 
     assert.ok(at > panel && at < panel + 20, `the pin is at ${at}, the panel ends at ${panel}`);
 });
 
+test('a new tab stays on the site when its address starts with two slashes', async (page, origin) => {
+    const w = await openOverlay(page, origin, { outline: sections(10, 4), address: '//paper.pdf', embedded: {} });
+    await page.evaluate(() => { window.open = (url) => { window.opened = new URL(url, location.href).href; }; });
+    await w.quick('o', 'section 2');
+    await w.press('Meta+Enter');
+    assert.equal(await page.evaluate(() => window.opened), origin + '//paper.pdf#pf5');
+});
+
 runOverlayTests(tests);

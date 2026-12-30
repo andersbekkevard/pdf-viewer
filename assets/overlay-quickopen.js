@@ -155,7 +155,8 @@ export function createQuickOpen(core) {
         return Math.round(age / (30 * 86400)) + ' months ago';
     }
     function newTabHref(page) {
-        return location.pathname + location.search + '#pf' + page.toString(16);
+        // The whole address: a path that starts with `//` alone names a host.
+        return location.href.split('#')[0] + '#pf' + page.toString(16);
     }
 
     function sectionRow(item, hit, opts) {
