@@ -331,4 +331,12 @@ test('dark pages are printed as they are in the PDF', async (page, origin) => {
     assert.equal(await styleOf(page, '.pf', 'filter'), 'none');
 });
 
+test('pages are printed in their place with the sidebar open', async (page, origin) => {
+    const w = await openOverlay(page, origin);
+    await w.press('Meta+b');
+    await w.becomes(async () => await styleOf(page, '.pf', 'transform') !== 'none', true);
+    await page.emulateMedia({ media: 'print' });
+    assert.equal(await styleOf(page, '.pf', 'transform'), 'none');
+});
+
 runOverlayTests(tests);

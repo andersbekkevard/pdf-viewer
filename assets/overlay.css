@@ -375,6 +375,7 @@ body.sidebar-shown       #sidebar        { display: flex !important; }
 body.pdf2html-page-shifted .pf {
     transform: translateX(calc(var(--pdf2html-page-shift) / var(--pdf2html-zoom, 1)));
 }
+@media print { body.pdf2html-page-shifted .pf { transform: none; } }
 
 
 /* ---- Floating sidebar-toggle button (top-left) ---- */
