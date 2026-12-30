@@ -66,6 +66,7 @@ export function createSearch(core) {
 
             var bar = document.getElementById('pdf2html-search');
             var inSearchInput = e.target && e.target.id === 'pdf2html-search-input';
+            var plain = !e.metaKey && !e.ctrlKey && !e.altKey;
 
             // --- Bar open ------------------------------------------------
             // Esc closes the bar regardless of where focus has drifted to;
@@ -95,8 +96,7 @@ export function createSearch(core) {
 
             // --- Bar closed, no persistent hits: `/` or `s` opens search --
             if (!searchState.entered) {
-                var opener = e.key === '/' || (e.key === 's' && !e.metaKey && !e.ctrlKey && !e.altKey);
-                if (!opener) return;
+                if (!plain || (e.key !== '/' && e.key !== 's')) return;
                 if (isInputTarget(e.target)) return;
                 e.preventDefault();
                 e.stopImmediatePropagation();
@@ -112,7 +112,7 @@ export function createSearch(core) {
                 closeSearch();
                 return;
             }
-            if (e.key === 'n' || e.key === 'N') {
+            if (plain && (e.key === 'n' || e.key === 'N')) {
                 e.preventDefault();
                 e.stopImmediatePropagation();
                 var n = searchState.hits.length;
@@ -123,7 +123,7 @@ export function createSearch(core) {
                 return;
             }
             // `/` or `s` reopens for a fresh query — drops the existing state.
-            if (e.key === '/' || (e.key === 's' && !e.metaKey && !e.ctrlKey && !e.altKey)) {
+            if (plain && (e.key === '/' || e.key === 's')) {
                 e.preventDefault();
                 e.stopImmediatePropagation();
                 closeSearch();

@@ -68,4 +68,23 @@ test('a Σ at the end of a word is found', async (page, origin) => {
     assert.equal(await count(page), '– / 4');
 });
 
+test('/ and n with a modifier are not the keys of the search', async (page, origin) => {
+    const w = await openOverlay(page, origin, { lines: { 1: [['zymurgy', 300], ['zymurgy', 340]] } });
+    for (const chord of ['Control+Slash', 'Meta+Slash', 'Alt+Slash']) {
+        await w.press(chord);
+        assert.equal(await w.shows('search'), false, chord);
+    }
+    await slash(w, 'zymurgy');
+    await w.press('Enter');
+    const line = () => page.evaluate(() => getSelection().anchorNode.parentElement.style.top);
+    assert.equal(await line(), '300px');
+    await w.press('Alt+KeyN');
+    assert.equal(await line(), '300px');
+    await w.becomes(w.toast, 'Dark pages on');
+    await w.press('Control+Slash');
+    assert.equal(await w.shows('search'), false);
+    await w.press('n');
+    assert.equal(await line(), '340px');
+});
+
 runOverlayTests(tests);
