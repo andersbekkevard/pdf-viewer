@@ -33,7 +33,8 @@ async function main() {
         window: element(), addEventListener() {}, fetch: () => new Promise(() => {}),
     });
     vm.runInContext(source('home.js'), page);
-    const { createLibrary } = await import('data:text/javascript;base64,' + Buffer.from(source('overlay-library.js')).toString('base64'));
+    const asUrl = (text) => 'data:text/javascript;base64,' + Buffer.from(text).toString('base64');
+    const { createLibrary } = await import(asUrl(source('overlay-library.js').replace('./overlay-dom.js', asUrl(source('overlay-dom.js')))));
     const opened = [];
     const library = createLibrary({
         entryHash: () => '', fetch: async () => Response.json(rows.finder), daemon: { open: (href) => opened.push(href) },
