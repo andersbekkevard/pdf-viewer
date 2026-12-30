@@ -73,4 +73,23 @@ test('a document that could not be deleted stays on screen', async (page, origin
     assert.equal(new URL(page.url()).pathname, `/r/${HASH}/made-up`);
 });
 
+test('find looks in the document only, not in the controls of the reader', async (page, origin) => {
+    // The turned line has the browser's own find look for it.
+    const w = await openOverlay(page, origin, { lines: { 2: [['Settings of the experiment', 300, 'transform:rotate(-90deg)']] } });
+    await w.palette('8', 'Enter');
+    await w.press('Meta+b');
+    const from = await w.top();
+    for (let i = 0; i < 2; i++) {
+        await page.evaluate(() => document.getElementById('pdf2html-toast')?.classList.remove('shown'));
+        await w.quick('k', 'zymurgy');
+        await w.press('Enter');
+        await w.becomes(w.toast, 'No “zymurgy” in this document');
+        assert.equal(await w.shows('search'), false);
+        assert.equal(await w.top(), from);
+    }
+    await w.quick('k', 'settings');
+    await page.locator('.pdf2html-finder-row[data-kind=find]').click();
+    await w.becomes(() => page.evaluate(() => { const box = document.querySelector('#pf2 .t').getBoundingClientRect(); return box.bottom > 0 && box.top < innerHeight; }), true);
+});
+
 runOverlayTests(tests);

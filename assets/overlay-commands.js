@@ -855,10 +855,19 @@ export function createCommandSurface(core) {
         var start = visible.length && core.documentModel.pageTextBoundaryPosition(
             core.documentModel.pageNumber(visible[0]), true);
         if (sel && start) sel.collapse(start.node, start.offset);
-        var found = window.find(text, prefs.get('searchCaseSensitive'), false, true, false, false, false);
-        var range = found && sel && sel.rangeCount ? sel.getRangeAt(0) : null;
         var root = core.documentModel.container();
-        if (!range || !root) {
+        // The browser looks in the whole tab, also in the sidebar and in the
+        // last toast: go on until a match is in the document, or comes again.
+        var range = null, first = null;
+        while (root && sel && window.find(text, prefs.get('searchCaseSensitive'), false, true, false, false, false) && sel.rangeCount) {
+            range = sel.getRangeAt(0);
+            if (root.contains(range.commonAncestorContainer)) break;
+            var again = first && !range.compareBoundaryPoints(range.START_TO_START, first);
+            first = first || range.cloneRange();
+            range = null;
+            if (again) break;
+        }
+        if (!range) {
             if (sel) sel.removeAllRanges();
             notify(missing ? 'Some pages could not be searched' :
                 'No \u201c' + text + '\u201d in this document', { error: true });
