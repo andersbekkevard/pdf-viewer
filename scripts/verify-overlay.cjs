@@ -687,6 +687,7 @@ async function main() {
     const open = (id) => probe((id) => !!document.getElementById(id), id);
     const now = () => probe(() => ({ top: Math.round(window.__probe.pc.scrollTop),
       row: document.querySelector('#outline a.pdf2html-selected')?.textContent.trim(), tab: document.body.dataset.sidebarTab }));
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     // The sidebar open and in scope, on the outline, with the page at its top.
     const start = async () => {
       await load({ reset: true });
@@ -723,6 +724,14 @@ async function main() {
       await settle();
       const after = await now();
       record('after :set the sidebar has the arrow keys again', shown && after.top === before.top && after.row !== before.row, JSON.stringify([before, after]));
+    }
+    for (const [key, id] of [['Meta+Comma', 'pdf2html-settings'], ['?', 'pdf2html-cheatsheet']]) {
+      const before = await start();
+      await page.keyboard.press(key);
+      const shown = await open(id);
+      for (const press of ['ArrowDown', 'ArrowDown', 'Enter', 'ArrowRight']) await page.keyboard.press(press);
+      await settle();
+      record(`keys leave the sidebar alone while ${id.slice(9)} is open`, shown && same(before, await now()), JSON.stringify([before, await now()]));
     }
     {
       await start();

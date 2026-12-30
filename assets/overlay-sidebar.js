@@ -426,7 +426,7 @@ export function createSidebar(core) {
             }
             var left = e.key === 'ArrowLeft' || e.key === 'h';
             var right = e.key === 'ArrowRight' || e.key === 'l';
-            if ((left || right) && !e.metaKey && !e.altKey && !e.shiftKey && isShown()) {
+            if ((left || right) && !e.metaKey && !e.altKey && !e.shiftKey && isShown() && !focus.isModalScope()) {
                 e.preventDefault();
                 if (!e.ctrlKey && currentTab() === 'outline' && focus.isSidebarScope() && panels.outline) panels.outline.branch(left ? -1 : 1);
                 else {

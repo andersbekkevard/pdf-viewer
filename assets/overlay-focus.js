@@ -34,6 +34,7 @@ export function createFocusRouting(core) {
     var document = core.document;
     var window = core.window;
     var body = document.body;
+    var before = 'main';      // who had the keys when a modal opened
 
     function setScrollFocus(kind) { body.setAttribute('data-scroll-focus', kind); }
     function isSidebarShown() { return body.classList.contains('sidebar-shown'); }
@@ -65,19 +66,23 @@ export function createFocusRouting(core) {
     }
     // A sidebar tab switch changes what the sidebar body scrolls.
     function refreshSidebar() {
-        if (isSidebarShown()) activateSidebar();
+        if (isSidebarShown() && !isModalScope()) activateSidebar();
     }
     // Not by document.activeElement: a click on a PDF link hands the keys to
     // the page and leaves the focus where it was.
+    function isModalScope() { return body.getAttribute('data-scroll-focus') === 'modal'; }
     function isSidebarScope() { return body.getAttribute('data-scroll-focus') === 'sidebar'; }
     function openModal() {
         return document.querySelector(Object.keys(MODALS).map(function (id) { return '#' + id; }).join());
     }
-    function activateModal(modal) { activate(modal.querySelector(MODALS[modal.id])); }
+    function activateModal(modal) {
+        if (!isModalScope()) before = body.getAttribute('data-scroll-focus');
+        activate(modal.querySelector(MODALS[modal.id]), 'modal');
+    }
     function restore() {
         var under = openModal();
         if (under) activateModal(under);
-        else if (isSidebarScope() && isSidebarShown()) activateSidebar();
+        else if (before === 'sidebar' && isSidebarShown()) activateSidebar();
         else activateMain();
     }
 
@@ -92,7 +97,8 @@ export function createFocusRouting(core) {
             var shown = isSidebarShown();
             if (shown === wasShown) return;
             wasShown = shown;
-            if (shown) activateSidebar(); else activateMain();
+            if (isModalScope()) before = shown ? 'sidebar' : 'main';
+            else if (shown) activateSidebar(); else activateMain();
         }).observe(body, { attributes: true, attributeFilter: ['class'] });
 
         new MutationObserver(function (mutations) {
@@ -111,5 +117,5 @@ export function createFocusRouting(core) {
         setScrollFocus(isSidebarShown() ? 'sidebar' : 'main');
     }
 
-    return { mount: mount, refreshSidebar: refreshSidebar, isSidebarScope: isSidebarScope };
+    return { mount: mount, refreshSidebar: refreshSidebar, isSidebarScope: isSidebarScope, isModalScope: isModalScope };
 }
