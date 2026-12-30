@@ -1,7 +1,7 @@
 'use strict';
 // Selecting: by page and chapter, where a drag ends, and how the text layer fits.
 const assert = require('node:assert/strict');
-const { openOverlay, runOverlayTests } = require('../lib/overlay-page.cjs');
+const { HASH, openOverlay, runOverlayTests } = require('../lib/overlay-page.cjs');
 
 const tests = [];
 const test = (name, run) => tests.push([name, run]);
@@ -59,6 +59,20 @@ test('a quote names only the pages that are in it', async (page, origin) => {
     assert.deepEqual(await quote(), ['> three more', 'Made up, p. 3', 'page=3']);
     await place([3, 0], [4, 1]);
     assert.deepEqual(await quote(), ['> three more four', 'Made up, pp. 3–4', 'page=3']);
+});
+
+// How wide each line of a page is, in px of the page. It is to be 200.
+const wide = (text) => `<span data-w="200">${text}</span>`;
+const widths = (page, n) => page.evaluate((id) => Array.from(document.querySelectorAll(`#pf${id} [data-w]`), (span) => Math.round(600 * span.getBoundingClientRect().width / document.getElementById('pf' + id).getBoundingClientRect().width)), n);
+test('text of a page that a zoom or a taller window brings on screen fits the page', async (page, origin) => {
+    const lines = Object.fromEntries([1, 2, 3].map((n) => [n, [[wide('selectable text'), 100]]]));
+    const w = await openOverlay(page, origin, { lines, prefs: { ['pdf2html-zoom:' + HASH]: '1.5' } });
+    assert.deepEqual([await widths(page, 1), await w.top()], [[200], 0]);
+    await w.palette('zoom 0.6', 'Enter');
+    await w.becomes(() => widths(page, 2), [200]);
+    await page.setViewportSize({ width: 1000, height: 1200 });
+    await w.becomes(() => widths(page, 3), [200]);
+    assert.equal(await w.top(), 0);
 });
 
 runOverlayTests(tests);

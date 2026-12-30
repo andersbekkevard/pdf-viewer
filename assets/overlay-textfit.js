@@ -13,6 +13,7 @@
 // page remains in the document for whole-document find, selection and copy.
 export function createTextFit(core) {
     var document = core.document;
+    var window = core.window;
     var documentModel = core.documentModel;
 
     var context = null;
@@ -57,6 +58,10 @@ export function createTextFit(core) {
         // Scroll events run before paint even when no page number changes.
         documentModel.container().addEventListener('scroll', fitVisible, { passive: true });
         document.addEventListener('pdf2html-page-change', fitVisible);
+        // At the top of a document a zoom or a taller window shows more pages
+        // without a scroll.
+        document.addEventListener('pdf2html-rescaled', fitVisible);
+        window.addEventListener('resize', fitVisible);
         document.addEventListener('pdf2html-text-ready', function (event) {
             (event.detail.visible || documentModel.visiblePages()).forEach(fitPage);
         });
