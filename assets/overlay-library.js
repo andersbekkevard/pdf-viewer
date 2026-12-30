@@ -81,8 +81,19 @@ export function createLibrary(core) {
         }
         return out.reverse();
     }
+    // The name may be of a document opened in another tab since the last look.
     function open(needle) {
-        if (!needle || !entries || !entries.length) return;
+        if (!needle) return;
+        var pick = find(needle);
+        if (pick) { openEntry(pick); return; }
+        refresh().then(function () {
+            pick = find(needle);
+            if (pick) openEntry(pick);
+            else notify(unanswered() ? 'Could not reach the PDF service' : 'No document matches “' + needle + '”', { error: true });
+        });
+    }
+    function find(needle) {
+        if (!entries) return null;
         var n = needle.toLowerCase().trim(), exact = null, sub = null;
         for (var i = 0; i < entries.length; i++) {
             if (isCurrent(entries[i])) continue;
@@ -90,7 +101,7 @@ export function createLibrary(core) {
             if (name === n) { exact = entries[i]; break; }
             if (!sub && name.indexOf(n) !== -1) sub = entries[i];
         }
-        openEntry(exact || sub || complete(needle).slice(-1)[0]);
+        return exact || sub || complete(needle).slice(-1)[0];
     }
     function openEntry(entry) { if (entry && entry.href) daemon.open(entry.href); }
     function currentName() {

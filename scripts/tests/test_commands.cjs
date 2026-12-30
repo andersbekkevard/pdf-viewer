@@ -295,4 +295,18 @@ test('⌘P says that the library could not be loaded', async (page, origin) => {
     await w.becomes(() => page.locator('.pdf2html-finder-list').innerText(), 'Could not load the documents. The PDF service did not answer.');
 });
 
+test(':open offers a document opened since in another tab', async (page, origin) => {
+    const documents = [row(1, { name: 'old' })];
+    const w = await openOverlay(page, origin, { library: (route) => route.fulfill({ json: documents }) });
+    await w.palette('open old');
+    await w.becomes(w.matches, ['old']);
+    await w.press('Escape');
+    documents.push(row(2, { name: 'brand new' }));
+    await w.palette('open bra');
+    await w.becomes(w.matches, ['brand new']);
+    await w.press('Escape');
+    await w.palette('open nothing like it', 'Enter');
+    await w.becomes(w.toast, 'No document matches “nothing like it”');
+});
+
 runOverlayTests(tests);

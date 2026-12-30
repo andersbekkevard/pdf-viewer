@@ -463,10 +463,11 @@ export function createCommandSurface(core) {
         document.body.appendChild(wrap);
 
         var input = document.getElementById('pdf2html-palette-input');
-        var state = { matches: [], idx: -1, typed: false };
+        var state = { matches: [], idx: -1, typed: false, cycled: false, asked: false };
 
         function computeMatches() {
             var v = input.value, cmd = null, tail = '';
+            state.cycled = false;
             state.typed = false;
             // Empty input → no suggestions: the palette opens clean and
             // starts suggesting on the first keystroke.
@@ -504,6 +505,15 @@ export function createCommandSurface(core) {
                 var head = v.slice(0, firstSpace);
                 tail = v.slice(firstSpace + 1);
                 cmd = findCommand(head);
+                // Ask once for documents opened in other tabs meanwhile.
+                if (cmd && cmd.name === 'open' && !state.asked) {
+                    state.asked = true;
+                    library.refresh().then(function () {
+                        if (!wrap.isConnected || state.cycled) return;
+                        computeMatches();
+                        renderMatches();
+                    });
+                }
                 if (cmd && cmd.argCompleter) {
                     var results = cmd.argCompleter(tail) || [];
                     state.matches = results.map(function (a) {
@@ -633,6 +643,7 @@ export function createCommandSurface(core) {
             }
             var n = state.matches.length;
             state.idx = ((state.idx + delta) % n + n) % n;
+            state.cycled = true;
             state.typed = false;
             // Fill input with the match; don't recompute (we want cycling to
             // stay in the current set of candidates).
