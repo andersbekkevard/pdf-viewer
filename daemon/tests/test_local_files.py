@@ -292,6 +292,14 @@ class LocalFiles(unittest.TestCase):
         self.assertEqual(navigate.call_args.args[1], alias.as_uri())
         self.assertIn(str(alias), [e['path'] for e in self.catalog.extension_entries()])
 
+    def test_a_pdf_left_to_chrome_stays_there_when_it_is_renamed(self):
+        old = self.open()
+        self.catalog.set_disabled(old, True)
+        renamed = self.root / 'final.pdf'; self.path.rename(renamed)
+        for _ in range(2):
+            response = main._view_path(str(renamed))
+            self.assertEqual((response.status_code, response.media_type), (200, 'application/pdf'))
+
     def test_deleted_file_keeps_open_snapshot_and_poll_reports_missing(self):
         old = self.open(); data = self.path.read_bytes(); self.path.unlink()
         self.assertEqual(self.catalog.source_pdf(old).read_bytes(), data)

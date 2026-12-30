@@ -1108,6 +1108,8 @@ def _open_local_in_reader(pdf: pathlib.Path, hash_: str = ""):
         raise HTTPException(409, str(error)) from error
     except Exception as error:
         raise HTTPException(409, "local PDF is not ready to read; retry after saving") from error
+    if catalog.is_disabled(hash_):  # known by its bytes only now: moved or copied
+        return _local_in_browser(pdf)
     query = urllib.parse.urlencode({"local": catalog.local_path(pdf), "stamp": stamp})
     return RedirectResponse(f"/r/{hash_}/?{query}", status_code=307)
 
@@ -1150,12 +1152,16 @@ def _view_path(path: str):
 
     previous = catalog.local_entry(p)
     if previous and catalog.is_disabled(previous):
-        # Chromium blocks http→file: redirects, so a disabled entry's bytes
-        # are streamed as application/pdf for the browser's own viewer.
-        opens.resolved(catalog.resolve_source(p))
-        return FileResponse(p, media_type="application/pdf", filename=p.name,
-                            content_disposition_type="inline")
+        return _local_in_browser(p)
     return _open_local_in_reader(p)
+
+
+def _local_in_browser(pdf: pathlib.Path):
+    # Chromium blocks http→file: redirects, so a disabled entry's bytes
+    # are streamed as application/pdf for the browser's own viewer.
+    opens.resolved(catalog.resolve_source(pdf))
+    return FileResponse(pdf, media_type="application/pdf", filename=pdf.name,
+                        content_disposition_type="inline")
 
 
 def _view_url(url: str, *, base_url: Optional[str] = None, page: bool = True):
