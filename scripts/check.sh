@@ -52,7 +52,10 @@ finish; done_with
 # default cache is a scratch one, never the owner's, and a test has no business
 # there: one that wrote to it would have written to the owner's library.
 # httpx: the tests of the HTTP routes skip without it.
+# 256 open files is what macOS gives a program; Linux gives more and would hide
+# a test that leaves its workers running.
 unit_tests() {
+    ulimit -n 256
     local cache="$LOGS/cache-$1" status=0
     local tests; tests=$(cd daemon/tests && ls -S test_*.py | awk -v part="$1" 'NR % 4 == part { sub(/\.py$/, ""); print }')
     # shellcheck disable=SC2086

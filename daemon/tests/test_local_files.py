@@ -35,6 +35,8 @@ class LocalFiles(unittest.TestCase):
 
     def tearDown(self):
         for p in reversed(self.patches): p.stop()
+        if self.reader._pool is not None:
+            self.reader._pool.shutdown()
         self.tmp.cleanup()
 
     def open(self, path=None):

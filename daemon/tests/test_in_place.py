@@ -69,6 +69,8 @@ class InPlace(unittest.TestCase):
     def tearDown(self):
         for p in reversed(self.patches): p.stop()
         self.reader._opening_threads.shutdown()  # still writing what it read
+        if self.reader._pool is not None:
+            self.reader._pool.shutdown()
         self.tmp.cleanup()
 
     def locate(self, url):
