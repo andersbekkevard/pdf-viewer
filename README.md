@@ -151,7 +151,7 @@ pdf_viewer/
 ├── scripts/
 │   ├── open-in-reader.sh        # send the active Chrome tab's PDF to the reader
 │   ├── setup.sh, doctor.sh      # bootstrap and read-only diagnosis
-│   ├── check.sh                 # every check; CI runs the same script
+│   ├── check.sh                 # every check; each push of code runs it first
 │   ├── drive                    # open one PDF headlessly, press keys, take a picture
 │   ├── verify-*.sh              # headless browser checks (docs/verification.md)
 │   └── open-stats.py            # what was opened, how, and how fast

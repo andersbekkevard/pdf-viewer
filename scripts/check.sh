@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Everything that can be checked without the owner's Mac, in the order in
-# which it fails fastest. CI runs this same script (.github/workflows/check.yml).
+# which it fails fastest. .githooks/pre-push runs it on every push of code.
 #   scripts/check.sh          lint, unit tests, overlay smoke test (about 3 minutes)
 #   scripts/check.sh --lint   lint only (seconds)
 #   scripts/check.sh --all    also the overlay, extension and Vimium suites
@@ -36,6 +36,9 @@ done_with() {
 
 case "${1:-}" in ''|--lint|--all) ;; *) echo "check.sh: unknown option $1; see the top of the file" >&2; exit 2 ;; esac
 
+# Whoever checks here also pushes from here.
+[[ -n "$(git config core.hooksPath)" ]] || git config core.hooksPath .githooks
+
 source scripts/lib/playwright.sh
 resolve_playwright || exit 2
 
@@ -52,7 +55,10 @@ finish; done_with
 # default cache is a scratch one, never the owner's, and a test has no business
 # there: one that wrote to it would have written to the owner's library.
 # httpx: the tests of the HTTP routes skip without it.
+# 256 open files is what macOS gives a program; Linux gives more and would hide
+# a test that leaves its workers running.
 unit_tests() {
+    ulimit -n 256
     local cache="$LOGS/cache-$1" status=0
     local tests; tests=$(cd daemon/tests && ls -S test_*.py | awk -v part="$1" 'NR % 4 == part { sub(/\.py$/, ""); print }')
     # shellcheck disable=SC2086
@@ -65,6 +71,7 @@ unit_tests() {
 }
 for part in 0 1 2 3; do start "unit-$part" unit_tests "$part"; done
 start setup uv run --no-project python -B scripts/tests/test_setup.py
+start push-check uv run --no-project python -B scripts/tests/test_push_check.py
 start docs uv run --no-project python -B scripts/tests/test_docs.py
 for test in scripts/tests/test_*.cjs; do
     name=$(basename "$test" .cjs)

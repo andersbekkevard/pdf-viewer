@@ -11,7 +11,9 @@ resolve_playwright() {
     installed=$(node -p "require('$PW_NODE_PATH/playwright/package.json').version" 2>/dev/null || true)
     if [[ "$installed" != "$wanted" ]]; then
         echo "installing the pinned Playwright $wanted" >&2
-        (cd "$repo" && pnpm install --frozen-lockfile >&2) || return 2
+        # Through npm: pnpm 10 cannot start the pnpm 12 that package.json names.
+        (cd "$repo" && npm exec --yes --package="$(node -p "require('./package.json').packageManager")" -- \
+            pnpm install --frozen-lockfile >&2) || return 2
     fi
     if [[ -z "${PDFV_CHROMIUM:-}" ]] && ! node -e "
         process.exit(require('fs').existsSync(require('$PW_NODE_PATH/playwright').chromium.executablePath()) ? 0 : 1)"; then

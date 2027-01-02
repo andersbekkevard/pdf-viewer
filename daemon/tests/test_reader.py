@@ -404,6 +404,7 @@ class TextRangeTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.reader_pool = reader.Reader(pathlib.Path(tempfile.mkdtemp()), workers=2)
+        cls.addClassCleanup(lambda: cls.reader_pool._pool is not None and cls.reader_pool._pool.shutdown())
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)  # a late structure.json
@@ -741,6 +742,8 @@ class RouteTest(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def tearDown(self):
+        if self.reader._pool is not None:
+            self.reader._pool.shutdown()
         self.temp.cleanup()
 
     def test_shell_then_ranges_then_complete_shell(self):

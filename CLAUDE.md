@@ -62,9 +62,12 @@ A hard reload sees overlay edits. A daemon code change needs
 
 ## Completion
 
-`scripts/check.sh` (lint, unit tests, smoke test; CI runs the same) passes, and the browser suite
+`scripts/check.sh` (lint, unit tests, smoke test) passes, and the browser suite
 of the changed surface (`docs/verification.md`; `--all` runs every one). Report the command and its
 result. None of them proves the real Chrome with the real Vimium, or Raycast.
+
+Every push of code runs `scripts/check.sh` first and is refused when it fails. Never push with
+`--no-verify`; mend what fails.
 
 A rule a program can check goes in the linter or a test, not here.
 
