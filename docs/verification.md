@@ -2,9 +2,13 @@
 
 ```bash
 scripts/check.sh --lint   # seconds
-scripts/check.sh          # lint, unit tests, overlay smoke test; CI runs this
+scripts/check.sh          # lint, unit tests, overlay smoke test
 scripts/check.sh --all    # also every browser suite below
 ```
+
+Git runs `.githooks/pre-push` before each push. It checks out the pushed commit in `~/.cache/pdf-viewer`,
+runs `scripts/check.sh` there, and refuses the push when that fails. A push that changes only documents
+gets only the check of the documents. The browser suites are not part of it: run the one you need below.
 
 Everything runs headless with a daemon, cache and browser profile of its own, in the browser
 version `package.json` pins (installed at first use). Nothing touches the owner's daemon, cache or

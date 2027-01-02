@@ -184,7 +184,20 @@ else
 fi
 
 # ============================================================================
-# 3. Cache dir
+# 3. Check before each push
+# ============================================================================
+
+step "Check before each push"
+if [ -n "$(git -C "$REPO_DIR" config core.hooksPath 2>/dev/null)" ]; then
+    ok "already on"
+elif git -C "$REPO_DIR" config core.hooksPath .githooks 2>/dev/null; then
+    ok "switched on (.githooks/pre-push)"
+else
+    note "not a Git checkout — skipped"
+fi
+
+# ============================================================================
+# 4. Cache dir
 # ============================================================================
 
 step "Cache dir"
@@ -192,7 +205,7 @@ mkdir -p "$CACHE_DIR"
 ok "cache dir present: $CACHE_DIR"
 
 # ============================================================================
-# 4. Success gate — doctor.sh
+# 5. Success gate — doctor.sh
 # ============================================================================
 
 step "Running doctor.sh (success gate)"
@@ -220,7 +233,7 @@ if [ "$doctor_rc" -ne 0 ]; then
 fi
 
 # ============================================================================
-# 5. Manual steps doctor can't automate
+# 6. Manual steps doctor can't automate
 # ============================================================================
 
 cat <<EOF

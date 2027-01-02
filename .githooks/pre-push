@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Refuse a push whose code does not pass scripts/check.sh. scripts/check.sh and
+# scripts/setup.sh switch this on (core.hooksPath).
+#
+# It checks the pushed commit in a checkout of its own, so nobody's uncommitted
+# work counts. That checkout stays in ~/.cache/pdf-viewer, because installing
+# its tools is the slow part. Runs under macOS system bash 3.2.
+set -uo pipefail
+say() { echo "push-check: $*" >&2; }
+refuse() { say "refused: $*"; exit 1; }
+
+common=$(cd "$(git rev-parse --git-common-dir)" && pwd)
+# Git tells a hook which repository it is in; what the tests start must not inherit that.
+unset $(git rev-parse --local-env-vars)
+tree="${XDG_CACHE_HOME:-$HOME/.cache}/pdf-viewer/push-check-$(printf %s "$common" | cksum | cut -d' ' -f1)"
+log="$tree.log" lock="$tree.lock"
+repo() { git --git-dir="$common" "$@"; }
+
+take_lock() {
+    mkdir -p "$(dirname "$tree")"
+    if ! mkdir "$lock" 2>/dev/null; then
+        kill -0 "$(cat "$lock/pid" 2>/dev/null)" 2>/dev/null && refuse "another push of this repository is being checked; push again after it"
+        rm -rf "$lock"; mkdir "$lock" || refuse "could not take $lock"
+    fi
+    echo $$ >"$lock/pid"
+    trap 'rm -rf "$lock"' EXIT
+}
+checkout() {
+    if ! git -C "$tree" rev-parse --verify -q HEAD >/dev/null 2>&1; then
+        rm -rf "$tree"
+        repo worktree prune
+        repo worktree add -q --detach "$tree" "$1" || return 1
+    fi
+    git -C "$tree" checkout -q --force --detach "$1" && git -C "$tree" clean -qfd
+}
+
+while read -r _ commit target remote; do
+    [[ -n "${commit//0/}" ]] || continue             # a deleted branch
+    [[ "$target" == refs/heads/* ]] || continue
+    # A new branch counts from main; what the remote has may not be fetched here.
+    [[ -n "${remote//0/}" ]] || remote=$(repo merge-base "$commit" refs/remotes/origin/main 2>/dev/null)
+    if [[ -n "$remote" ]] && changed=$(repo diff --name-only --no-renames "$remote" "$commit" 2>/dev/null); then
+        [[ -n "$changed" ]] || continue
+        code=$(grep -vE '\.md$|^docs/' <<<"$changed")
+    else
+        code=unknown
+    fi
+    [[ -n "${locked:-}" ]] || { take_lock; locked=1; }
+    checkout "$commit" || refuse "could not check out $commit in $tree"
+    if [[ -n "$code" ]]; then
+        say "scripts/check.sh on ${commit:0:7}, about a minute"
+        command=(scripts/check.sh)
+    else
+        command=(uv run --no-project python -B scripts/tests/test_docs.py)
+    fi
+    if ! (cd "$tree" && "${command[@]}") </dev/null >"$log" 2>&1; then
+        tail -40 "$log" >&2
+        refuse "${command[*]} fails on ${commit:0:7} (all of it: $log)"
+    fi
+done
